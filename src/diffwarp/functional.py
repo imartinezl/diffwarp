@@ -522,6 +522,10 @@ def cpa_flow_numeric(
 
     With `log_derivative`, also returns the logarithm of the derivative of the map that is
     actually computed (the steps differentiated one by one), NaN where it is not increasing.
+    Its value converges to that of the flow as the steps shrink, but its gradient with respect
+    to V does not: the slope of the field jumps from one cell to the next, and the steps do not
+    see how the moment of the jump moves with V. With 8 steps or with 400 the gradient of a mean
+    log-derivative is off by tens of per cent, so this function cannot train a density.
     """
     if method not in ("rk4", "euler"):
         raise ValueError("method must be 'rk4' or 'euler', got %r" % (method,))

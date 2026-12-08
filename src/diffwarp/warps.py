@@ -331,7 +331,9 @@ class NumericCPAWarp(CPAWarp):
 
     It stands for the warps defined as the numerical solution of an ODE. Its cost grows with
     `n_steps`, `inverse` is only approximately the inverse, and the map is increasing only if the
-    steps are small enough for the field.
+    steps are small enough for the field. The gradient of its log-derivative with respect to the
+    parameters is wrong for any number of steps (see `functional.cpa_flow_numeric`): the maps
+    can be trained, a density through their log-derivative cannot.
     """
 
     def __init__(self, n_cells=None, n_steps=50, method="rk4", **kwargs):

@@ -314,4 +314,8 @@ Known limits:
 - Under a contraction stronger than the precision resolves, the closed-form flow can step down by
   one rounding error between neighbouring points that it brings together.
 - `NumericCPAWarp` is there to be compared with: it is slower, its inverse is approximate, and with
-  steps that are too long for the field it is not increasing and can leave the interval.
+  steps that are too long for the field it is not increasing and can leave the interval. Its
+  log-derivative converges with the number of steps but the gradient of that log-derivative
+  does not (off by tens of per cent with 10 steps and with 100: a test in
+  `tests/test_families.py` keeps it as a fact). A density cannot be trained through it, and
+  with the closed form it can.

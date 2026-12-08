@@ -277,3 +277,36 @@ def test_numerical_integration_arguments():
     with pytest.raises(ValueError, match="method"):
         F.cpa_flow_numeric(t64(GRID), t64([[0.1, 0.2]]), method="heun")
     assert "n_steps=7" in repr(NumericCPAWarp(4, n_steps=7))
+
+
+def test_gradient_of_the_numerical_log_derivative_does_not_converge():
+    """A known limit of numerical integration, kept here as a fact: with more steps the
+    log-derivative of the numerical flow goes to that of the flow, and its gradient with respect
+    to the parameters does not. The slope of the field jumps between cells, and the steps do
+    not see how the moment of the jump moves with the parameters; the closed form does."""
+    torch.manual_seed(0)
+    exact = CPAWarp(16)
+    theta = (0.05 * torch.randn(1, exact.n_params, dtype=torch.float64)).requires_grad_(True)
+    x = torch.rand(1, 4000, dtype=torch.float64)
+
+    def mean_log_derivative(warp, params):
+        return warp.forward_with_log_derivative(x, params)[1].mean()
+
+    (reference,) = torch.autograd.grad(mean_log_derivative(exact, theta), theta)
+    by_differences = torch.zeros_like(reference)
+    for j in range(exact.n_params):
+        step = torch.zeros_like(theta)
+        step[0, j] = 1e-6
+        with torch.no_grad():
+            by_differences[0, j] = (mean_log_derivative(exact, theta + step) - mean_log_derivative(exact, theta - step)) / 2e-6
+    torch.testing.assert_close(reference, by_differences, rtol=1e-5, atol=1e-6)
+
+    value_errors, gradient_errors = [], []
+    for n_steps in (10, 100):
+        numeric = NumericCPAWarp(16, n_steps=n_steps)
+        value = mean_log_derivative(numeric, theta)
+        (gradient,) = torch.autograd.grad(value, theta)
+        value_errors.append(float((value - mean_log_derivative(exact, theta)).detach().abs()))
+        gradient_errors.append(float((gradient - reference).norm() / reference.norm()))
+    assert value_errors[1] < 0.5 * value_errors[0]
+    assert min(gradient_errors) > 0.2 and abs(gradient_errors[1] - gradient_errors[0]) < 0.05
