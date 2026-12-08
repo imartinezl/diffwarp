@@ -23,6 +23,11 @@ The field is given by its values at the vertices, V[b, k] = v(x_k), with x_k = x
 autograd: every step is an ordinary tensor operation and the indices found by the search are
 locally constant.
 
+With `periodic` the interval is a circle: the field has the same velocity at both ends and a
+point that leaves through one end comes back through the other. The same search runs on three
+copies of the interval side by side, after taking out the whole turns of the fields that never
+vanish (a turn takes the sum of the crossing times of all the cells).
+
 The other functions are the maps of the remaining families: `cpa_flow_numeric` (the same flow
 by numerical integration), `piecewise_linear` and `rational_quadratic`.
 
@@ -144,19 +149,33 @@ def _velocity_in_cell(x, c, V, slope, cells):
     return torch.where(from_left <= -from_right, V.gather(1, c) + a * from_left, V.gather(1, c + 1) + a * from_right), a
 
 
-def cpa_velocity(x, V, xmin=0.0, xmax=1.0, vertices=None):
+def _wrap(x, cells):
+    """(x brought into the interval by whole periods, how many periods it was away, the period)."""
+    length = cells.hi - cells.lo
+    away = ((x.detach() - cells.lo) / length).floor()
+    return x - away * length, away, length
+
+
+def _same_ends(V):
+    """A periodic field has one velocity at its two ends: that of the first vertex."""
+    return torch.cat([V[:, :-1], V[:, :1]], 1)
+
+
+def cpa_velocity(x, V, xmin=0.0, xmax=1.0, vertices=None, periodic=False):
     """v(x) for the field with vertex values V [n_batch, nc + 1].
 
     x: [n_batch, n_points], or [n_points] shared by the batch. Returns [n_batch, n_points].
-    vertices: as in `cpa_flow`.
+    vertices, periodic: as in `cpa_flow`.
     """
     cells = _Cells(V, xmin, xmax, vertices)
     x = _per_batch(x, V.shape[0])
+    if periodic:
+        V, x = _same_ends(V), _wrap(x, cells)[0]
     slope = (V[:, 1:] - V[:, :-1]) / cells.width
     return _velocity_in_cell(x, cells.of(x), V, slope, cells)[0]
 
 
-def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=None):
+def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=None, periodic=False):
     """phi^t(x): where the points x are after flowing for a time t along the field V.
 
     x: [n_batch, n_points], or [n_points] shared by the batch.
@@ -168,16 +187,49 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=Non
     vertices: [nc + 1], or [n_batch, nc + 1] with one set per batch element: the coordinates of
        the vertices, increasing, when the cells are not of equal width. xmin and xmax are then
        not used: the interval is the one between the first and the last vertex.
+    periodic: the interval is a circle. The velocity at the last vertex is not read: it is that
+       of the first one. The result is not brought back into the interval: y - x is how far each
+       point has travelled, whole turns included, so the map is increasing and
+       phi(x + length) = phi(x) + length. Take it modulo the length for positions on the circle.
 
     Returns y [n_batch, n_points], or (y, log_derivative). Differentiable in x, V, t and vertices.
     """
-    n_batch, nc = V.shape[0], V.shape[1] - 1
-    cells = _Cells(V, xmin, xmax, vertices)
-    h = cells.width
-    x = _per_batch(x, n_batch)
+    x = _per_batch(x, V.shape[0])
     t = torch.as_tensor(t, dtype=V.dtype, device=V.device).reshape(-1, 1)  # [1, 1] or [n_batch, 1]
     V = torch.where(t < 0, -V, V)  # the flow of v for a time -t is the flow of -v for a time t
     t = t.abs()
+    if not periodic:
+        return _flow(x, V, t, _Cells(V, xmin, xmax, vertices), log_derivative, contained=True)
+
+    nc = V.shape[1] - 1
+    cells = _Cells(V, xmin, xmax, vertices)
+    x, away, length = _wrap(x, cells)
+    once = V[:, :-1]  # the nc velocities of one turn
+    # Whole turns: a field that never vanishes carries every point around in the same time
+    ahead = torch.roll(once, -1, 1)
+    turns = (once * ahead > 0).all(1, keepdim=True)
+    safe = torch.where(turns, once, torch.ones_like(once))
+    period = ((cells.width / safe).abs() * _lam(torch.where(turns, (ahead - once) / safe, torch.zeros_like(once)))).sum(1, keepdim=True)
+    n_turns = torch.where(turns, (t / period).detach().floor(), torch.zeros_like(period))
+    t = (t - n_turns * period).clamp(min=0)
+    away = away + n_turns * torch.sign(once[:, :1])
+    # What is left is less than a turn: the point stays within one period of where it starts
+    three = torch.cat([once, once, once, once[:, :1]], 1)
+    if vertices is None:
+        tiled = _Cells(three, xmin - (xmax - xmin), xmax + (xmax - xmin), None)
+    else:
+        tiled = _Cells(three, None, None, torch.cat([vertices[..., :-1] - length, vertices[..., :-1], vertices + length], -1))
+    out = _flow(x, three, t, tiled, log_derivative, contained=False)
+    if log_derivative:
+        return out[0] + away * length, out[1]  # a whole turn has derivative 1
+    return out + away * length
+
+
+def _flow(x, V, t, cells, log_derivative, contained):
+    """The flow of V for the times t >= 0, [1, 1] or [n_batch, 1], on the points x
+    [n_batch, n_points]. `contained` keeps inside the interval the points that cannot leave it."""
+    n_batch, nc = V.shape[0], V.shape[1] - 1
+    h = cells.width
     slope = (V[:, 1:] - V[:, :-1]) / h  # [n_batch, nc]
     zero = torch.zeros(n_batch, 1, dtype=V.dtype, device=V.device)
 
@@ -234,8 +286,9 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=Non
     y = x0 + v0 * t0 * _phi1((a0 * t0).clamp(max=_MAX_EXPONENT[V.dtype]))
     # A trajectory that starts inside the interval cannot leave it through an end where the field
     # does not point outwards. Rounding can, after a strong contraction towards that end
-    y = torch.where((V[:, :1] >= 0) & (x >= cells.lo) & (y < cells.lo), cells.lo, y)
-    y = torch.where((V[:, -1:] <= 0) & (x <= cells.hi) & (y > cells.hi), cells.hi, y)
+    if contained:
+        y = torch.where((V[:, :1] >= 0) & (x >= cells.lo) & (y < cells.lo), cells.lo, y)
+        y = torch.where((V[:, -1:] <= 0) & (x <= cells.hi) & (y > cells.hi), cells.hi, y)
     if not log_derivative:
         return y
 
@@ -247,7 +300,9 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=Non
     return y, in_own_cell + torch.where(leaves, crossed + a0 * since_entry, torch.zeros_like(y))
 
 
-def cpa_flow_numeric(x, V, t=1.0, xmin=0.0, xmax=1.0, n_steps=50, method="rk4", log_derivative=False, vertices=None):
+def cpa_flow_numeric(
+    x, V, t=1.0, xmin=0.0, xmax=1.0, n_steps=50, method="rk4", log_derivative=False, vertices=None, periodic=False
+):
     """The same flow as `cpa_flow`, integrated with `n_steps` steps of a fixed-step method
     ("rk4" or "euler") instead of in closed form. It is here as the baseline that numerical
     integration of a velocity field gives: an approximation whose cost grows with `n_steps`, whose
@@ -262,9 +317,13 @@ def cpa_flow_numeric(x, V, t=1.0, xmin=0.0, xmax=1.0, n_steps=50, method="rk4", 
     cells = _Cells(V, xmin, xmax, vertices)
     x = _per_batch(x, V.shape[0])
     dt = torch.as_tensor(t, dtype=V.dtype, device=V.device).reshape(-1, 1) / n_steps
+    if periodic:
+        V = _same_ends(V)
     slope = (V[:, 1:] - V[:, :-1]) / cells.width
 
     def field(p):
+        if periodic:
+            p = _wrap(p, cells)[0]
         return _velocity_in_cell(p, cells.of(p), V, slope, cells)
 
     tangent = torch.ones_like(x) if log_derivative else None

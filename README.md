@@ -6,7 +6,7 @@ Four families share one interface, and `ComposedWarp` chains them:
 
 | class | the map | parameters | inverse | smoothness |
 |---|---|---|---|---|
-| `CPAWarp` | flow of a continuous piecewise-affine velocity field, integrated in closed form | `n_cells - 1` (steps of the field at the interior vertices), or any linear basis of fields | exact: the flow run backwards | C1 |
+| `CPAWarp` | flow of a continuous piecewise-affine velocity field, integrated in closed form; cells of any widths, fixed or free ends, or a circle | `n_cells - 1` (steps of the field at the interior vertices), or any linear basis of fields | exact: the flow run backwards | C1 |
 | `PiecewiseLinearWarp` | increasing piecewise-linear map, knots equally spaced | `n_segments` | exact | C0 (kinks) |
 | `RationalQuadraticWarp` | rational-quadratic spline, the map of neural spline flows | `3 n_bins + 1` | exact | C1 |
 | `NumericCPAWarp` | the fields of `CPAWarp`, integrated with fixed steps of Runge-Kutta 4 or Euler | as `CPAWarp` | approximate | a baseline |
@@ -101,6 +101,21 @@ y = warp(x, torch.zeros(8, warp.n_params), vertices=vertices)
 
 With the default basis a parameter gives the same slope to the field whatever the width of its
 cell, so the same parameter values are as strong a warp on any vertices.
+
+### Signals that repeat
+
+```python
+warp = CPAWarp(n_cells=16, periodic=True)       # the domain is a circle; 16 parameters
+theta = 0.5 * torch.randn(8, warp.n_params)
+x = warp.grid(100)                              # 100 points, without the end: it is the first point again
+y = warp(x, theta)                              # not brought back into [0, 1): y - x is the distance travelled
+aligned = warp.warp_signal(signals, theta)      # one period per signal, read modulo its length
+```
+
+The field has one velocity at the two ends of the domain, and a point that leaves through one
+end comes back through the other. The first parameter is a constant field, which turns the whole
+circle (a shift of the signal); a field that never vanishes carries the points around as many
+times as the time allows, still in closed form.
 
 ## Tests
 

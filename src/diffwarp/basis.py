@@ -8,20 +8,25 @@ import torch
 __all__ = ["nodal_basis", "step_basis", "basis_from_affine"]
 
 
-def nodal_basis(n_cells, zero_boundary=True, dtype=torch.float32):
+def nodal_basis(n_cells, zero_boundary=True, dtype=torch.float32, periodic=False):
     """The parameters are the velocities at the vertices themselves.
 
     With `zero_boundary` the two ends of the interval do not move, and the parameters are the
     velocities at the nc - 1 interior vertices. Without it there are nc + 1 parameters.
+    With `periodic` the two ends are one point of a circle, with one velocity: there are nc
+    parameters, and `zero_boundary` is not used.
     Its entries are 0 and 1, exact in any precision.
     """
-    if n_cells < 1 or (zero_boundary and n_cells < 2):
+    if n_cells < 1 or (zero_boundary and not periodic and n_cells < 2):
         raise ValueError("n_cells must be at least 1, and at least 2 with zero_boundary")
+    if periodic:
+        eye = torch.eye(n_cells, dtype=dtype)
+        return torch.cat([eye, eye[:1]], 0)
     eye = torch.eye(n_cells + 1, dtype=dtype)
     return eye[:, 1:-1].clone() if zero_boundary else eye
 
 
-def step_basis(n_cells, zero_boundary=True, dtype=torch.float32, device=None, vertices=None):
+def step_basis(n_cells, zero_boundary=True, dtype=torch.float32, device=None, vertices=None, periodic=False):
     """Each parameter is a step of the field at one vertex, so it pushes everything on one side
     of that vertex one way. It is the default of `CPAWarp`: found by gradient descent, a warp is
     recovered much more often with these parameters than with the vertex velocities, which act
@@ -30,7 +35,9 @@ def step_basis(n_cells, zero_boundary=True, dtype=torch.float32, device=None, ve
     With `zero_boundary`, a ramp is subtracted from each step, so that the field vanishes at both
     ends: the nc - 1 parameters are the steps at the interior vertices. Without it, the first
     parameter is a constant field (a translation) and the other nc are the steps at vertices 1 to
-    nc.
+    nc. With `periodic`, for the fields of a circle (the same velocity at both ends), the first
+    parameter is a constant field, which turns the circle, and the other nc - 1 are the steps with
+    their ramps; `zero_boundary` is not used.
 
     vertices: [..., nc + 1], the coordinates of the vertices when the cells are not of equal
         width. The basis then depends on them: the ramp is linear in the coordinate, and each
@@ -39,22 +46,29 @@ def step_basis(n_cells, zero_boundary=True, dtype=torch.float32, device=None, ve
         [..., nc + 1, n_params], in their precision and on their device; with cells of equal
         width it is the basis without `vertices`.
     """
-    if n_cells < 1 or (zero_boundary and n_cells < 2):
+    if n_cells < 1 or (zero_boundary and not periodic and n_cells < 2):
         raise ValueError("n_cells must be at least 1, and at least 2 with zero_boundary")
     if vertices is not None:
         dtype, device = vertices.dtype, vertices.device
     k = torch.arange(n_cells + 1, dtype=dtype, device=device)[:, None]
     j = torch.arange(1, n_cells, dtype=dtype, device=device)[None, :]
+    fixed_ends = zero_boundary or periodic
     if vertices is None:
-        if zero_boundary:
-            return (k >= j).to(dtype) - k / n_cells  # zero at both ends: k = 0, and k = n_cells where 1 - 1
-        return (k >= k.T).to(dtype)  # ones on and below the diagonal: the first column is the constant
-    first, last = vertices[..., :1], vertices[..., -1:]
-    width = (vertices[..., 1:] - vertices[..., :-1]) * (n_cells / (last - first))  # of each cell, 1 on average
-    if zero_boundary:
-        ramp = ((vertices - first) / (last - first))[..., None]
-        return ((k >= j).to(dtype) - ramp) * width[..., None, :-1]  # the step at vertex j climbs cell j - 1
-    return (k >= k.T).to(dtype) * torch.cat([torch.ones_like(first), width], -1)[..., None, :]
+        if fixed_ends:
+            basis = (k >= j).to(dtype) - k / n_cells  # zero at both ends: k = 0, and k = n_cells where 1 - 1
+        else:
+            return (k >= k.T).to(dtype)  # ones on and below the diagonal: the first column is the constant
+    else:
+        first, last = vertices[..., :1], vertices[..., -1:]
+        width = (vertices[..., 1:] - vertices[..., :-1]) * (n_cells / (last - first))  # of each cell, 1 on average
+        if fixed_ends:
+            ramp = ((vertices - first) / (last - first))[..., None]
+            basis = ((k >= j).to(dtype) - ramp) * width[..., None, :-1]  # the step at vertex j climbs cell j - 1
+        else:
+            return (k >= k.T).to(dtype) * torch.cat([torch.ones_like(first), width], -1)[..., None, :]
+    if periodic:
+        return torch.cat([torch.ones(*basis.shape[:-1], 1, dtype=dtype, device=device), basis], -1)
+    return basis
 
 
 def basis_from_affine(B, xmin=0.0, xmax=1.0, atol=1e-8):

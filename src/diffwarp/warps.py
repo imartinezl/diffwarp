@@ -56,13 +56,18 @@ class Warp(nn.Module):
         return torch.zeros(*lead, self.n_params, dtype=dtype, device=device)
 
     def grid(self, n_points, dtype=torch.float32, device=None):
-        """n_points equally spaced points covering the domain, ends included."""
+        """n_points equally spaced points covering the domain, ends included. In a periodic
+        warp the last end is left out: it is the first point again."""
+        if self.periodic:
+            steps = torch.arange(n_points, dtype=dtype, device=device) / n_points
+            return self.domain[0] + (self.domain[1] - self.domain[0]) * steps
         return torch.linspace(self.domain[0], self.domain[1], n_points, dtype=dtype, device=device)
 
     def warp_signal(self, signal, params, n_points=None, lengths=None, **options):
         """Signals read at the warped positions: out(x) = signal(w(x)).
 
-        signal: [n_batch, length] or [n_batch, channels, length], sampled on `grid(length)`.
+        signal: [n_batch, length] or [n_batch, channels, length], sampled on `grid(length)`. In
+            a periodic warp it is one period, which repeats.
         params: [n_batch, n_params], one map per signal, shared by its channels; or
             [n_batch, channels, n_params], one map per channel.
         lengths: [n_batch], for series of different lengths stored in one tensor: series b is
@@ -146,12 +151,18 @@ class CPAWarp(Warp):
         calls also take `vertices`, a tensor that replaces these: [n_cells + 1], or one set per
         map with the leading dimensions of the parameters. Those can be learned or predicted
         (`functional.increasing_knots` makes them out of unconstrained numbers).
+    periodic: the domain is a circle, for signals that repeat: the field has one velocity at the
+        two ends, and points leave through one and come back through the other. There are
+        n_cells parameters, the first of which turns the circle, and `zero_boundary` is not
+        used. The maps are not brought back into the domain: y - x is how far a point has
+        travelled, whole turns included (`warp_signal` reads the signal modulo its period).
     """
 
     _params_name = "theta"
 
-    def __init__(self, n_cells=None, zero_boundary=True, domain=None, basis=None, vertices=None, validate=True):
+    def __init__(self, n_cells=None, zero_boundary=True, domain=None, basis=None, vertices=None, periodic=False, validate=True):
         super().__init__()
+        self.periodic = bool(periodic)
         if vertices is not None:
             vertices = tuple(float(v) for v in (vertices.tolist() if torch.is_tensor(vertices) else vertices))
             if len(vertices) < 2 or not all(math.isfinite(v) for v in vertices) or not all(b > a for a, b in zip(vertices, vertices[1:])):
@@ -167,13 +178,16 @@ class CPAWarp(Warp):
         self.vertices = vertices
         self._set_domain((0.0, 1.0) if domain is None else domain, validate)
         if basis is None:
-            step_basis(n_cells, zero_boundary)  # refuses a number of cells that is too small
+            step_basis(n_cells, zero_boundary, periodic=periodic)  # refuses a number of cells that is too small
+            zero_boundary = zero_boundary and not periodic
         else:
             basis = torch.as_tensor(basis).detach().clone()
             if basis.dtype not in (torch.float32, torch.float64):
                 basis = basis.to(torch.float64)
             if basis.dim() != 2 or basis.shape[0] != n_cells + 1:
                 raise ValueError("basis must be [n_cells + 1, n_params] = [%d, n_params], got %s" % (n_cells + 1, tuple(basis.shape)))
+            if periodic and not (basis[0] == basis[-1]).all():
+                raise ValueError("in a periodic warp the first and last rows of the basis must be equal: they are one vertex")
             zero_boundary = bool((basis[0] == 0).all() and (basis[-1] == 0).all())
         self.n_cells = int(n_cells)
         self.zero_boundary = bool(zero_boundary)
@@ -182,7 +196,7 @@ class CPAWarp(Warp):
     @property
     def n_params(self):
         if self.basis is None:
-            return self.n_cells - 1 if self.zero_boundary else self.n_cells + 1
+            return self.n_cells if self.periodic else self.n_cells - 1 if self.zero_boundary else self.n_cells + 1
         return self.basis.shape[1]
 
     def basis_matrix(self, dtype=torch.float32, device=None, vertices=None):
@@ -192,15 +206,16 @@ class CPAWarp(Warp):
             return self.basis.to(dtype)
         if vertices is None:
             vertices = self.vertex_coordinates(dtype, device)
-        return step_basis(self.n_cells, self.zero_boundary, dtype=dtype, device=device, vertices=vertices)
+        return step_basis(self.n_cells, self.zero_boundary, dtype=dtype, device=device, vertices=vertices, periodic=self.periodic)
 
     def vertex_coordinates(self, dtype=torch.float32, device=None):
         """The `vertices` given to the warp as a tensor [n_cells + 1]; None for cells of equal width."""
         return None if self.vertices is None else torch.tensor(self.vertices, dtype=dtype, device=device)
 
     def extra_repr(self):
+        ends = "periodic" if self.periodic else "zero_boundary=%s" % self.zero_boundary
         cells = "" if self.vertices is None else ", cells of different widths"
-        return "n_cells=%d, n_params=%d, zero_boundary=%s, domain=%s%s" % (self.n_cells, self.n_params, self.zero_boundary, self.domain, cells)
+        return "n_cells=%d, n_params=%d, %s, domain=%s%s" % (self.n_cells, self.n_params, ends, self.domain, cells)
 
     def identity_params(self, n_batch=1, dtype=torch.float32, device=None):
         if device is None and self.basis is not None:
@@ -221,7 +236,7 @@ class CPAWarp(Warp):
             self._check_options(theta, vertices=vertices)
         if vertices is None:
             vertices = self.vertex_coordinates(theta.dtype, theta.device)
-        return F.cpa_velocity(x, self.vertex_velocities(theta, vertices), *self.domain, vertices=vertices)
+        return F.cpa_velocity(x, self.vertex_velocities(theta, vertices), *self.domain, vertices=vertices, periodic=self.periodic)
 
     def forward(self, x, theta, t=1.0, vertices=None):
         """y = phi^t(x). t is a number, or a tensor with one time per map: with the leading
@@ -248,7 +263,7 @@ class CPAWarp(Warp):
         return self._integrate(x, self.vertex_velocities(theta, vertices), t, log_derivative, vertices)
 
     def _integrate(self, x, V, t, log_derivative, vertices):
-        return F.cpa_flow(x, V, t, *self.domain, log_derivative=log_derivative, vertices=vertices)
+        return F.cpa_flow(x, V, t, *self.domain, log_derivative=log_derivative, vertices=vertices, periodic=self.periodic)
 
     def _per_map(self, lead, options):
         t, vertices = options.get("t"), options.get("vertices")
@@ -312,7 +327,7 @@ class NumericCPAWarp(CPAWarp):
 
     def _integrate(self, x, V, t, log_derivative, vertices):
         return F.cpa_flow_numeric(
-            x, V, t, *self.domain, n_steps=self.n_steps, method=self.method, log_derivative=log_derivative, vertices=vertices
+            x, V, t, *self.domain, n_steps=self.n_steps, method=self.method, log_derivative=log_derivative, vertices=vertices, periodic=self.periodic
         )
 
 
@@ -413,9 +428,6 @@ class ComposedWarp(Warp):
     def split(self, params):
         """The parameters of each warp, in order."""
         return params.split([warp.n_params for warp in self.warps], dim=-1)
-
-    def grid(self, n_points, dtype=torch.float32, device=None):
-        return self.warps[0].grid(n_points, dtype, device)
 
     def _map(self, x, params, inverse, log_derivative):
         steps = list(zip(self.warps, self.split(params)))
