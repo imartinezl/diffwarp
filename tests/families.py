@@ -15,6 +15,8 @@ FAMILIES = {
     "rational_quadratic_fixed_ends": lambda **kw: RationalQuadraticWarp(5, free_ends=False, **kw),
     "cpa_unequal_cells": lambda **kw: CPAWarp(vertices=UNEQUAL, **kw),
     "numeric_unequal_cells": lambda **kw: NumericCPAWarp(vertices=UNEQUAL, n_steps=40, **kw),
+    "cpa_closed_form_gradient": lambda **kw: CPAWarp(8, gradient="closed_form", **kw),
+    "cpa_closed_form_gradient_unequal_cells": lambda **kw: CPAWarp(vertices=UNEQUAL, gradient="closed_form", block_size=5, **kw),
     "composed": lambda **kw: ComposedWarp([RationalQuadraticWarp(3, **kw), CPAWarp(5, **kw), PiecewiseLinearWarp(4, **kw)]),
 }
 

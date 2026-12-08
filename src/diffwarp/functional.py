@@ -35,6 +35,7 @@ Inputs must be finite and float32 or float64; the classes of `diffwarp` check th
 functions do not.
 """
 import math
+import types
 
 import torch
 
@@ -49,20 +50,28 @@ __all__ = [
     "pad_series",
 ]
 
-# (threshold, coefficients) of the series used near zero for expm1(z) / z and log1p(u) / u.
+# (threshold, coefficients) of the series used near zero for expm1(z) / z and log1p(u) / u, and
+# for the three functions of the gradient in closed form (`_psi`, `_alpha`, `_beta`).
 # The thresholds are large on purpose: autograd differentiates whichever branch is active, and the
 # derivative obtained from the closed expression loses eps / |z| of relative accuracy.
 _SERIES = {
     torch.float32: (
         (0.1, tuple(1.0 / math.factorial(n + 1) for n in range(7))),
         (0.05, tuple((-1.0) ** n / (n + 1) for n in range(8))),
+        (0.1, tuple((n + 1.0) / math.factorial(n + 2) for n in range(7))),
+        (0.05, tuple((-1.0) ** n / (n + 2) for n in range(8))),
+        (0.05, tuple((-1.0) ** n * (n + 1) / (n + 2) for n in range(8))),
     ),
     torch.float64: (
         (0.01, tuple(1.0 / math.factorial(n + 1) for n in range(8))),
         (0.01, tuple((-1.0) ** n / (n + 1) for n in range(9))),
+        (0.01, tuple((n + 1.0) / math.factorial(n + 2) for n in range(8))),
+        (0.01, tuple((-1.0) ** n / (n + 2) for n in range(9))),
+        (0.01, tuple((-1.0) ** n * (n + 1) / (n + 2) for n in range(9))),
     ),
 }
 _MAX_EXPONENT = {torch.float32: 80.0, torch.float64: 700.0}  # exp() of these is still finite
+_BLOCK = 1 << 18  # values of every tensor of a block, with gradient="closed_form"
 
 
 def _series(dtype, which):
@@ -95,6 +104,21 @@ def _phi1(z):
 def _lam(u):
     """log1p(u) / u for u > -1, equal to 1 at u = 0. The caller masks the entries with u <= -1."""
     return _guarded(u, lambda s: torch.log1p(s) / s, *_series(u.dtype, 1))
+
+
+def _psi(z):
+    """The derivative of `_phi1`: (z exp(z) - expm1(z)) / z^2, equal to 1/2 at z = 0."""
+    return _guarded(z, lambda s: (s * torch.exp(s) - torch.expm1(s)) / (s * s), *_series(z.dtype, 2))
+
+
+def _alpha(u):
+    """(u - log1p(u)) / u^2 for u > -1, equal to 1/2 at u = 0."""
+    return _guarded(u, lambda s: (s - torch.log1p(s)) / (s * s), *_series(u.dtype, 3))
+
+
+def _beta(u):
+    """(log1p(u) - u / (1 + u)) / u^2 for u > -1, equal to 1/2 at u = 0."""
+    return _guarded(u, lambda s: (torch.log1p(s) - s / (1 + s)) / (s * s), *_series(u.dtype, 4))
 
 
 def _cell(x, xmin, h, nc):
@@ -175,7 +199,9 @@ def cpa_velocity(x, V, xmin=0.0, xmax=1.0, vertices=None, periodic=False):
     return _velocity_in_cell(x, cells.of(x), V, slope, cells)[0]
 
 
-def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=None, periodic=False):
+def cpa_flow(
+    x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=None, periodic=False, gradient="autograd", block_size=None
+):
     """phi^t(x): where the points x are after flowing for a time t along the field V.
 
     x: [n_batch, n_points], or [n_points] shared by the batch.
@@ -192,6 +218,14 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=Non
        point has travelled, whole turns included, so the map is increasing and
        phi(x + length) = phi(x) + length. Take it modulo the length for positions on the circle.
 
+    gradient: "autograd" differentiates the operations of the closed form. "closed_form" uses
+       gradients written by hand that keep no graph (see `_flow_gradients`): first derivatives
+       only, in x, V and t, and none for the vertices.
+    block_size: with gradient="closed_form", the points of each map computed at a time, which is
+       what bounds the memory: smaller blocks take less, and are slower where the operations
+       run on several threads. By default as many as make 262,144 values among all the maps;
+       0 for all at once.
+
     Returns y [n_batch, n_points], or (y, log_derivative). Differentiable in x, V, t and vertices.
     """
     x = _per_batch(x, V.shape[0])
@@ -199,7 +233,7 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=Non
     V = torch.where(t < 0, -V, V)  # the flow of v for a time -t is the flow of -v for a time t
     t = t.abs()
     if not periodic:
-        return _flow(x, V, t, _Cells(V, xmin, xmax, vertices), log_derivative, contained=True)
+        return _integrate(x, V, t, _Cells(V, xmin, xmax, vertices), log_derivative, True, gradient, block_size)
 
     nc = V.shape[1] - 1
     cells = _Cells(V, xmin, xmax, vertices)
@@ -219,15 +253,22 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=Non
         tiled = _Cells(three, xmin - (xmax - xmin), xmax + (xmax - xmin), None)
     else:
         tiled = _Cells(three, None, None, torch.cat([vertices[..., :-1] - length, vertices[..., :-1], vertices + length], -1))
-    out = _flow(x, three, t, tiled, log_derivative, contained=False)
+    out = _integrate(x, three, t, tiled, log_derivative, False, gradient, block_size)
     if log_derivative:
         return out[0] + away * length, out[1]  # a whole turn has derivative 1
     return out + away * length
 
 
-def _flow(x, V, t, cells, log_derivative, contained):
-    """The flow of V for the times t >= 0, [1, 1] or [n_batch, 1], on the points x
-    [n_batch, n_points]. `contained` keeps inside the interval the points that cannot leave it."""
+def _route(x, V, t, cells):
+    """Where the flow of V takes every point x in the time t: the first half of `_flow`.
+
+    Of every cell: `slope`, the time `T` to cross it (zero when it is not crossed) and whether it
+    is `crossable`. Of every point: its cell `c`, its velocity `v` and the slope `a` there,
+    whether it moves to the `right`, the vertex `k_ahead` it is heading to, the time `tau` to
+    reach it and whether it `leaves` its cell; and, where it ends, the cell `m`, the vertex
+    `k_entry` it came in through and the time `since_entry`. `x0`, `v0`, `t0` and `a0` are the
+    start, velocity, time and slope of the stretch inside that last cell.
+    """
     n_batch, nc = V.shape[0], V.shape[1] - 1
     h = cells.width
     slope = (V[:, 1:] - V[:, :-1]) / h  # [n_batch, nc]
@@ -280,6 +321,17 @@ def _flow(x, V, t, cells, log_derivative, contained):
     v0 = torch.where(leaves, V.gather(1, k_entry), v)
     t0 = torch.where(leaves, since_entry, t.expand_as(x))
     a0 = slope.gather(1, m)
+    return types.SimpleNamespace(
+        slope=slope, T=T, crossable=crossable, zero=zero, c=c, v=v, a=a, right=right, k_ahead=k_ahead, tau=tau,
+        leaves=leaves, m=m, k_entry=k_entry, since_entry=since_entry, x0=x0, v0=v0, t0=t0, a0=a0,
+    )  # fmt: skip
+
+
+def _flow(x, V, t, cells, log_derivative, contained):
+    """The flow of V for the times t >= 0, [1, 1] or [n_batch, 1], on the points x
+    [n_batch, n_points]. `contained` keeps inside the interval the points that cannot leave it."""
+    r = _route(x, V, t, cells)
+    x0, v0, t0, a0 = r.x0, r.v0, r.t0, r.a0
     # exp(a0 t0) overflows when the expansion is more than the precision can hold. A point that
     # stays that long in an expanding cell is closer to a zero of the field than the precision
     # resolves, and the bound leaves it there (on the zero itself, 0 times infinity would be NaN)
@@ -293,11 +345,170 @@ def _flow(x, V, t, cells, log_derivative, contained):
         return y
 
     # log dy/dx = integral of the slope along the trajectory: own cell, cells crossed, last cell
-    W = torch.cat([zero, (slope * T).cumsum(1)], 1)
-    W_ahead, W_entry = W.gather(1, k_ahead), W.gather(1, k_entry)
-    crossed = torch.where(right, W_entry - W_ahead, W_ahead - W_entry)
-    in_own_cell = a * torch.where(leaves, tau, t.expand_as(x))
-    return y, in_own_cell + torch.where(leaves, crossed + a0 * since_entry, torch.zeros_like(y))
+    W = torch.cat([r.zero, (r.slope * r.T).cumsum(1)], 1)
+    W_ahead, W_entry = W.gather(1, r.k_ahead), W.gather(1, r.k_entry)
+    crossed = torch.where(r.right, W_entry - W_ahead, W_ahead - W_entry)
+    in_own_cell = r.a * torch.where(r.leaves, r.tau, t.expand_as(x))
+    return y, in_own_cell + torch.where(r.leaves, crossed + a0 * r.since_entry, torch.zeros_like(y))
+
+
+def _flow_gradients(x, V, t, cells, contained, gy, gl, dV, dx, dt):
+    """The gradients of sum(gy * y + gl * log_derivative), for the outputs (y, log_derivative) of
+    `_flow` on the points x, written by hand: added to dV [n_batch, nc + 1] and to dt
+    [n_batch, 1], and written in dx [n_batch, n_points] if it is not None. gy and gl are
+    [n_batch, n_points] or None.
+
+    A change dv of the field moves the end of a trajectory by the integral, along the trajectory,
+    of dv at each point times the derivative of the flow from that point to the end. For dv the
+    hat function of a vertex and a field that is affine in each cell, the integral has a closed
+    form in each cell; with s the time spent in the cell from a point where the velocity is v_s,
+    a the slope, z = a s, and the hat equal to N_s at that point and of slope n,
+
+        N_s s phi1(z) + n v_s s^2 psi(z)                                       (phi1' = psi)
+
+    and it is carried to the end by v(y) / v(where the cell is left). The trajectory has three
+    stretches: the cell of the point, the cells it crosses whole, and the cell where it ends.
+    For a cell crossed whole the integral depends on the cell alone (`whole_left`, `whole_right`
+    below, for its two vertices), so the points only have to be counted: each one adds its weight
+    to a range of cells, which is two entries of a difference array and one running sum. Nothing
+    of size [n_points, nc] is built, and nothing is kept from the forward pass.
+
+    The log-derivative is log|v(y)| - log|v(x)|. For a point that leaves its cell this is
+    log|V_entry| - log|v(x)| + a_last since_entry, and since_entry is the time left after the
+    stretches before, whose derivatives are the same integrals: it adds gl a_last to the weight.
+    """
+    r = _route(x, V, t, cells)
+    leaves, right, c, m = r.leaves, r.right, r.c, r.m
+    zero, one = torch.zeros_like(r.v), torch.ones_like(r.v)
+
+    def width(k):
+        if cells.uniform:
+            return cells.width
+        return cells.width[k] if cells.width.dim() == 1 else cells.width.gather(1, k)
+
+    h_own, h_last = width(c), width(m)
+    z_last = (r.a0 * r.t0).clamp(max=_MAX_EXPONENT[V.dtype])
+    growth = torch.exp(z_last)
+    v_end = r.v0 * growth  # v(y)
+    if gy is None:
+        gy = zero
+    elif contained:  # the points that `_flow` holds on an end of the interval do not move
+        y = r.x0 + r.v0 * r.t0 * _phi1(z_last)
+        held = ((V[:, :1] >= 0) & (x >= cells.lo) & (y < cells.lo)) | ((V[:, -1:] <= 0) & (x <= cells.hi) & (y > cells.hi))
+        gy = gy.masked_fill(held, 0.0)
+    weight = gy * v_end if gl is None else gy * v_end + gl * r.a0
+    dt += weight.sum(1, keepdim=True)
+    v_start = torch.where(leaves, r.v, one)
+
+    # ---- the cell of the point: until it leaves it, or all the time
+    s = torch.where(leaves, r.tau, t.expand_as(x))
+    z = (r.a * s).clamp(max=_MAX_EXPONENT[V.dtype])
+    flat, tilt = s * _phi1(z), r.v / h_own * s * s * _psi(z)
+    from_left, from_right = (x - cells.vertex(c)) / h_own, (cells.vertex(c + 1) - x) / h_own
+    carried = torch.where(leaves, weight / torch.where(leaves, V.gather(1, r.k_ahead), one), gy)
+    to_left, to_right = carried * (from_right * flat - tilt), carried * (from_left * flat + tilt)
+    if gl is not None:
+        there = gl / v_start
+        stays = gl * t / h_own
+        to_left = to_left - torch.where(leaves, there * from_right, stays)
+        to_right = to_right - torch.where(leaves, there * from_left, -stays)
+    dV.scatter_add_(1, c, to_left)
+    dV.scatter_add_(1, c + 1, to_right)
+
+    # ---- the cell where it ends, from the vertex it came in through
+    flat, tilt = r.t0 * _phi1(z_last), r.v0 / h_last * r.t0 * r.t0 * _psi(z_last)
+    to_left, to_right = gy * (torch.where(right, flat, zero) - tilt), gy * (torch.where(right, zero, flat) + tilt)
+    if gl is not None:
+        entry = gl / torch.where(leaves, r.v0, one)
+        stays = gl * r.t0 / h_last
+        to_left = to_left + torch.where(right, entry, zero) - stays
+        to_right = to_right + torch.where(right, zero, entry) + stays
+    dV.scatter_add_(1, m, torch.where(leaves, to_left, zero))
+    dV.scatter_add_(1, m + 1, torch.where(leaves, to_right, zero))
+
+    # ---- the cells crossed whole: c + 1 ... m - 1 to the right, m + 1 ... c - 1 to the left
+    signed = torch.where(leaves, torch.where(right, weight, -weight), zero)
+    ends = torch.zeros_like(V)
+    ends.scatter_add_(1, torch.where(right, c + 1, m + 1), signed)
+    ends.scatter_add_(1, torch.where(right, m, c), -signed)
+    through = ends.cumsum(1)[:, :-1]  # of every cell, the weight of the points that cross it
+    v_left = torch.where(r.crossable, V[:, :-1], torch.ones_like(r.T))
+    u = torch.where(r.crossable, (V[:, 1:] - V[:, :-1]) / v_left, torch.zeros_like(r.T))
+    scale = torch.where(r.crossable, cells.width / (v_left * v_left), torch.zeros_like(r.T))
+    dV[:, :-1] += through * scale * _alpha(u)
+    dV[:, 1:] += through * scale * _beta(u)
+
+    if dx is not None:
+        out = gy * torch.where(leaves, v_end / v_start, growth)
+        if gl is not None:
+            out = out + torch.where(leaves, gl * (r.a0 - r.a) / v_start, zero)
+        dx.copy_(out)
+
+
+def _points_per_block(block_size, n_batch, n_points):
+    if block_size is None:
+        return max(1, _BLOCK // n_batch)
+    return n_points if block_size <= 0 else block_size
+
+
+class _ClosedFormFlow(torch.autograd.Function):
+    """`_flow` with the gradients of `_flow_gradients` in place of those of autograd. Neither
+    pass keeps a graph, so the points can go in blocks: the memory is that of the inputs, the
+    outputs and one block."""
+
+    @staticmethod
+    def forward(x, V, t, cells, log_derivative, contained, block_size):
+        n_points = x.shape[1]
+        step = _points_per_block(block_size, V.shape[0], n_points)
+        if step >= n_points:
+            return _flow(x, V, t, cells, log_derivative, contained)
+        outputs = [torch.empty(x.shape, dtype=V.dtype, device=V.device) for _ in range(1 + log_derivative)]
+        for start in range(0, n_points, step):
+            block = _flow(x[:, start : start + step], V, t, cells, log_derivative, contained)
+            for output, values in zip(outputs, block if log_derivative else (block,)):
+                output[:, start : start + step] = values
+        return tuple(outputs) if log_derivative else outputs[0]
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        x, V, t, cells, _, contained, block_size = inputs
+        ctx.save_for_backward(x, V, t)
+        ctx.set_materialize_grads(False)
+        ctx.options = (cells, contained, block_size)
+
+    @staticmethod
+    @torch.autograd.function.once_differentiable
+    def backward(ctx, gy, gl=None):
+        x, V, t = ctx.saved_tensors
+        cells, contained, block_size = ctx.options
+        need_x, need_V, need_t = ctx.needs_input_grad[:3]
+        if gy is None and gl is None:
+            return (None,) * 7
+        n_points = x.shape[1]
+        step = _points_per_block(block_size, V.shape[0], n_points)
+        dV = torch.zeros_like(V)
+        dt = torch.zeros(V.shape[0], 1, dtype=V.dtype, device=V.device)
+        dx = torch.empty(x.shape, dtype=V.dtype, device=V.device) if need_x else None
+        for start in range(0, n_points, step):
+            block = slice(start, start + step)
+            _flow_gradients(
+                x[:, block], V, t, cells, contained,
+                None if gy is None else gy[:, block], None if gl is None else gl[:, block],
+                dV, None if dx is None else dx[:, block], dt,
+            )  # fmt: skip
+        if t.shape[0] == 1:
+            dt = dt.sum(0, keepdim=True)
+        return dx, dV if need_V else None, dt if need_t else None, None, None, None, None
+
+
+def _integrate(x, V, t, cells, log_derivative, contained, gradient, block_size):
+    if gradient == "autograd":
+        return _flow(x, V, t, cells, log_derivative, contained)
+    if gradient != "closed_form":
+        raise ValueError("gradient must be 'autograd' or 'closed_form', got %r" % (gradient,))
+    if cells.verts.requires_grad:
+        raise ValueError("gradient='closed_form' has no gradient for the vertices: use gradient='autograd' to learn them")
+    return _ClosedFormFlow.apply(x, V, t, cells, log_derivative, contained, block_size)
 
 
 def cpa_flow_numeric(

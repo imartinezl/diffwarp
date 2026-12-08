@@ -156,13 +156,30 @@ class CPAWarp(Warp):
         n_cells parameters, the first of which turns the circle, and `zero_boundary` is not
         used. The maps are not brought back into the domain: y - x is how far a point has
         travelled, whole turns included (`warp_signal` reads the signal modulo its period).
+    gradient: "autograd", the default, lets autograd differentiate the closed form of the flow.
+        "closed_form" uses the gradients written by hand (`functional.cpa_flow`), which keep
+        no graph: training takes the memory of the inputs, the outputs and one block of
+        points, in place of tens of times the size of the result. In exchange there are only
+        first derivatives (no gradient of a gradient), none for `vertices`, and the transforms
+        of `torch.func` other than `grad` do not apply.
+    block_size: with gradient="closed_form", the points of each map that are computed at a time.
+        By default, as many as make 262,144 values among all the maps; 0 for all at once. Smaller
+        blocks take less memory and, where the operations run on several threads, more time.
     """
 
     _params_name = "theta"
 
-    def __init__(self, n_cells=None, zero_boundary=True, domain=None, basis=None, vertices=None, periodic=False, validate=True):
+    def __init__(
+        self, n_cells=None, zero_boundary=True, domain=None, basis=None, vertices=None, periodic=False, validate=True,
+        gradient="autograd", block_size=None,
+    ):  # fmt: skip
         super().__init__()
         self.periodic = bool(periodic)
+        if gradient not in ("autograd", "closed_form"):
+            raise ValueError("gradient must be 'autograd' or 'closed_form', got %r" % (gradient,))
+        if block_size is not None and (isinstance(block_size, bool) or not isinstance(block_size, int) or block_size < 0):
+            raise ValueError("block_size must be None or a number of points, 0 for all of them, got %r" % (block_size,))
+        self.gradient, self.block_size = gradient, block_size
         if vertices is not None:
             vertices = tuple(float(v) for v in (vertices.tolist() if torch.is_tensor(vertices) else vertices))
             if len(vertices) < 2 or not all(math.isfinite(v) for v in vertices) or not all(b > a for a, b in zip(vertices, vertices[1:])):
@@ -215,7 +232,8 @@ class CPAWarp(Warp):
     def extra_repr(self):
         ends = "periodic" if self.periodic else "zero_boundary=%s" % self.zero_boundary
         cells = "" if self.vertices is None else ", cells of different widths"
-        return "n_cells=%d, n_params=%d, %s, domain=%s%s" % (self.n_cells, self.n_params, ends, self.domain, cells)
+        gradient = "" if self.gradient == "autograd" else ", gradient=%s" % self.gradient
+        return "n_cells=%d, n_params=%d, %s, domain=%s%s%s" % (self.n_cells, self.n_params, ends, self.domain, cells, gradient)
 
     def identity_params(self, n_batch=1, dtype=torch.float32, device=None):
         if device is None and self.basis is not None:
@@ -263,7 +281,10 @@ class CPAWarp(Warp):
         return self._integrate(x, self.vertex_velocities(theta, vertices), t, log_derivative, vertices)
 
     def _integrate(self, x, V, t, log_derivative, vertices):
-        return F.cpa_flow(x, V, t, *self.domain, log_derivative=log_derivative, vertices=vertices, periodic=self.periodic)
+        return F.cpa_flow(
+            x, V, t, *self.domain, log_derivative=log_derivative, vertices=vertices, periodic=self.periodic,
+            gradient=self.gradient, block_size=self.block_size,
+        )  # fmt: skip
 
     def _per_map(self, lead, options):
         t, vertices = options.get("t"), options.get("vertices")
@@ -315,6 +336,8 @@ class NumericCPAWarp(CPAWarp):
 
     def __init__(self, n_cells=None, n_steps=50, method="rk4", **kwargs):
         super().__init__(n_cells, **kwargs)
+        if self.gradient != "autograd":
+            raise ValueError("gradient=%r is for the closed form of the flow: a numerical integration is differentiated by autograd" % (self.gradient,))
         if method not in ("rk4", "euler"):
             raise ValueError("method must be 'rk4' or 'euler', got %r" % (method,))
         if int(n_steps) < 1:
