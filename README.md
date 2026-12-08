@@ -14,7 +14,8 @@ Four families share one interface, and `ComposedWarp` chains them:
 Everything is written with plain tensor operations, so
 
 - nothing is compiled, at install time or at import time;
-- gradients with respect to the points and the parameters come from autograd;
+- gradients with respect to the points and the parameters come from autograd (or, for the flow,
+  from formulas written by hand that take much less memory: see "Less memory when training");
 - it runs wherever PyTorch runs, in `float32` or `float64`.
 
 ```python
@@ -230,6 +231,73 @@ of the size of the result for the backward pass of autograd.
 sizes of the inputs change; after that the flow is 4 to 5 times faster forward and 2 to 4 times
 faster forward and backward (32 x 1000 points: 1.20 to 0.32 ms and 2.59 to 1.34 ms).
 
+### Less memory when training
+
+```python
+warp = CPAWarp(16, gradient="closed_form")      # block_size=... sets the points computed at a time
+```
+
+With `gradient="closed_form"` the gradients of the flow are not those of autograd: they come
+from formulas written by hand (the change of the end of a trajectory when the velocity of a
+vertex changes is an integral along the trajectory, with a closed form in every cell), which
+keep nothing from the forward pass. The points are then computed in blocks, and the memory is
+that of the inputs, the outputs and one block. The maps are the same to the last bit, and the
+gradients agree with those of autograd to rounding (`tests/test_closed_form_gradient.py`).
+
+What it costs: time (see the table below: on the CPU the blocks are too small for several
+threads to help, and the backward pass finds again where every point went), and generality:
+first derivatives only (a gradient of a gradient is refused), no gradient for `vertices`, and of
+the transforms of `torch.func` only `grad`.
+
+## The measurement of FG-CPAB, on the CPU
+
+```bash
+python benchmarks/fgcpab_protocol.py cpu --compile --difw ../difw --libcpab ../terceros/libcpab
+```
+
+The 1D measurement of the FG-CPAB paper (arXiv 2610.34766, appendix A: 16 maps of 125,000
+points, float32, forward latency, latency of `backward()` alone and peak memory, against the
+number of cells), repeated on the CPU of an Apple laptop with six threads. FG-CPAB itself runs
+only on NVIDIA GPUs and is not in this table; `colab/diffwarp_cuda.ipynb` measures it.
+
+Each entry is for 2 / 10 / 50 cells (`benchmarks/results/fgcpab_protocol_cpu.txt` has all seven):
+
+| | forward, ms | `backward()`, ms | memory, MiB |
+|---|---|---|---|
+| diffwarp, gradients of autograd | 21 / 21 / 23 | 23 / 23 / 23 | 437 / 434 / 434 |
+| diffwarp, `gradient="closed_form"` | 45 / 43 / 44 | 92 / 90 / 97 | 49 / 54 / 49 |
+| the same, all the points in one block | 20 / 23 / 22 | 46 / 50 / 47 | 393 / 392 / 393 |
+| diffwarp with `torch.compile` | 6.5 / 6.6 / 8.0 | 14 / 14 / 14 | not measured |
+| difw, its C++ extension | 21 / 37 / 51 | 26 / 47 / 116 | 107 / 290 / 1206 |
+
+The result alone takes 7.6 MiB. What the table says:
+
+- the time and the memory of diffwarp do not depend on the number of cells; those of difw grow
+  with it (its gradient keeps one value per point and per parameter);
+- with the gradients of autograd diffwarp is as fast as the C++ extension of difw with 2 cells;
+  with 50 it is 2 times faster forward and 5 times faster backward. It takes more memory than
+  difw below about 17 cells, and less above;
+- `gradient="closed_form"` divides the memory by 9 and multiplies the time of the backward pass
+  by 4. Smaller blocks go further both ways: with `block_size=1024`, about 9 MiB (little more
+  than the result) and twice that time again. With all the points in one block it is the time
+  that is recovered (2 times that of autograd) and the memory that is not;
+- `torch.compile` is the fastest here: 3 times faster forward than without it.
+
+diffwarp agrees with difw to 3e-7 on the maps of this measurement (`diffwarp, fields of difw`
+in the results).
+
+## On an NVIDIA GPU
+
+`colab/diffwarp_cuda.ipynb` runs the tests, the memory measurement and the comparison with the
+other libraries on the GPU of a Google Colab session. It takes the repository as one file,
+
+```bash
+git archive --format=zip -o diffwarp_bundle.zip HEAD
+```
+
+which it asks for, and gives back `diffwarp_colab_results.zip` with everything it printed and
+measured.
+
 ## Status
 
 Tested with PyTorch 2.15 and Python 3.14 on macOS (CPU and Apple GPU), also installed from its
@@ -238,8 +306,8 @@ PyTorch; `.github/workflows/tests.yml` is there for the last two and has not run
 
 Known limits:
 
-- Memory per point is high when training (see above). A gradient written by hand instead of
-  autograd would lower it; it is not done.
+- Memory per point is high when training with the gradients of autograd (see above).
+  `gradient="closed_form"` lowers it and is slower; it has not been tried on an NVIDIA GPU.
 - A periodic flow has no derivative with respect to the field where the field touches zero
   without crossing it: that is where it starts to turn the circle.
 
