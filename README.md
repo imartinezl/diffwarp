@@ -2,6 +2,9 @@
 
 Differentiable increasing maps of an interval ("warps") in PyTorch. Early version.
 
+`BoxWarp` builds, from the closed-form flow, bijections of a box in two or three dimensions with
+an exact inverse and an exact Jacobian determinant: see "Two and three dimensions".
+
 Four families share one interface, and `ComposedWarp` chains them:
 
 | class | the map | parameters | inverse | smoothness |
@@ -117,6 +120,98 @@ The field has one velocity at the two ends of the domain, and a point that leave
 end comes back through the other. The first parameter is a constant field, which turns the whole
 circle (a shift of the signal); a field that never vanishes carries the points around as many
 times as the time allows, still in closed form.
+
+## Two and three dimensions
+
+```python
+from diffwarp import BoxWarp
+
+box = BoxWarp(n_cells=(8, 8), n_steps=2)        # a grid of 8 x 8 cells on the unit square; 126 parameters
+weights = 0.2 * torch.randn(4, box.n_params)    # one map per row
+points = box.grid((64, 48))                     # [64 * 48, 2]: the pixels of an image, shared by the batch
+
+moved = box(points, weights)                    # [4, 3072, 2]
+back = box.inverse(moved, weights)              # the points again, to rounding
+moved, log_det = box.forward_with_log_determinant(points, weights)   # log of the Jacobian determinant
+
+images = torch.randn(4, 3, 64, 48)              # [batch, channels, height, width]
+warped = box.warp_image(images, weights)        # images read at the warped positions
+```
+
+`BoxWarp` maps a box onto itself. `n_cells=(8, 8, 8)` does it for volumes, with images
+`[batch, channels, depth, height, width]`. Its velocity field is given on a grid: the component
+along each axis has a value at every vertex, is zero on the two faces across that axis, so that
+no point leaves, is linear along its own axis inside a cell and is interpolated linearly across
+the other axes.
+
+The flow of such a field has no closed form: inside a cell it has one, but the time at which a
+trajectory leaves the cell does not. So the map is not that flow. It moves one coordinate at a
+time: on every line parallel to an axis, the component along that axis is a continuous
+piecewise-affine field of one variable, and its flow is the closed form of `CPAWarp`. A step
+moves the coordinates in turn and then again in the opposite order, and `n_steps` of them make
+the map. From that:
+
+- the inverse is the same moves backwards: exact for any number of steps and any strength of
+  the field, and it costs what the forward map costs;
+- the Jacobian determinant is the product of the derivatives of the moves: exact and positive,
+  so the map cannot fold;
+- with more steps the map converges to the flow of the whole field, with order two (the error
+  falls by four when the steps double). `t` is a time as in `CPAWarp` and `t=-1` is the inverse,
+  but with a fixed number of steps two halves of the time are the whole time with twice the
+  steps, not with the same ones;
+- the map is continuous, and its first derivatives jump across the lines of the grid and their
+  images (the determinant does not).
+
+The exact inverse is not special to these flows: any increasing map of one coordinate whose
+parameters depend on the others gives it, as in the coupling layers of normalising flows. What
+the closed form adds is that the parameters are a velocity field, with a time and a flow that
+the map approaches.
+
+```bash
+python benchmarks/bench_box.py mps large
+python benchmarks/fit_box.py
+```
+
+compare it with the usual way of integrating a velocity field on the pixels of an image, scaling
+and squaring (7 squarings), whose inverse is scaling and squaring of the opposite field. One run
+(2026-12-08, Apple Silicon, 6 CPU threads, PyTorch 2.15, float32, `n_steps=2`):
+
+| pixels, cells | BoxWarp, CPU | scaling and squaring, CPU | BoxWarp, Apple GPU | scaling and squaring, Apple GPU |
+|---|---|---|---|---|
+| 256 x 256, 8 x 8 | 54 / 103 ms | 3.9 / 10.9 | 12.7 / 24.9 | 0.6 / 1.7 |
+| 512 x 512, 16 x 16 | 80 / 172 | 10.9 / 33.8 | 13.4 / 24.7 | 0.6 / 1.5 |
+| 64 x 64 x 64, 8 x 8 x 8 | 147 / 313 | 37 / 121 | 28.6 / 42.3 | 0.9 / 2.6 |
+| 128 x 128 x 128, 16 x 16 x 16 | 516 / 2044 | 307 / 986 | 163 / 314 | 8.8 / 21.5 |
+
+(forward / forward and gradient, for the map at every pixel.) After the map and its inverse a
+pixel of the 256 x 256 image is back within 0.0001 pixels with `BoxWarp`, which is the rounding
+of float32 (1e-13 in float64), and within 0.02, 0.14 and 1.2 pixels with scaling and squaring
+when the largest velocity is 0.05, 0.15 and 0.4 sides of the box per unit of time.
+
+`fit_box.py` recovers a known deformation of a 128 x 128 image from the image and its deformed
+copy, by Adam from the identity. The deformation is the flow of a few sines, which no method
+represents. Mean of three images; "map" is the mean distance in pixels between the recovered map
+and the true one, which is 1.7 and 4.3 pixels before fitting:
+
+| largest displacement | | BoxWarp, 8 x 8 cells | BoxWarp, 16 x 16 | the same field, scaling and squaring, 8 x 8 / 16 x 16 | a velocity per pixel, scaling and squaring, best penalty / no penalty |
+|---|---|---|---|---|---|
+| 4 pixels | map | 0.17 (step basis), 0.16 (nodal) | 0.18, 0.12 | 0.15 / 0.12 | 0.31 / 1.48 |
+| | round trip, pixels | 0.00002 | 0.00002 | 0.04 / 0.04 | 0.04 / 4.8 |
+| 10 pixels | map | 0.44, 0.36 | 0.49, 0.52 | 0.36 / 0.58 | 0.83 / 3.29 |
+| | round trip, pixels | 0.00002 | 0.00002 | 0.09 / 0.16 | 0.5 / 11 |
+| | ms per iteration, CPU | 17 to 19 | 17 to 18 | 5.7 | 3.6 |
+
+What it says: the map is recovered as well as with scaling and squaring of the same field, and
+both do better than a velocity per pixel with a penalty on its differences, so the accuracy
+comes from the field with few parameters and not from how it is integrated. What `BoxWarp` adds
+is the inverse, exact instead of to a tenth of a pixel, and a determinant that is known and
+positive (the velocity per pixel folds 3 to 6 % of the pixels without a penalty). It pays for
+them in time: three to five times slower per iteration here, 2 to 14 times on the CPU and 15 to
+32 times on the Apple GPU in the table above. The two bases do about as well as each other.
+
+What it does not say: one kind of image and of deformation, three images, one image size, plain
+Adam with a learning rate per method chosen on a fourth image, no multiresolution and no
+comparison with a registration library. It is not a registration benchmark.
 
 ## Install
 
@@ -314,6 +409,8 @@ PyTorch; `.github/workflows/tests.yml` is there for the last two and has not run
 
 Known limits:
 
+- `BoxWarp` is several times slower than scaling and squaring (see "Two and three
+  dimensions"); it has been measured on synthetic images only.
 - Memory per point is high when training with the gradients of autograd (see above).
   `gradient="closed_form"` lowers it and is slower; it has not been tried on an NVIDIA GPU.
 - A periodic flow has no derivative with respect to the field where the field touches zero

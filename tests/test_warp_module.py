@@ -258,5 +258,6 @@ def test_torch_compile_gives_the_same_result():
 
 def test_public_names():
     families = {"CPAWarp", "NumericCPAWarp", "PiecewiseLinearWarp", "RationalQuadraticWarp", "ComposedWarp"}
-    assert set(diffwarp.__all__) == families | {"Warp", "basis_from_affine", "functional", "nodal_basis", "step_basis"}
+    others = {"BoxWarp", "Warp", "basis_from_affine", "box", "functional", "nodal_basis", "step_basis"}
+    assert set(diffwarp.__all__) == families | others
     assert all(issubclass(getattr(diffwarp, name), diffwarp.Warp) for name in families)

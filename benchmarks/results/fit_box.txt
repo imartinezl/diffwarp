@@ -1,0 +1,27 @@
+torch 2.15.0, 6 CPU threads, images of 128x128, 400 iterations of Adam
+
+Largest displacement 4 pixels; mean of 3 images; without any map the distance to the true one is 1.71 pixels
+method             cells   penalty parameters     image      map    folds  round trip      ms
+BoxWarp step       8x8                    126    0.0013    0.169    0.00%     1.8e-05    18.8
+BoxWarp nodal      8x8                    126    0.0012    0.156    0.00%     1.6e-05    17.3
+BoxWarp step       16x16                  510    0.0009    0.183    0.00%     1.8e-05    17.6
+BoxWarp nodal      16x16                  510    0.0001    0.120    0.00%     1.5e-05    17.3
+same field, S&S    8x8                    126    0.0012    0.154    0.00%     3.9e-02     5.8
+same field, S&S    16x16                  510    0.0001    0.118    0.00%     3.6e-02     5.7
+dense field, S&S                        32768    0.0000    1.476    2.84%     4.8e+00     3.5
+dense field, S&S             0.001      32768    0.0001    0.307    0.00%     3.7e-02     3.7
+dense field, S&S              0.01      32768    0.0017    0.420    0.00%     4.5e-02     3.6
+dense field, S&S               0.1      32768    0.0269    0.719    0.00%     3.9e-02     3.6
+
+Largest displacement 10 pixels; mean of 3 images; without any map the distance to the true one is 4.25 pixels
+method             cells   penalty parameters     image      map    folds  round trip      ms
+BoxWarp step       8x8                    126    0.0013    0.443    0.00%     2.3e-05    17.0
+BoxWarp nodal      8x8                    126    0.0011    0.363    0.00%     2.1e-05    17.0
+BoxWarp step       16x16                  510    0.0001    0.492    0.00%     2.3e-05    17.6
+BoxWarp nodal      16x16                  510    0.0001    0.520    0.00%     2.3e-05    17.0
+same field, S&S    8x8                    126    0.0010    0.359    0.00%     9.1e-02     5.7
+same field, S&S    16x16                  510    0.0002    0.582    0.00%     1.6e-01     5.6
+dense field, S&S                        32768    0.0000    3.289    6.12%     1.1e+01     3.4
+dense field, S&S             0.001      32768    0.0001    0.826    0.00%     5.0e-01     3.7
+dense field, S&S              0.01      32768    0.0018    1.024    0.00%     2.6e-01     3.7
+dense field, S&S               0.1      32768    0.0283    1.785    0.00%     2.0e-01     3.6
