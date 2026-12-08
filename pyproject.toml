@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "monowarp"
+version = "0.0.1"
+description = "Differentiable increasing maps of an interval in PyTorch, with closed-form flows of piecewise-affine velocity fields"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["torch"]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "numpy", "scipy"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = ["slow: takes more than a few seconds (torch.compile)"]

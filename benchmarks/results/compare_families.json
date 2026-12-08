@@ -1,0 +1,748 @@
+{
+ "torch": "2.15.0",
+ "threads": 6,
+ "device": "cpu",
+ "cost": {
+  "16": [
+   {
+    "family": "CPA flow, closed form",
+    "32x1000": {
+     "forward": 1.3145618793328828,
+     "inverse": 1.1975173753550432,
+     "forward+backward": 2.3393588344333693
+    },
+    "1024x500": {
+     "forward": 9.171291597886011,
+     "inverse": 9.636499999032822,
+     "forward+backward": 17.89939599984791
+    },
+    "16x20000": {
+     "forward": 6.433410715544596,
+     "inverse": 6.591555667303813,
+     "forward+backward": 13.103305333061144
+    }
+   },
+   {
+    "family": "piecewise linear",
+    "32x1000": {
+     "forward": 0.3669758199248463,
+     "inverse": 0.3896458400413394,
+     "forward+backward": 0.5621050001354888
+    },
+    "1024x500": {
+     "forward": 1.9745099998544902,
+     "inverse": 2.9314232631709034,
+     "forward+backward": 3.177575000639384
+    },
+    "16x20000": {
+     "forward": 1.7204557498189388,
+     "inverse": 2.0448766800109297,
+     "forward+backward": 2.469830999163807
+    }
+   },
+   {
+    "family": "rational-quadratic spline",
+    "32x1000": {
+     "forward": 0.5690249998588115,
+     "inverse": 0.5767324997577816,
+     "forward+backward": 1.1363181825303896
+    },
+    "1024x500": {
+     "forward": 3.7722538188311523,
+     "inverse": 4.479155272499405,
+     "forward+backward": 9.054499998455867
+    },
+    "16x20000": {
+     "forward": 3.3177291861647973,
+     "inverse": 3.079916693073196,
+     "forward+backward": 6.682300003012642
+    }
+   },
+   {
+    "family": "CPA flow, RK4 50 steps",
+    "32x1000": {
+     "forward": 40.433416987070814,
+     "inverse": 40.009250020375475,
+     "forward+backward": 73.47674999618903
+    },
+    "1024x500": {
+     "forward": 255.5104999919422,
+     "inverse": 248.68187500396743,
+     "forward+backward": 647.7472919796128
+    },
+    "16x20000": {
+     "forward": 188.8893329887651,
+     "inverse": 206.8380000127945,
+     "forward+backward": 503.33750000572763
+    }
+   },
+   {
+    "family": "CPA flow, Euler 50 steps",
+    "32x1000": {
+     "forward": 10.201177246926818,
+     "inverse": 9.577983396593481,
+     "forward+backward": 18.604749988298863
+    },
+    "1024x500": {
+     "forward": 65.00379097997211,
+     "inverse": 58.954708016244695,
+     "forward+backward": 136.55716698849574
+    },
+    "16x20000": {
+     "forward": 46.42979201162234,
+     "inverse": 56.96441698819399,
+     "forward+backward": 99.51416699914262
+    }
+   }
+  ]
+ },
+ "invertibility": [
+  {
+   "family": "CPA flow, closed form",
+   "strength 1": {
+    "float64": 3.3306690738754696e-16,
+    "increasing": true,
+    "inside": true,
+    "float32": 1.1920928955078125e-07
+   },
+   "strength 3": {
+    "float64": 4.3298697960381105e-15,
+    "increasing": true,
+    "inside": true,
+    "float32": 1.5944242477416992e-06
+   },
+   "strength 6": {
+    "float64": 5.717093465307244e-13,
+    "increasing": true,
+    "inside": true,
+    "float32": 0.00025741755962371826
+   }
+  },
+  {
+   "family": "piecewise linear",
+   "strength 1": {
+    "float64": 2.220446049250313e-16,
+    "increasing": true,
+    "inside": true,
+    "float32": 1.1920928955078125e-07
+   },
+   "strength 3": {
+    "float64": 4.440892098500626e-15,
+    "increasing": true,
+    "inside": true,
+    "float32": 2.384185791015625e-06
+   },
+   "strength 6": {
+    "float64": 1.850741782050136e-13,
+    "increasing": true,
+    "inside": true,
+    "float32": 8.654594421386719e-05
+   }
+  },
+  {
+   "family": "rational-quadratic spline",
+   "strength 1": {
+    "float64": 3.885780586188048e-16,
+    "increasing": true,
+    "inside": true,
+    "float32": 2.086162567138672e-07
+   },
+   "strength 3": {
+    "float64": 1.0658141036401503e-14,
+    "increasing": true,
+    "inside": true,
+    "float32": 5.751848220825195e-06
+   },
+   "strength 6": {
+    "float64": 9.127865130409418e-12,
+    "increasing": true,
+    "inside": true,
+    "float32": 0.005093097686767578
+   }
+  },
+  {
+   "family": "CPA flow, RK4 50 steps",
+   "strength 1": {
+    "float64": 2.4034888509993912e-08,
+    "increasing": true,
+    "inside": true,
+    "float32": 9.5367431640625e-07
+   },
+   "strength 3": {
+    "float64": 6.58029032041263e-07,
+    "increasing": true,
+    "inside": true,
+    "float32": 6.735324859619141e-06
+   },
+   "strength 6": {
+    "float64": 9.013529449777846e-06,
+    "increasing": true,
+    "inside": true,
+    "float32": 0.0012476742267608643
+   }
+  },
+  {
+   "family": "CPA flow, Euler 50 steps",
+   "strength 1": {
+    "float64": 0.0013988370547455276,
+    "increasing": true,
+    "inside": true,
+    "float32": 0.0013983845710754395
+   },
+   "strength 3": {
+    "float64": 0.011861756195964857,
+    "increasing": true,
+    "inside": true,
+    "float32": 0.01186060905456543
+   },
+   "strength 6": {
+    "float64": 0.04934807859863766,
+    "increasing": true,
+    "inside": true,
+    "float32": 0.04945939779281616
+   }
+  }
+ ],
+ "expressivity": [
+  {
+   "targets": "smooth, mild",
+   "parameters": 7,
+   "family": "CPA flow, closed form",
+   "median": 0.005451747216284275,
+   "worst": 0.013931149616837502,
+   "evaluations": 17.5,
+   "seconds": 2.3662100420042407
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 7,
+   "family": "piecewise linear",
+   "median": 0.006901501677930355,
+   "worst": 0.015134891495108604,
+   "evaluations": 24.9375,
+   "seconds": 0.068052082991926
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 7,
+   "family": "rational-quadratic spline",
+   "median": 0.009362826123833656,
+   "worst": 0.032023120671510696,
+   "evaluations": 37.3125,
+   "seconds": 0.1989481250056997
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 16,
+   "family": "CPA flow, closed form",
+   "median": 0.0010169567540287971,
+   "worst": 0.0025484480429440737,
+   "evaluations": 94.875,
+   "seconds": 1.4044483749894425
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 16,
+   "family": "piecewise linear",
+   "median": 0.0018671894213184714,
+   "worst": 0.003966252785176039,
+   "evaluations": 106.6875,
+   "seconds": 0.3700235410069581
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 16,
+   "family": "rational-quadratic spline",
+   "median": 0.0008836484048515558,
+   "worst": 0.002101130085065961,
+   "evaluations": 1355.1875,
+   "seconds": 8.762094082980184
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 31,
+   "family": "CPA flow, closed form",
+   "median": 0.0002763794327620417,
+   "worst": 0.0007827542722225189,
+   "evaluations": 421.5625,
+   "seconds": 4.40808104199823
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 31,
+   "family": "piecewise linear",
+   "median": 0.0004536831984296441,
+   "worst": 0.0011312548303976655,
+   "evaluations": 163.8125,
+   "seconds": 0.5167992080096155
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 31,
+   "family": "rational-quadratic spline",
+   "median": 0.0001021475181914866,
+   "worst": 0.00032785566872917116,
+   "evaluations": 1460.9375,
+   "seconds": 9.993265333003365
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 7,
+   "family": "CPA flow, closed form",
+   "median": 0.00943953450769186,
+   "worst": 0.026524031534790993,
+   "evaluations": 19.875,
+   "seconds": 0.18826820800313726
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 7,
+   "family": "piecewise linear",
+   "median": 0.015639200806617737,
+   "worst": 0.02896878682076931,
+   "evaluations": 64.0625,
+   "seconds": 0.23172599999816157
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 7,
+   "family": "rational-quadratic spline",
+   "median": 0.01971856690943241,
+   "worst": 0.05535459145903587,
+   "evaluations": 68.625,
+   "seconds": 0.4484800409991294
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 16,
+   "family": "CPA flow, closed form",
+   "median": 0.0020043961703777313,
+   "worst": 0.005175954662263393,
+   "evaluations": 192.875,
+   "seconds": 1.9245968329778407
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 16,
+   "family": "piecewise linear",
+   "median": 0.004093665163964033,
+   "worst": 0.011236090213060379,
+   "evaluations": 342.375,
+   "seconds": 1.184089959017001
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 16,
+   "family": "rational-quadratic spline",
+   "median": 0.001444043475203216,
+   "worst": 0.004712922964245081,
+   "evaluations": 1217.125,
+   "seconds": 7.621193500002846
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 31,
+   "family": "CPA flow, closed form",
+   "median": 0.0005377352936193347,
+   "worst": 0.002191391307860613,
+   "evaluations": 856.25,
+   "seconds": 8.932643874984933
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 31,
+   "family": "piecewise linear",
+   "median": 0.0009498384315520525,
+   "worst": 0.0029078605584800243,
+   "evaluations": 488.5625,
+   "seconds": 1.995102916000178
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 31,
+   "family": "rational-quadratic spline",
+   "median": 0.00021581616601906717,
+   "worst": 0.0013915336458012462,
+   "evaluations": 1374.0,
+   "seconds": 9.093327334005153
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 7,
+   "family": "CPA flow, closed form",
+   "median": 0.01618623360991478,
+   "worst": 0.05405973270535469,
+   "evaluations": 25.375,
+   "seconds": 0.2570546669885516
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 7,
+   "family": "piecewise linear",
+   "median": 0.030878856778144836,
+   "worst": 0.07434958219528198,
+   "evaluations": 316.1875,
+   "seconds": 1.1122831660031807
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 7,
+   "family": "rational-quadratic spline",
+   "median": 0.03743119165301323,
+   "worst": 0.14510686695575714,
+   "evaluations": 543.625,
+   "seconds": 2.9198939579946455
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 16,
+   "family": "CPA flow, closed form",
+   "median": 0.004199820104986429,
+   "worst": 0.028552405536174774,
+   "evaluations": 560.875,
+   "seconds": 5.559808000019984
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 16,
+   "family": "piecewise linear",
+   "median": 0.00955768208950758,
+   "worst": 0.033607348799705505,
+   "evaluations": 815.25,
+   "seconds": 3.141846707992954
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 16,
+   "family": "rational-quadratic spline",
+   "median": 0.002379756886512041,
+   "worst": 0.009716669097542763,
+   "evaluations": 1150.8125,
+   "seconds": 6.8744037080032285
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 31,
+   "family": "CPA flow, closed form",
+   "median": 0.0026721565518528223,
+   "worst": 0.007077422458678484,
+   "evaluations": 1136.0625,
+   "seconds": 11.31324187500286
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 31,
+   "family": "piecewise linear",
+   "median": 0.002235023071989417,
+   "worst": 0.008861883543431759,
+   "evaluations": 1068.75,
+   "seconds": 3.724379583989503
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 31,
+   "family": "rational-quadratic spline",
+   "median": 0.0007625442813150585,
+   "worst": 0.002073188778012991,
+   "evaluations": 1348.0,
+   "seconds": 7.852908625005512
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 7,
+   "family": "CPA flow, closed form",
+   "median": 0.020751552656292915,
+   "worst": 0.05395174399018288,
+   "evaluations": 19.875,
+   "seconds": 0.17378779200953431
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 7,
+   "family": "piecewise linear",
+   "median": 0.04327307641506195,
+   "worst": 0.11211217939853668,
+   "evaluations": 59.0,
+   "seconds": 0.17541304102633148
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 7,
+   "family": "rational-quadratic spline",
+   "median": 0.03058823011815548,
+   "worst": 0.09081076085567474,
+   "evaluations": 83.125,
+   "seconds": 0.4629897080012597
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 16,
+   "family": "CPA flow, closed form",
+   "median": 0.008710971102118492,
+   "worst": 0.015538487583398819,
+   "evaluations": 162.5625,
+   "seconds": 1.506815375003498
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 16,
+   "family": "piecewise linear",
+   "median": 0.01677779108285904,
+   "worst": 0.03126032277941704,
+   "evaluations": 300.25,
+   "seconds": 1.201300499989884
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 16,
+   "family": "rational-quadratic spline",
+   "median": 0.008246460929512978,
+   "worst": 0.017017299309372902,
+   "evaluations": 843.8125,
+   "seconds": 5.587790499994298
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 31,
+   "family": "CPA flow, closed form",
+   "median": 0.004434098023921251,
+   "worst": 0.008055049926042557,
+   "evaluations": 909.0625,
+   "seconds": 8.857180124992738
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 31,
+   "family": "piecewise linear",
+   "median": 0.007001473102718592,
+   "worst": 0.02009577676653862,
+   "evaluations": 976.5625,
+   "seconds": 3.3035892090119887
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 31,
+   "family": "rational-quadratic spline",
+   "median": 0.0031914757564663887,
+   "worst": 0.007772093638777733,
+   "evaluations": 1299.875,
+   "seconds": 7.561218209011713
+  }
+ ],
+ "displacement": {
+  "smooth, mild": 0.06358358662777286,
+  "smooth, medium": 0.13151873417951232,
+  "smooth, strong": 0.26288631710058674,
+  "kinked (DTW-like)": 0.16519634654963405
+ },
+ "optimisation": [
+  {
+   "targets": "smooth, mild",
+   "parameters": 16,
+   "family": "CPA flow, closed form",
+   "rate": 0.003,
+   "median": 0.003433602787339618,
+   "recovered": 0.5625,
+   "after": {
+    "100": 0.018638468680403197,
+    "300": 0.0034336019512132276,
+    "600": 0.003433602787339618
+   }
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 16,
+   "family": "piecewise linear",
+   "rate": 0.01,
+   "median": 0.0030350615449712404,
+   "recovered": 0.9375,
+   "after": {
+    "100": 0.010457046756978186,
+    "300": 0.0036345751092786704,
+    "600": 0.0030350615449712404
+   }
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 16,
+   "family": "rational-quadratic spline",
+   "rate": 0.03,
+   "median": 0.0017683141748066622,
+   "recovered": 0.9375,
+   "after": {
+    "100": 0.002298179359711494,
+    "300": 0.0019550358445569738,
+    "600": 0.0017683141748066622
+   }
+  },
+  {
+   "targets": "smooth, mild",
+   "parameters": 16,
+   "family": "CPA flow, sine basis",
+   "rate": 0.01,
+   "median": 0.0017978782866177045,
+   "recovered": 0.75,
+   "after": {
+    "100": 0.003330824619155015,
+    "300": 0.0017986147432945687,
+    "600": 0.0017978782866177045
+   }
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 16,
+   "family": "CPA flow, closed form",
+   "rate": 0.003,
+   "median": 0.15926581629675285,
+   "recovered": 0.1875,
+   "after": {
+    "100": 0.15747489742171722,
+    "300": 0.15878735432306512,
+    "600": 0.15926581629675285
+   }
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 16,
+   "family": "piecewise linear",
+   "rate": 0.1,
+   "median": 0.00642704582055631,
+   "recovered": 0.625,
+   "after": {
+    "100": 0.010730382155278273,
+    "300": 0.006428027253128243,
+    "600": 0.00642704582055631
+   }
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 16,
+   "family": "rational-quadratic spline",
+   "rate": 0.1,
+   "median": 0.00485200348031295,
+   "recovered": 0.75,
+   "after": {
+    "100": 0.005605654780010821,
+    "300": 0.004875604928397725,
+    "600": 0.00485200348031295
+   }
+  },
+  {
+   "targets": "smooth, medium",
+   "parameters": 16,
+   "family": "CPA flow, sine basis",
+   "rate": 0.01,
+   "median": 0.07512282608483178,
+   "recovered": 0.4375,
+   "after": {
+    "100": 0.09921609956665267,
+    "300": 0.0749420519436177,
+    "600": 0.07512282608483178
+   }
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 16,
+   "family": "CPA flow, closed form",
+   "rate": 0.0003,
+   "median": 0.27974575075487973,
+   "recovered": 0.0625,
+   "after": {
+    "100": 0.24979559918971206,
+    "300": 0.2693716647461498,
+    "600": 0.27974575075487973
+   }
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 16,
+   "family": "piecewise linear",
+   "rate": 0.03,
+   "median": 0.25003061821508255,
+   "recovered": 0.125,
+   "after": {
+    "100": 0.24881898349433237,
+    "300": 0.2497098212584891,
+    "600": 0.25003061821508255
+   }
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 16,
+   "family": "rational-quadratic spline",
+   "rate": 0.1,
+   "median": 0.22176018106141782,
+   "recovered": 0.3125,
+   "after": {
+    "100": 0.20276794700857975,
+    "300": 0.2223909002341411,
+    "600": 0.22176018106141782
+   }
+  },
+  {
+   "targets": "smooth, strong",
+   "parameters": 16,
+   "family": "CPA flow, sine basis",
+   "rate": 0.01,
+   "median": 0.27085777067907735,
+   "recovered": 0.125,
+   "after": {
+    "100": 0.2633327445528796,
+    "300": 0.26918764737497025,
+    "600": 0.27085777067907735
+   }
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 16,
+   "family": "CPA flow, closed form",
+   "rate": 0.0003,
+   "median": 0.2087672220825567,
+   "recovered": 0.0625,
+   "after": {
+    "100": 0.1811634924490868,
+    "300": 0.20114247451563477,
+    "600": 0.2087672220825567
+   }
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 16,
+   "family": "piecewise linear",
+   "rate": 0.01,
+   "median": 0.021413334227643133,
+   "recovered": 0.125,
+   "after": {
+    "100": 0.06787764568953747,
+    "300": 0.02746137043027974,
+    "600": 0.021413334227643133
+   }
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 16,
+   "family": "rational-quadratic spline",
+   "rate": 0.1,
+   "median": 0.013675214713989636,
+   "recovered": 0.3125,
+   "after": {
+    "100": 0.01321809420104425,
+    "300": 0.01167634737227169,
+    "600": 0.013675214713989636
+   }
+  },
+  {
+   "targets": "kinked (DTW-like)",
+   "parameters": 16,
+   "family": "CPA flow, sine basis",
+   "rate": 0.03,
+   "median": 0.013820639012737113,
+   "recovered": 0.3125,
+   "after": {
+    "100": 0.019989143775267837,
+    "300": 0.018968976188958542,
+    "600": 0.013820639012737113
+   }
+  }
+ ]
+}
