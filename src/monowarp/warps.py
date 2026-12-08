@@ -98,7 +98,8 @@ class CPAWarp(Warp):
     zero_boundary: v vanishes at both ends, so the ends do not move and the domain maps onto itself.
     domain: the interval (xmin, xmax).
     basis: matrix [n_cells + 1, n_params] giving the vertex velocities of each parameter; default
-        `nodal_basis`, where the parameters are the vertex velocities. See `basis_from_affine`.
+        `nodal_basis`, where the parameters are the vertex velocities. See `step_basis` and
+        `basis_from_affine`.
         When given, `zero_boundary` is read from it. It is stored in its own precision and
         converted to that of the parameters on every call.
     """

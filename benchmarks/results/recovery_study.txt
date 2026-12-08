@@ -1,0 +1,55 @@
+32 targets per set, Adam for 600 steps from the identity, best of the rates 0.0003, 0.001, 0.003, 0.01, 0.03, 0.1
+signal: periods 0.5, 0.2 and 0.11; median largest displacement of the targets: mild 0.06, medium 0.12
+recovered: largest error of the warp below 0.01
+
+1. PARAMETRISATION: the same maps, optimised in other coordinates
+parameters                     each one acts  mild  medium  median error, mild   medium          rates
+-----------------------------  -------------  ----  ------  ------------------  -------  -------------
+flow, vertex velocities              locally   56%     16%             3.4e-03  1.6e-01  0.003 / 0.003
+flow, sines                       everywhere   44%      6%             1.0e-01  1.7e-01  0.001 / 0.001
+flow, sines / j                   everywhere   84%     50%             1.8e-03  7.2e-03    0.01 / 0.01
+flow, steps                      to one side  100%     81%             1.7e-03  3.4e-03   0.003 / 0.01
+piecewise linear, knot values        locally   62%     12%             3.5e-03  1.7e-01  0.001 / 0.003
+piecewise linear, logits         to one side   97%     72%             3.0e-03  7.1e-03     0.01 / 0.1
+spline, logits                   to one side   97%     78%             1.8e-03  3.5e-03     0.03 / 0.1
+(the knot values stay increasing in 62% of the mild fits and 16% of the medium ones)
+
+2. FIRST STEP: cosine between the displacement it produces and the true one (median over the targets)
+parameters                     gradient, mild  gradient, medium  Adam, mild  Adam, medium
+-----------------------------  --------------  ----------------  ----------  ------------
+flow, vertex velocities                  0.77              0.54        0.75          0.41
+flow, sines                              0.77              0.54        0.40          0.33
+flow, sines / j                          0.87              0.80        0.80          0.72
+flow, steps                              0.88              0.77        0.86          0.79
+piecewise linear, knot values            0.76              0.56        0.81          0.46
+piecewise linear, logits                 0.87              0.80        0.88          0.80
+spline, logits                           0.86              0.80        0.85          0.75
+
+3. FAILURES, both sets together: fits that are not recovered
+(extra fixed points: the fit crosses the identity more often than the target; wrong way: share of the
+ interval that moves against the target, median; squeeze: smallest log-derivative, of the fit / of the target)
+parameters                     failed  with extra fixed points  wrong way    squeeze, fit  target
+-----------------------------  ------  -----------------------  ---------  --------------  ------
+flow, vertex velocities            41                      98%        12%            -3.7    -0.8
+flow, sines                        48                      96%        12%            -5.0    -0.8
+flow, sines / j                    21                      76%         6%            -2.7    -1.1
+flow, steps                         6                      67%         4%            -4.2    -1.6
+piecewise linear, knot values      40                      98%         8%  not increasing    -0.9
+piecewise linear, logits           10                      60%        11%            -3.3    -1.5
+spline, logits                      8                      25%         0%            -2.8    -1.5
+
+4. SIGNAL: recovered when the signal has only its slowest components (periods 0.5; 0.5 and 0.2; all three)
+parameters                1, mild  1, medium  2, mild  2, medium  3, mild  3, medium
+------------------------  -------  ---------  -------  ---------  -------  ---------
+flow, vertex velocities       91%        56%      75%        31%      56%        16%
+flow, steps                  100%        97%     100%        84%     100%        81%
+piecewise linear, logits     100%        88%     100%        69%      97%        72%
+spline, logits               100%        94%     100%        88%      97%        78%
+
+5. REMEDIES: recovered, mild / medium (penalty: on the mean squared log-derivative of the map, fading to zero)
+parameters                  as above  slow components first  fading penalty 0.03  fading penalty 0.3  both (penalty 0.3)
+------------------------  ----------  ---------------------  -------------------  ------------------  ------------------
+flow, vertex velocities    56% / 16%              91% / 62%            66% / 34%           88% / 66%          100% / 91%
+flow, steps               100% / 81%             100% / 97%           100% / 84%          100% / 81%          100% / 94%
+piecewise linear, logits   97% / 72%             100% / 88%            97% / 75%           97% / 72%          100% / 88%
+spline, logits             97% / 78%             100% / 97%            97% / 88%           97% / 84%          100% / 97%

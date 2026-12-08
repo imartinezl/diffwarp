@@ -5,7 +5,7 @@ import torch
 
 import monowarp
 from cases import GRID, t64
-from monowarp import CPAWarp, basis_from_affine, nodal_basis
+from monowarp import CPAWarp, basis_from_affine, nodal_basis, step_basis
 from monowarp import functional as F
 
 
@@ -34,6 +34,23 @@ def test_nodal_basis_needs_enough_cells():
     with pytest.raises(ValueError):
         nodal_basis(1, zero_boundary=True)
     assert nodal_basis(1, zero_boundary=False).shape == (2, 2)
+
+
+def test_step_basis_gives_the_fields_of_the_nodal_one():
+    basis = step_basis(6, dtype=torch.float64)
+    assert basis.shape == (7, 5) and torch.linalg.matrix_rank(basis) == 5
+    assert (basis[0] == 0).all() and (basis[-1] == 0).all()  # exactly: the ends do not move
+    # The parameter of vertex 2: a step up at that vertex, minus the ramp k / 6
+    np.testing.assert_allclose(basis[:, 1].numpy(), [0, -1 / 6, 4 / 6, 3 / 6, 2 / 6, 1 / 6, 0], rtol=0, atol=1e-15)
+    # The same warp as the nodal basis gives for the vertex velocities of these parameters
+    theta = t64(0.3 * np.random.default_rng(41).normal(size=(3, 5)))
+    stepped, nodal = CPAWarp(6, basis=basis), CPAWarp(6)
+    assert stepped.zero_boundary and stepped.n_params == 5
+    x = t64(GRID)
+    np.testing.assert_array_equal(stepped(x, theta).numpy(), nodal(x, stepped.vertex_velocities(theta)[:, 1:-1]).numpy())
+    assert step_basis(6).dtype == torch.float32 and (step_basis(6)[-1] == 0).all()
+    with pytest.raises(ValueError):
+        step_basis(1)
 
 
 def test_basis_from_affine_coefficients():
@@ -198,5 +215,5 @@ def test_torch_compile_gives_the_same_result():
 
 def test_public_names():
     families = {"CPAWarp", "NumericCPAWarp", "PiecewiseLinearWarp", "RationalQuadraticWarp"}
-    assert set(monowarp.__all__) == families | {"Warp", "basis_from_affine", "functional", "nodal_basis"}
+    assert set(monowarp.__all__) == families | {"Warp", "basis_from_affine", "functional", "nodal_basis", "step_basis"}
     assert all(issubclass(getattr(monowarp, name), monowarp.Warp) for name in families)

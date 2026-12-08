@@ -1,0 +1,345 @@
+{
+ "targets": 32,
+ "steps": 600,
+ "displacement": {
+  "mild": 0.06358358662777286,
+  "medium": 0.12149450341218293
+ },
+ "parametrisation": {
+  "flow, vertex velocities": {
+   "mild": {
+    "rate": 0.003,
+    "recovered": 0.5625,
+    "median": 0.003433602787339618
+   },
+   "medium": {
+    "rate": 0.003,
+    "recovered": 0.15625,
+    "median": 0.15834704285511203
+   }
+  },
+  "flow, sines": {
+   "mild": {
+    "rate": 0.001,
+    "recovered": 0.4375,
+    "median": 0.10130429057322587
+   },
+   "medium": {
+    "rate": 0.001,
+    "recovered": 0.0625,
+    "median": 0.16764503598685387
+   }
+  },
+  "flow, sines / j": {
+   "mild": {
+    "rate": 0.01,
+    "recovered": 0.84375,
+    "median": 0.0017978782866177045
+   },
+   "medium": {
+    "rate": 0.01,
+    "recovered": 0.5,
+    "median": 0.007175236310499877
+   }
+  },
+  "flow, steps": {
+   "mild": {
+    "rate": 0.003,
+    "recovered": 1.0,
+    "median": 0.0016861468676810931
+   },
+   "medium": {
+    "rate": 0.01,
+    "recovered": 0.8125,
+    "median": 0.003431485110558241
+   }
+  },
+  "piecewise linear, knot values": {
+   "mild": {
+    "rate": 0.001,
+    "recovered": 0.625,
+    "median": 0.0035456103024729124
+   },
+   "medium": {
+    "rate": 0.003,
+    "recovered": 0.125,
+    "median": 0.1725085812885484
+   }
+  },
+  "piecewise linear, logits": {
+   "mild": {
+    "rate": 0.01,
+    "recovered": 0.96875,
+    "median": 0.0030350615449711293
+   },
+   "medium": {
+    "rate": 0.1,
+    "recovered": 0.71875,
+    "median": 0.007071764246568357
+   }
+  },
+  "spline, logits": {
+   "mild": {
+    "rate": 0.03,
+    "recovered": 0.96875,
+    "median": 0.001830001796778058
+   },
+   "medium": {
+    "rate": 0.1,
+    "recovered": 0.78125,
+    "median": 0.00353022847012352
+   }
+  }
+ },
+ "knot values increasing": {
+  "mild": 0.625,
+  "medium": 0.15625
+ },
+ "first step": {
+  "flow, vertex velocities": {
+   "mild": {
+    "gradient": 0.7708135532970098,
+    "Adam": 0.7453398222315789
+   },
+   "medium": {
+    "gradient": 0.5359822796872279,
+    "Adam": 0.40772377651527125
+   }
+  },
+  "flow, sines": {
+   "mild": {
+    "gradient": 0.7709882033332458,
+    "Adam": 0.40228433528051405
+   },
+   "medium": {
+    "gradient": 0.5358296306668562,
+    "Adam": 0.32921755196224356
+   }
+  },
+  "flow, sines / j": {
+   "mild": {
+    "gradient": 0.8662511685511349,
+    "Adam": 0.8032876433614645
+   },
+   "medium": {
+    "gradient": 0.8043018099630543,
+    "Adam": 0.7167545481988787
+   }
+  },
+  "flow, steps": {
+   "mild": {
+    "gradient": 0.88298652395235,
+    "Adam": 0.8552966714719241
+   },
+   "medium": {
+    "gradient": 0.7713921598795669,
+    "Adam": 0.7862516983855924
+   }
+  },
+  "piecewise linear, knot values": {
+   "mild": {
+    "gradient": 0.7631992565349228,
+    "Adam": 0.8059949119403224
+   },
+   "medium": {
+    "gradient": 0.5579156829430213,
+    "Adam": 0.46250274296506033
+   }
+  },
+  "piecewise linear, logits": {
+   "mild": {
+    "gradient": 0.8663287332024484,
+    "Adam": 0.8772533657812603
+   },
+   "medium": {
+    "gradient": 0.803995783085578,
+    "Adam": 0.800206294645207
+   }
+  },
+  "spline, logits": {
+   "mild": {
+    "gradient": 0.8619437577148173,
+    "Adam": 0.8532157002293363
+   },
+   "medium": {
+    "gradient": 0.7953419051817218,
+    "Adam": 0.7540576730489147
+   }
+  }
+ },
+ "failures": {
+  "flow, vertex velocities": {
+   "failed": 41,
+   "extra fixed points": 0.975609756097561,
+   "wrong way": 0.1172069825436409,
+   "squeeze found": -3.6934855278226424,
+   "squeeze target": -0.8449661369491213
+  },
+  "flow, sines": {
+   "failed": 48,
+   "extra fixed points": 0.9583333333333334,
+   "wrong way": 0.12468827930174564,
+   "squeeze found": -4.994064266432731,
+   "squeeze target": -0.8449661369491213
+  },
+  "flow, sines / j": {
+   "failed": 21,
+   "extra fixed points": 0.7619047619047619,
+   "wrong way": 0.057356608478802994,
+   "squeeze found": -2.6897307954657967,
+   "squeeze target": -1.134939248052812
+  },
+  "flow, steps": {
+   "failed": 6,
+   "extra fixed points": 0.6666666666666666,
+   "wrong way": 0.04239401496259352,
+   "squeeze found": -4.153049247072066,
+   "squeeze target": -1.5762316835780168
+  },
+  "piecewise linear, knot values": {
+   "failed": 40,
+   "extra fixed points": 0.975,
+   "wrong way": 0.08229426433915212,
+   "squeeze found": -690.7755278982137,
+   "squeeze target": -0.8695604317373719
+  },
+  "piecewise linear, logits": {
+   "failed": 10,
+   "extra fixed points": 0.6,
+   "wrong way": 0.11221945137157108,
+   "squeeze found": -3.343035162173811,
+   "squeeze target": -1.5108410865998418
+  },
+  "spline, logits": {
+   "failed": 8,
+   "extra fixed points": 0.25,
+   "wrong way": 0.0,
+   "squeeze found": -2.8006119259770097,
+   "squeeze target": -1.4545018839686619
+  }
+ },
+ "signal": {
+  "flow, vertex velocities": {
+   "1 components, mild": 0.90625,
+   "1 components, medium": 0.5625,
+   "2 components, mild": 0.75,
+   "2 components, medium": 0.3125,
+   "3 components, mild": 0.5625,
+   "3 components, medium": 0.15625
+  },
+  "flow, steps": {
+   "1 components, mild": 1.0,
+   "1 components, medium": 0.96875,
+   "2 components, mild": 1.0,
+   "2 components, medium": 0.84375,
+   "3 components, mild": 1.0,
+   "3 components, medium": 0.8125
+  },
+  "piecewise linear, logits": {
+   "1 components, mild": 1.0,
+   "1 components, medium": 0.875,
+   "2 components, mild": 1.0,
+   "2 components, medium": 0.6875,
+   "3 components, mild": 0.96875,
+   "3 components, medium": 0.71875
+  },
+  "spline, logits": {
+   "1 components, mild": 1.0,
+   "1 components, medium": 0.9375,
+   "2 components, mild": 1.0,
+   "2 components, medium": 0.875,
+   "3 components, mild": 0.96875,
+   "3 components, medium": 0.78125
+  }
+ },
+ "remedies": {
+  "flow, vertex velocities": {
+   "as above": {
+    "mild": 0.5625,
+    "medium": 0.15625
+   },
+   "slow components first": {
+    "mild": 0.90625,
+    "medium": 0.625
+   },
+   "fading penalty 0.03": {
+    "mild": 0.65625,
+    "medium": 0.34375
+   },
+   "fading penalty 0.3": {
+    "mild": 0.875,
+    "medium": 0.65625
+   },
+   "both (penalty 0.3)": {
+    "mild": 1.0,
+    "medium": 0.90625
+   }
+  },
+  "flow, steps": {
+   "as above": {
+    "mild": 1.0,
+    "medium": 0.8125
+   },
+   "slow components first": {
+    "mild": 1.0,
+    "medium": 0.96875
+   },
+   "fading penalty 0.03": {
+    "mild": 1.0,
+    "medium": 0.84375
+   },
+   "fading penalty 0.3": {
+    "mild": 1.0,
+    "medium": 0.8125
+   },
+   "both (penalty 0.3)": {
+    "mild": 1.0,
+    "medium": 0.9375
+   }
+  },
+  "piecewise linear, logits": {
+   "as above": {
+    "mild": 0.96875,
+    "medium": 0.71875
+   },
+   "slow components first": {
+    "mild": 1.0,
+    "medium": 0.875
+   },
+   "fading penalty 0.03": {
+    "mild": 0.96875,
+    "medium": 0.75
+   },
+   "fading penalty 0.3": {
+    "mild": 0.96875,
+    "medium": 0.71875
+   },
+   "both (penalty 0.3)": {
+    "mild": 1.0,
+    "medium": 0.875
+   }
+  },
+  "spline, logits": {
+   "as above": {
+    "mild": 0.96875,
+    "medium": 0.78125
+   },
+   "slow components first": {
+    "mild": 1.0,
+    "medium": 0.96875
+   },
+   "fading penalty 0.03": {
+    "mild": 0.96875,
+    "medium": 0.875
+   },
+   "fading penalty 0.3": {
+    "mild": 0.96875,
+    "medium": 0.84375
+   },
+   "both (penalty 0.3)": {
+    "mild": 1.0,
+    "medium": 0.96875
+   }
+  }
+ }
+}

@@ -5,7 +5,7 @@ the parameters theta [n_batch, d] give the field V = theta @ basis.T.
 """
 import torch
 
-__all__ = ["nodal_basis", "basis_from_affine"]
+__all__ = ["nodal_basis", "step_basis", "basis_from_affine"]
 
 
 def nodal_basis(n_cells, zero_boundary=True, dtype=torch.float32):
@@ -19,6 +19,22 @@ def nodal_basis(n_cells, zero_boundary=True, dtype=torch.float32):
         raise ValueError("n_cells must be at least 1, and at least 2 with zero_boundary")
     eye = torch.eye(n_cells + 1, dtype=dtype)
     return eye[:, 1:-1].clone() if zero_boundary else eye
+
+
+def step_basis(n_cells, dtype=torch.float32):
+    """The same fields as `nodal_basis(n_cells)`, the ones that vanish at both ends, in other
+    coordinates: each parameter is a step at one interior vertex minus a ramp, so it pushes
+    everything on one side of its vertex one way and everything on the other side the other way.
+
+    The warps are the same; what changes is how gradient descent moves through them. Recovering a
+    warp from a pair of signals, the steps of the nodal basis are local and get trapped much more
+    often (see benchmarks/recovery_study.py).
+    """
+    if n_cells < 2:
+        raise ValueError("n_cells must be at least 2")
+    k = torch.arange(n_cells + 1, dtype=dtype)[:, None]
+    j = torch.arange(1, n_cells, dtype=dtype)[None, :]
+    return (k >= j).to(dtype) - k / n_cells  # zero at both ends: k = 0, and k = n_cells where 1 - 1
 
 
 def basis_from_affine(B, xmin=0.0, xmax=1.0, atol=1e-8):

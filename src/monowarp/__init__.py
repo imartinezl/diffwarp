@@ -6,7 +6,7 @@ maps (`PiecewiseLinearWarp`) and rational-quadratic splines (`RationalQuadraticW
 are plain tensor operations: no compiled extension, gradients by autograd, any device.
 """
 from . import functional
-from .basis import basis_from_affine, nodal_basis
+from .basis import basis_from_affine, nodal_basis, step_basis
 from .warps import CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp, Warp
 
 __version__ = "0.0.1"
@@ -19,4 +19,5 @@ __all__ = [
     "basis_from_affine",
     "functional",
     "nodal_basis",
+    "step_basis",
 ]

@@ -76,14 +76,47 @@ What it says: the closed form is about 30 times cheaper than 50 steps of Runge-K
 fields, and inverts to rounding instead of to the truncation error. Among the exact families, the
 piecewise-linear map is the cheapest and the least accurate per parameter; the closed-form flow is
 the most accurate with few parameters; the spline is the most accurate with many, costs half as
-much as the flow, and is recovered more often by gradient descent from the identity. With the
-fields of the flow written in a basis of sines instead of the default one (same warps, other
-coordinates), the flow is recovered more often (75 / 44 / 12 / 31 %), so part of that last
-difference is the parametrisation and not the family.
+much as the flow, and is recovered more often by gradient descent from the identity. That last
+difference comes from the default basis of the flow and not from the flow: see the next section.
 
 What it does not say: the recovery test uses one synthetic signal, 16 targets per set, Adam, no
 regularisation and no network predicting the parameters; and the fits are what L-BFGS finds from
 the identity, not a global optimum.
+
+## Which parameters to optimise
+
+```bash
+python benchmarks/recovery_study.py
+```
+
+asks why the flow is recovered less often, by optimising the same maps in other coordinates
+(32 targets per set, output in `benchmarks/results/`):
+
+| parameters | each one acts | recovered, mild / medium targets |
+|---|---|---|
+| flow, vertex velocities (`nodal_basis`, the default) | locally | 56 / 16 % |
+| flow, steps (`step_basis`) | on everything to one side of a vertex | 100 / 81 % |
+| piecewise linear, values at the knots | locally | 62 / 12 % |
+| piecewise linear, logits of the heights (`PiecewiseLinearWarp`) | on everything to one side of a knot | 97 / 72 % |
+| spline, logits (`RationalQuadraticWarp`) | on everything to one side of a knot | 97 / 78 % |
+
+It is the coordinates and not the family: with parameters that act locally, both the flow and
+the piecewise-linear map get trapped (in 98 % of their failures the fit has fixed points that the
+target does not have: a stretch of the interval moved the wrong way and squeezed); with parameters
+that move everything to one side, the first step already points along the true displacement
+(cosine 0.8 against 0.4 to 0.5) and the flow is recovered as often as the spline. Fitting the slow
+components of the signal first helps all of them (flow with steps 100 / 97 %, spline 100 / 97 %).
+
+So, to find the parameters by gradient descent:
+
+```python
+from monowarp import CPAWarp, step_basis
+
+warp = CPAWarp(n_cells=17, basis=step_basis(17))   # the same warps as CPAWarp(17)
+```
+
+The study has the same limits as the recovery test above; in particular, it says nothing about
+parameters that a network predicts.
 
 `benchmarks/bench_cpa.py` compares the closed-form flow with `difw`.
 
