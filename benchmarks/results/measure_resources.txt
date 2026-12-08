@@ -3,38 +3,50 @@ torch 2.15.0, cpu, 6 CPU threads, float32
 MEMORY, MiB (growth of the peak resident memory): inference / training
 
 batch 32 x 1000 points; the result alone takes 0.1 MiB
-family                             inference  training  training / result
----------------------------------  ---------  --------  -----------------
-CPA flow, 2 cells                  1.9        5.2       43               
-CPA flow, 10 cells                 1.9        5.2       43               
-CPA flow, 16 cells                 1.8        5.3       43               
-CPA flow, 30 cells                 1.8        5.1       42               
-CPA flow, 50 cells                 1.8        5.2       43               
-CPA flow, 200 cells                1.8        5.4       44               
-CPA flow, 12 uneven cells          2.2        5.2       42               
-CPA flow, 16 cells, periodic       2.2        5.3       44               
-two CPA flows composed, 16 cells   2.1        10.8      88               
-piecewise linear, 16 segments      0.0        0.1       1                
-rational-quadratic spline, 5 bins  0.0        2.2       18               
-CPA flow, RK4 50 steps, 16 cells   0.3        181.2     1484             
+family                                                               inference  training  training / result
+-------------------------------------------------------------------  ---------  --------  -----------------
+CPA flow, 2 cells                                                    1.3        4.2       34               
+CPA flow, 10 cells                                                   1.2        4.2       34               
+CPA flow, 16 cells                                                   1.2        4.2       35               
+CPA flow, 30 cells                                                   1.3        4.1       34               
+CPA flow, 50 cells                                                   1.2        4.2       34               
+CPA flow, 200 cells                                                  1.2        4.3       35               
+CPA flow, 12 uneven cells                                            1.3        4.2       35               
+CPA flow, 16 cells, periodic                                         1.5        4.3       35               
+two CPA flows composed, 16 cells                                     1.4        9.8       80               
+CPA flow, 16 cells, gradient in closed form                          1.2        3.1       26               
+CPA flow, 50 cells, gradient in closed form                          1.2        3.2       26               
+CPA flow, 16 cells, periodic, gradient in closed form                1.5        3.1       26               
+two CPA flows composed, 16 cells, gradient in closed form            1.4        3.6       29               
+CPA flow, 16 cells, gradient in closed form, blocks of 1024 points   1.3        3.2       26               
+CPA flow, 16 cells, gradient in closed form, all the points at once  1.3        3.2       26               
+piecewise linear, 16 segments                                        0.1        0.1       1                
+rational-quadratic spline, 5 bins                                    0.2        2.3       19               
+CPA flow, RK4 50 steps, 16 cells                                     0.5        180.9     1482             
 
 batch 16 x 125000 points; the result alone takes 7.6 MiB
-family                             inference  training  training / result
----------------------------------  ---------  --------  -----------------
-CPA flow, 2 cells                  278.4      487.1     64               
-CPA flow, 10 cells                 278.4      487.1     64               
-CPA flow, 16 cells                 278.4      487.1     64               
-CPA flow, 30 cells                 278.4      487.1     64               
-CPA flow, 50 cells                 278.4      487.1     64               
-CPA flow, 200 cells                278.4      487.1     64               
-CPA flow, 12 uneven cells          278.4      487.1     64               
-CPA flow, 16 cells, periodic       291.8      494.7     65               
-two CPA flows composed, 16 cells   286.1      833.5     109              
-piecewise linear, 16 segments      106.3      113.9     15               
-rational-quadratic spline, 5 bins  173.2      288.1     38               
+family                                                               inference  training  training / result
+-------------------------------------------------------------------  ---------  --------  -----------------
+CPA flow, 2 cells                                                    230.6      433.5     57               
+CPA flow, 10 cells                                                   230.6      433.5     57               
+CPA flow, 16 cells                                                   230.6      433.5     57               
+CPA flow, 30 cells                                                   230.6      433.5     57               
+CPA flow, 50 cells                                                   230.6      433.5     57               
+CPA flow, 200 cells                                                  230.6      433.5     57               
+CPA flow, 12 uneven cells                                            230.5      433.5     57               
+CPA flow, 16 cells, periodic                                         245.9      441.1     58               
+two CPA flows composed, 16 cells                                     238.2      802.8     105              
+CPA flow, 16 cells, gradient in closed form                          39.0       56.1      7                
+CPA flow, 50 cells, gradient in closed form                          39.0       51.0      7                
+CPA flow, 16 cells, periodic, gradient in closed form                69.6       78.6      10               
+two CPA flows composed, 16 cells, gradient in closed form            46.6       58.6      8                
+CPA flow, 16 cells, gradient in closed form, blocks of 1024 points   8.5        8.5       1                
+CPA flow, 16 cells, gradient in closed form, all the points at once  230.6      393.2     52               
+piecewise linear, 16 segments                                        106.3      113.9     15               
+rational-quadratic spline, 5 bins                                    173.2      288.1     38               
 
 COMPILE: torch.compile of CPAWarp(16) on the CPU, milliseconds (forward / forward+backward)
 batch x points  plain         first call (compiles)  compiled     first call, another batch size
 --------------  ------------  ---------------------  -----------  ------------------------------
-32 x 1000       1.20 / 2.59   13914 / 3702           0.32 / 1.34  7241                          
-16 x 20000      6.36 / 12.81  6038 / 5               1.32 / 3.55  5                             
+32 x 1000       1.24 / 2.55   8246 / 2821            0.32 / 1.32  7129                          
+16 x 20000      5.77 / 11.43  5334 / 5               1.31 / 3.59  5                             

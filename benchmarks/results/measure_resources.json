@@ -6,186 +6,270 @@
    "family": "CPA flow, 2 cells",
    "batch": 32,
    "points": 1000,
-   "inference": 1998848.0,
-   "training": 5455872.0
+   "inference": 1343488.0,
+   "training": 4374528.0
   },
   {
    "family": "CPA flow, 10 cells",
    "batch": 32,
    "points": 1000,
-   "inference": 1949696.0,
-   "training": 5488640.0
+   "inference": 1310720.0,
+   "training": 4407296.0
   },
   {
    "family": "CPA flow, 16 cells",
    "batch": 32,
    "points": 1000,
-   "inference": 1916928.0,
-   "training": 5537792.0
+   "inference": 1294336.0,
+   "training": 4423680.0
   },
   {
    "family": "CPA flow, 30 cells",
    "batch": 32,
    "points": 1000,
-   "inference": 1900544.0,
-   "training": 5357568.0
+   "inference": 1343488.0,
+   "training": 4308992.0
   },
   {
    "family": "CPA flow, 50 cells",
    "batch": 32,
    "points": 1000,
-   "inference": 1867776.0,
-   "training": 5455872.0
+   "inference": 1294336.0,
+   "training": 4374528.0
   },
   {
    "family": "CPA flow, 200 cells",
    "batch": 32,
    "points": 1000,
-   "inference": 1933312.0,
-   "training": 5619712.0
+   "inference": 1245184.0,
+   "training": 4472832.0
   },
   {
    "family": "CPA flow, 12 uneven cells",
    "batch": 32,
    "points": 1000,
-   "inference": 2260992.0,
-   "training": 5406720.0
+   "inference": 1376256.0,
+   "training": 4440064.0
   },
   {
    "family": "CPA flow, 16 cells, periodic",
    "batch": 32,
    "points": 1000,
-   "inference": 2293760.0,
-   "training": 5603328.0
+   "inference": 1556480.0,
+   "training": 4489216.0
   },
   {
    "family": "two CPA flows composed, 16 cells",
    "batch": 32,
    "points": 1000,
-   "inference": 2179072.0,
-   "training": 11288576.0
+   "inference": 1425408.0,
+   "training": 10223616.0
+  },
+  {
+   "family": "CPA flow, 16 cells, gradient in closed form",
+   "batch": 32,
+   "points": 1000,
+   "inference": 1245184.0,
+   "training": 3276800.0
+  },
+  {
+   "family": "CPA flow, 50 cells, gradient in closed form",
+   "batch": 32,
+   "points": 1000,
+   "inference": 1310720.0,
+   "training": 3325952.0
+  },
+  {
+   "family": "CPA flow, 16 cells, periodic, gradient in closed form",
+   "batch": 32,
+   "points": 1000,
+   "inference": 1540096.0,
+   "training": 3276800.0
+  },
+  {
+   "family": "two CPA flows composed, 16 cells, gradient in closed form",
+   "batch": 32,
+   "points": 1000,
+   "inference": 1441792.0,
+   "training": 3751936.0
+  },
+  {
+   "family": "CPA flow, 16 cells, gradient in closed form, blocks of 1024 points",
+   "batch": 32,
+   "points": 1000,
+   "inference": 1376256.0,
+   "training": 3309568.0
+  },
+  {
+   "family": "CPA flow, 16 cells, gradient in closed form, all the points at once",
+   "batch": 32,
+   "points": 1000,
+   "inference": 1376256.0,
+   "training": 3358720.0
   },
   {
    "family": "piecewise linear, 16 segments",
    "batch": 32,
    "points": 1000,
-   "inference": 32768.0,
+   "inference": 147456.0,
    "training": 131072.0
   },
   {
    "family": "rational-quadratic spline, 5 bins",
    "batch": 32,
    "points": 1000,
-   "inference": 49152.0,
-   "training": 2293760.0
+   "inference": 163840.0,
+   "training": 2392064.0
   },
   {
    "family": "CPA flow, RK4 50 steps, 16 cells",
    "batch": 32,
    "points": 1000,
-   "inference": 344064.0,
-   "training": 189972480.0
+   "inference": 491520.0,
+   "training": 189693952.0
   },
   {
    "family": "CPA flow, 2 cells",
    "batch": 16,
    "points": 125000,
-   "inference": 291946496.0,
-   "training": 510722048.0
+   "inference": 241762304.0,
+   "training": 454541312.0
   },
   {
    "family": "CPA flow, 10 cells",
    "batch": 16,
    "points": 125000,
-   "inference": 291946496.0,
-   "training": 510722048.0
+   "inference": 241762304.0,
+   "training": 454524928.0
   },
   {
    "family": "CPA flow, 16 cells",
    "batch": 16,
    "points": 125000,
-   "inference": 291946496.0,
-   "training": 510738432.0
+   "inference": 241827840.0,
+   "training": 454524928.0
   },
   {
    "family": "CPA flow, 30 cells",
    "batch": 16,
    "points": 125000,
-   "inference": 291946496.0,
-   "training": 510722048.0
+   "inference": 241762304.0,
+   "training": 454541312.0
   },
   {
    "family": "CPA flow, 50 cells",
    "batch": 16,
    "points": 125000,
-   "inference": 291946496.0,
-   "training": 510738432.0
+   "inference": 241762304.0,
+   "training": 454557696.0
   },
   {
    "family": "CPA flow, 200 cells",
    "batch": 16,
    "points": 125000,
-   "inference": 291946496.0,
-   "training": 510722048.0
+   "inference": 241762304.0,
+   "training": 454524928.0
   },
   {
    "family": "CPA flow, 12 uneven cells",
    "batch": 16,
    "points": 125000,
-   "inference": 291930112.0,
-   "training": 510722048.0
+   "inference": 241745920.0,
+   "training": 454524928.0
   },
   {
    "family": "CPA flow, 16 cells, periodic",
    "batch": 16,
    "points": 125000,
-   "inference": 305971200.0,
-   "training": 518684672.0
+   "inference": 257802240.0,
+   "training": 462487552.0
   },
   {
    "family": "two CPA flows composed, 16 cells",
    "batch": 16,
    "points": 125000,
-   "inference": 299974656.0,
-   "training": 873971712.0
+   "inference": 249790464.0,
+   "training": 841760768.0
+  },
+  {
+   "family": "CPA flow, 16 cells, gradient in closed form",
+   "batch": 16,
+   "points": 125000,
+   "inference": 40845312.0,
+   "training": 58785792.0
+  },
+  {
+   "family": "CPA flow, 50 cells, gradient in closed form",
+   "batch": 16,
+   "points": 125000,
+   "inference": 40861696.0,
+   "training": 53444608.0
+  },
+  {
+   "family": "CPA flow, 16 cells, periodic, gradient in closed form",
+   "batch": 16,
+   "points": 125000,
+   "inference": 72957952.0,
+   "training": 82378752.0
+  },
+  {
+   "family": "two CPA flows composed, 16 cells, gradient in closed form",
+   "batch": 16,
+   "points": 125000,
+   "inference": 48873472.0,
+   "training": 61440000.0
+  },
+  {
+   "family": "CPA flow, 16 cells, gradient in closed form, blocks of 1024 points",
+   "batch": 16,
+   "points": 125000,
+   "inference": 8962048.0,
+   "training": 8962048.0
+  },
+  {
+   "family": "CPA flow, 16 cells, gradient in closed form, all the points at once",
+   "batch": 16,
+   "points": 125000,
+   "inference": 241762304.0,
+   "training": 412254208.0
   },
   {
    "family": "piecewise linear, 16 segments",
    "batch": 16,
    "points": 125000,
    "inference": 111460352.0,
-   "training": 119455744.0
+   "training": 119472128.0
   },
   {
    "family": "rational-quadratic spline, 5 bins",
    "batch": 16,
    "points": 125000,
    "inference": 181665792.0,
-   "training": 302055424.0
+   "training": 302071808.0
   }
  ],
  "compile": [
   {
    "batch": 32,
    "points": 1000,
-   "plain forward": 1.1969579791184515,
-   "plain both": 2.588083007140085,
-   "first forward": 13913.92445800011,
-   "first both": 3702.186167007312,
-   "compiled forward": 0.3212910087313503,
-   "compiled both": 1.343667012406513,
-   "first both, another batch size": 7240.933957975358
+   "plain forward": 1.2412919895723462,
+   "plain both": 2.5470000109635293,
+   "first forward": 8245.52120800945,
+   "first both": 2821.03979200474,
+   "compiled forward": 0.32195899984799325,
+   "compiled both": 1.3167499855626374,
+   "first both, another batch size": 7128.95312497858
   },
   {
    "batch": 16,
    "points": 20000,
-   "plain forward": 6.356291996780783,
-   "plain both": 12.807207996957004,
-   "first forward": 6037.706875009462,
-   "first both": 5.176666018087417,
-   "compiled forward": 1.3192500045988709,
-   "compiled both": 3.5466660046949983,
-   "first both, another batch size": 4.849333985475823
+   "plain forward": 5.769166979007423,
+   "plain both": 11.42508297925815,
+   "first forward": 5333.5032500035595,
+   "first both": 4.516832996159792,
+   "compiled forward": 1.3093329907860607,
+   "compiled both": 3.5929580044467,
+   "first both, another batch size": 4.806042008567601
   }
  ]
 }

@@ -217,19 +217,22 @@ takes 7.6 MiB), each figure measured in a process of its own:
 
 | | inference | forward and backward |
 |---|---|---|
-| CPA flow, from 2 to 200 cells | 278 MiB | 487 MiB |
-| CPA flow, periodic | 292 MiB | 495 MiB |
-| two CPA flows composed | 286 MiB | 834 MiB |
+| CPA flow, from 2 to 200 cells | 231 MiB | 434 MiB |
+| CPA flow, periodic | 246 MiB | 441 MiB |
+| two CPA flows composed | 238 MiB | 803 MiB |
+| CPA flow, `gradient="closed_form"` (below) | 39 MiB | 51 to 56 MiB |
+| the same, `block_size=1024` | 8.5 MiB | 8.5 MiB |
 | piecewise linear | 106 MiB | 114 MiB |
 | rational-quadratic spline | 173 MiB | 288 MiB |
 
 The memory of the flow does not depend on the number of cells, but it is large for each point:
-about 64 times the result when training, because every step of the closed form keeps a tensor
+about 57 times the result when training, because every step of the closed form keeps a tensor
 of the size of the result for the backward pass of autograd.
 
-`torch.compile` on the CPU takes 6 to 14 seconds on the first call, and again once when the
-sizes of the inputs change; after that the flow is 4 to 5 times faster forward and 2 to 4 times
-faster forward and backward (32 x 1000 points: 1.20 to 0.32 ms and 2.59 to 1.34 ms).
+`torch.compile` on the CPU takes 5 to 14 seconds on the first call (two runs of the measurement
+differed that much), and again once when the sizes of the inputs change; after that the flow is
+4 times faster forward and 2 to 3 times faster forward and backward (32 x 1000 points: 1.24 to
+0.32 ms and 2.55 to 1.32 ms).
 
 ### Less memory when training
 
