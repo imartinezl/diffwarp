@@ -1,0 +1,40 @@
+torch 2.15.0, cpu, 6 CPU threads, float32
+
+MEMORY, MiB (growth of the peak resident memory): inference / training
+
+batch 32 x 1000 points; the result alone takes 0.1 MiB
+family                             inference  training  training / result
+---------------------------------  ---------  --------  -----------------
+CPA flow, 2 cells                  1.9        5.2       43               
+CPA flow, 10 cells                 1.9        5.2       43               
+CPA flow, 16 cells                 1.8        5.3       43               
+CPA flow, 30 cells                 1.8        5.1       42               
+CPA flow, 50 cells                 1.8        5.2       43               
+CPA flow, 200 cells                1.8        5.4       44               
+CPA flow, 12 uneven cells          2.2        5.2       42               
+CPA flow, 16 cells, periodic       2.2        5.3       44               
+two CPA flows composed, 16 cells   2.1        10.8      88               
+piecewise linear, 16 segments      0.0        0.1       1                
+rational-quadratic spline, 5 bins  0.0        2.2       18               
+CPA flow, RK4 50 steps, 16 cells   0.3        181.2     1484             
+
+batch 16 x 125000 points; the result alone takes 7.6 MiB
+family                             inference  training  training / result
+---------------------------------  ---------  --------  -----------------
+CPA flow, 2 cells                  278.4      487.1     64               
+CPA flow, 10 cells                 278.4      487.1     64               
+CPA flow, 16 cells                 278.4      487.1     64               
+CPA flow, 30 cells                 278.4      487.1     64               
+CPA flow, 50 cells                 278.4      487.1     64               
+CPA flow, 200 cells                278.4      487.1     64               
+CPA flow, 12 uneven cells          278.4      487.1     64               
+CPA flow, 16 cells, periodic       291.8      494.7     65               
+two CPA flows composed, 16 cells   286.1      833.5     109              
+piecewise linear, 16 segments      106.3      113.9     15               
+rational-quadratic spline, 5 bins  173.2      288.1     38               
+
+COMPILE: torch.compile of CPAWarp(16) on the CPU, milliseconds (forward / forward+backward)
+batch x points  plain         first call (compiles)  compiled     first call, another batch size
+--------------  ------------  ---------------------  -----------  ------------------------------
+32 x 1000       1.20 / 2.59   13914 / 3702           0.32 / 1.34  7241                          
+16 x 20000      6.36 / 12.81  6038 / 5               1.32 / 3.55  5                             

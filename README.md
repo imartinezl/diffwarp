@@ -117,6 +117,14 @@ end comes back through the other. The first parameter is a constant field, which
 circle (a shift of the signal); a field that never vanishes carries the points around as many
 times as the time allows, still in closed form.
 
+## Install
+
+```bash
+pip install .
+```
+
+from a clone of the repository (it is not on PyPI yet). It is pure Python and needs only PyTorch.
+
 ## Tests
 
 ```bash
@@ -197,11 +205,43 @@ parameters that a network predicts.
 
 `benchmarks/bench_cpa.py` compares the closed-form flow with `difw`.
 
+## Memory and compilation
+
+```bash
+python benchmarks/measure_resources.py cpu compile
+```
+
+Peak memory of one evaluation on the CPU (float32, 16 maps x 125,000 points, whose result alone
+takes 7.6 MiB), each figure measured in a process of its own:
+
+| | inference | forward and backward |
+|---|---|---|
+| CPA flow, from 2 to 200 cells | 278 MiB | 487 MiB |
+| CPA flow, periodic | 292 MiB | 495 MiB |
+| two CPA flows composed | 286 MiB | 834 MiB |
+| piecewise linear | 106 MiB | 114 MiB |
+| rational-quadratic spline | 173 MiB | 288 MiB |
+
+The memory of the flow does not depend on the number of cells, but it is large for each point:
+about 64 times the result when training, because every step of the closed form keeps a tensor
+of the size of the result for the backward pass of autograd.
+
+`torch.compile` on the CPU takes 6 to 14 seconds on the first call, and again once when the
+sizes of the inputs change; after that the flow is 4 to 5 times faster forward and 2 to 4 times
+faster forward and backward (32 x 1000 points: 1.20 to 0.32 ms and 2.59 to 1.34 ms).
+
 ## Status
 
-Tested with PyTorch 2.15 on macOS (CPU and Apple GPU). Not yet run on an NVIDIA GPU.
+Tested with PyTorch 2.15 and Python 3.14 on macOS (CPU and Apple GPU), also installed from its
+wheel in a clean environment. Not yet run on an NVIDIA GPU, on Linux, or with older versions of
+PyTorch; `.github/workflows/tests.yml` is there for the last two and has not run yet.
 
 Known limits:
+
+- Memory per point is high when training (see above). A gradient written by hand instead of
+  autograd would lower it; it is not done.
+- A periodic flow has no derivative with respect to the field where the field touches zero
+  without crossing it: that is where it starts to turn the circle.
 
 - Under a contraction stronger than the precision resolves, the closed-form flow can step down by
   one rounding error between neighbouring points that it brings together.
