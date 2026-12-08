@@ -1,4 +1,5 @@
 import pytest
+import torch
 
 from cases import CASES
 from families import FAMILIES, random_params
@@ -15,3 +16,15 @@ def family(request):
     """(name, warp, parameters [3, n_params]) for every family in families.FAMILIES."""
     warp = FAMILIES[request.param]()
     return request.param, warp, random_params(warp)
+
+
+def _available(device):
+    return torch.cuda.is_available() if device == "cuda" else torch.backends.mps.is_available()
+
+
+@pytest.fixture(params=["mps", "cuda"])
+def gpu(request):
+    """The name of each GPU there is: "mps" (Apple) and "cuda" (NVIDIA)."""
+    if not _available(request.param):
+        pytest.skip("no %s device" % request.param)
+    return request.param

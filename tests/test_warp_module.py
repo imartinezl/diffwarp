@@ -206,26 +206,41 @@ def test_training_loop_aligns_a_shifted_signal():
     assert loss.item() < 1e-3 * start
 
 
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no Apple GPU")
-def test_apple_gpu_matches_the_cpu():
+def test_gpu_matches_the_cpu(gpu):
     warp = CPAWarp(16)
     theta = (0.2 * random_theta(warp, n_batch=4, dtype=torch.float32)).requires_grad_()
     x = torch.linspace(0, 1, 300)
     y, log_derivative = warp.forward_with_log_derivative(x, theta)
     (y.sum() + log_derivative.sum()).backward()
-    gpu = warp.to("mps")
-    theta_gpu = theta.detach().to("mps").requires_grad_()
-    y_gpu, log_derivative_gpu = gpu.forward_with_log_derivative(x.to("mps"), theta_gpu)
+    on_gpu = warp.to(gpu)
+    theta_gpu = theta.detach().to(gpu).requires_grad_()
+    y_gpu, log_derivative_gpu = on_gpu.forward_with_log_derivative(x.to(gpu), theta_gpu)
     (y_gpu.sum() + log_derivative_gpu.sum()).backward()
     np.testing.assert_allclose(y_gpu.detach().cpu().numpy(), y.detach().numpy(), rtol=0, atol=1e-5)
     np.testing.assert_allclose(log_derivative_gpu.detach().cpu().numpy(), log_derivative.detach().numpy(), rtol=0, atol=1e-4)
     np.testing.assert_allclose(theta_gpu.grad.cpu().numpy(), theta.grad.numpy(), rtol=1e-3, atol=1e-3)
     with pytest.raises(ValueError, match="same device"):
-        gpu(x.to("mps"), theta)
+        on_gpu(x.to(gpu), theta)
     # A basis that is given lives on the device of the module
     with pytest.raises(ValueError, match="same device"):
-        CPAWarp(16, basis=nodal_basis(16)).to("mps")(x, theta)
-    assert CPAWarp(16, basis=nodal_basis(16)).to("mps").identity_params(2).device.type == "mps"
+        CPAWarp(16, basis=nodal_basis(16)).to(gpu)(x, theta)
+    assert CPAWarp(16, basis=nodal_basis(16)).to(gpu).identity_params(2).device.type == gpu
+    assert on_gpu.grid(5, device=gpu).device.type == gpu
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="float64 on a GPU needs an NVIDIA one")
+def test_nvidia_gpu_in_float64_matches_the_cpu():
+    warp = CPAWarp(16)
+    theta = random_theta(warp, n_batch=4).requires_grad_()
+    x = torch.linspace(0, 1, 300, dtype=torch.float64)
+    y, log_derivative = warp.forward_with_log_derivative(x, theta)
+    (y.sum() + log_derivative.sum()).backward()
+    theta_gpu = theta.detach().cuda().requires_grad_()
+    y_gpu, log_derivative_gpu = warp.forward_with_log_derivative(x.cuda(), theta_gpu)
+    (y_gpu.sum() + log_derivative_gpu.sum()).backward()
+    np.testing.assert_allclose(y_gpu.detach().cpu().numpy(), y.detach().numpy(), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(log_derivative_gpu.detach().cpu().numpy(), log_derivative.detach().numpy(), rtol=0, atol=1e-11)
+    np.testing.assert_allclose(theta_gpu.grad.cpu().numpy(), theta.grad.numpy(), rtol=1e-9, atol=1e-9)
 
 
 @pytest.mark.slow

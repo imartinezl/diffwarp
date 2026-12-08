@@ -142,16 +142,16 @@ def test_the_domain_only_rescales_the_map(name):
     np.testing.assert_array_equal(other(outside, params).numpy(), outside.repeat(3, 1).numpy())  # identity outside
 
 
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no Apple GPU")
-def test_apple_gpu_matches_the_cpu(family):
+def test_gpu_matches_the_cpu(family, gpu):
     name, warp, params = family
     params = params.float().requires_grad_()
     x = torch.linspace(0, 1, 200)
     y, log_derivative = warp.forward_with_log_derivative(x, params)
     (y.sum() + log_derivative.sum()).backward()
-    gpu = FAMILIES[name]().to("mps")
-    params_gpu = params.detach().to("mps").requires_grad_()
-    y_gpu, log_gpu = gpu.forward_with_log_derivative(x.to("mps"), params_gpu)
+    on_gpu = FAMILIES[name]().to(gpu)
+    params_gpu = params.detach().to(gpu).requires_grad_()
+    y_gpu, log_gpu = on_gpu.forward_with_log_derivative(x.to(gpu), params_gpu)
+    assert y_gpu.device.type == log_gpu.device.type == gpu
     (y_gpu.sum() + log_gpu.sum()).backward()
     np.testing.assert_allclose(y_gpu.detach().cpu().numpy(), y.detach().numpy(), rtol=0, atol=2e-5)
     np.testing.assert_allclose(log_gpu.detach().cpu().numpy(), log_derivative.detach().numpy(), rtol=0, atol=2e-4)

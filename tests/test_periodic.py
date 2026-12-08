@@ -408,3 +408,31 @@ def test_gradcheck_periodic_warp():
     x = t64(clear_points(np.linspace(0, 1, 6), 7))
     assert torch.autograd.gradcheck(lambda th: warp(x, th, t=2.0), (theta.requires_grad_(),), eps=1e-7, atol=1e-5, rtol=1e-4)
     assert torch.autograd.gradcheck(lambda th: warp.forward_with_log_derivative(x, th, t=2.0)[1], (theta,), eps=1e-7, atol=1e-5, rtol=1e-4)
+
+
+def test_gpu_matches_the_cpu(gpu):
+    signal = torch.randn(3, 2, 64, generator=torch.Generator().manual_seed(79))
+    for warp in (CPAWarp(6, periodic=True), CPAWarp(vertices=UNEQUAL, periodic=True)):
+        theta = random_params(warp, dtype=torch.float32)
+        theta[1, 0] = 2.5  # this one turns
+        theta.requires_grad_()
+        x = torch.linspace(-1, 2, 200)
+        y, log_derivative = warp.forward_with_log_derivative(x, theta, t=2.0)
+        (y.sum() + log_derivative.sum()).backward()
+        theta_gpu = theta.detach().to(gpu).requires_grad_()
+        y_gpu, log_gpu = warp.forward_with_log_derivative(x.to(gpu), theta_gpu, t=2.0)
+        (y_gpu.sum() + log_gpu.sum()).backward()
+        assert y_gpu.device.type == gpu
+        np.testing.assert_allclose(y_gpu.detach().cpu().numpy(), y.detach().numpy(), rtol=0, atol=5e-5)
+        np.testing.assert_allclose(log_gpu.detach().cpu().numpy(), log_derivative.detach().numpy(), rtol=0, atol=5e-4)
+        np.testing.assert_allclose(theta_gpu.grad.cpu().numpy(), theta.grad.numpy(), rtol=5e-3, atol=5e-3)
+        warped = warp.warp_signal(signal.to(gpu), theta_gpu.detach())
+        np.testing.assert_allclose(warped.cpu().numpy(), warp.warp_signal(signal, theta.detach()).numpy(), rtol=0, atol=1e-3)
+    # Vertices given on the call, one set per map, and series of different lengths
+    warp = CPAWarp(6)
+    theta = random_params(warp, dtype=torch.float32)
+    vertices = F.increasing_knots(torch.randn(3, 6, generator=torch.Generator().manual_seed(80)))
+    lengths = torch.tensor([40, 64, 51])
+    expected = warp.warp_signal(signal, theta, lengths=lengths, vertices=vertices)
+    got = warp.warp_signal(signal.to(gpu), theta.to(gpu), lengths=lengths.to(gpu), vertices=vertices.to(gpu))
+    np.testing.assert_allclose(got.cpu().numpy(), expected.numpy(), rtol=0, atol=1e-3)
