@@ -32,7 +32,7 @@ import math
 
 import torch
 
-__all__ = ["cpa_flow", "cpa_flow_numeric", "cpa_velocity", "piecewise_linear", "rational_quadratic", "resample"]
+__all__ = ["cpa_flow", "cpa_flow_numeric", "cpa_velocity", "piecewise_linear", "rational_quadratic", "resample", "pad_series"]
 
 # (threshold, coefficients) of the series used near zero for expm1(z) / z and log1p(u) / u.
 # The thresholds are large on purpose: autograd differentiates whichever branch is active, and the
@@ -319,19 +319,44 @@ def rational_quadratic(x, X, Y, D, inverse=False):
     return torch.where(inside, out, x), torch.where(inside, log_derivative, torch.zeros_like(x))
 
 
-def resample(signal, positions, xmin=0.0, xmax=1.0):
-    """Linear interpolation of signals sampled on a uniform grid of [xmin, xmax], ends included.
+def resample(signal, positions, xmin=0.0, xmax=1.0, lengths=None, periodic=False):
+    """Linear interpolation of signals sampled on a uniform grid of [xmin, xmax].
 
     signal: [n_batch, length] or [n_batch, channels, length], with length >= 2.
-    positions: [n_batch, n_points]; outside the interval they take the value at the nearest end.
-    Returns [n_batch, n_points] or [n_batch, channels, n_points]. Differentiable in both arguments.
+    positions: [n_batch, n_points], shared by the channels, or [n_batch, channels, n_points].
+    lengths: [n_batch] integers, for series of different lengths stored in one tensor: series b
+        is the first lengths[b] samples of its row, and they cover the whole interval.
+    periodic: the samples are at xmin + k (xmax - xmin) / length, without the end, and the signal
+        repeats: positions are taken modulo the length of the interval. Otherwise the samples
+        include both ends, and positions outside the interval take the value at the nearest end.
+    Returns [n_batch, n_points] or [n_batch, channels, n_points]. Differentiable in signal and
+    positions.
     """
-    length = signal.shape[-1]
-    p = ((positions - xmin) / (xmax - xmin)).clamp(0, 1) * (length - 1)
-    i = p.detach().floor().clamp(max=length - 2).long()
+    n = signal.shape[-1] if lengths is None else torch.as_tensor(lengths, device=signal.device).reshape(-1, *[1] * (positions.dim() - 1))
+    u = (positions - xmin) / (xmax - xmin)
+    if periodic:
+        p = (u - u.detach().floor()) * n
+        i = p.detach().floor().long()
+        i = torch.where(i >= n, i - n, i)  # p == n after rounding
+        after = torch.where(i + 1 >= n, i + 1 - n, i + 1)
+    else:
+        p = u.clamp(0, 1) * (n - 1)
+        i = torch.minimum(p.detach().floor(), torch.as_tensor(n - 2, dtype=p.dtype, device=p.device)).long()
+        after = i + 1
     w = p - i.to(p.dtype)
-    if signal.dim() == 3:
-        i = i.unsqueeze(1).expand(-1, signal.shape[1], -1)
+    if signal.dim() == 3 and positions.dim() == 2:
+        i, after = (index.unsqueeze(1).expand(-1, signal.shape[1], -1) for index in (i, after))
         w = w.unsqueeze(1)
     left = signal.gather(-1, i)
-    return left + w * (signal.gather(-1, i + 1) - left)
+    return left + w * (signal.gather(-1, after) - left)
+
+
+def pad_series(series):
+    """Stacks series of different lengths, given as a list of tensors [length] or
+    [channels, length], into one tensor padded with zeros and the tensor of their lengths, which
+    `resample` and `Warp.warp_signal` take as `lengths`."""
+    lengths = torch.tensor([s.shape[-1] for s in series], device=series[0].device)
+    padded = series[0].new_zeros(len(series), *series[0].shape[:-1], int(lengths.max()))
+    for row, s in zip(padded, series):
+        row[..., : s.shape[-1]] = s
+    return padded, lengths

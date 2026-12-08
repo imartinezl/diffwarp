@@ -18,7 +18,8 @@ def test_nodal_basis(zero_boundary):
     basis = nodal_basis(6, zero_boundary)
     assert basis.shape == (7, 5 if zero_boundary else 7) and basis.dtype == torch.float32
     assert nodal_basis(6, zero_boundary, dtype=torch.float64).dtype == torch.float64
-    warp = CPAWarp(6, zero_boundary)
+    warp = CPAWarp(6, basis=basis)
+    assert warp.zero_boundary == zero_boundary
     theta = random_theta(warp)
     V = warp.vertex_velocities(theta)
     if zero_boundary:
@@ -44,13 +45,33 @@ def test_step_basis_gives_the_fields_of_the_nodal_one():
     np.testing.assert_allclose(basis[:, 1].numpy(), [0, -1 / 6, 4 / 6, 3 / 6, 2 / 6, 1 / 6, 0], rtol=0, atol=1e-15)
     # The same warp as the nodal basis gives for the vertex velocities of these parameters
     theta = t64(0.3 * np.random.default_rng(41).normal(size=(3, 5)))
-    stepped, nodal = CPAWarp(6, basis=basis), CPAWarp(6)
+    stepped, nodal = CPAWarp(6, basis=basis), CPAWarp(6, basis=nodal_basis(6))
     assert stepped.zero_boundary and stepped.n_params == 5
     x = t64(GRID)
     np.testing.assert_array_equal(stepped(x, theta).numpy(), nodal(x, stepped.vertex_velocities(theta)[:, 1:-1]).numpy())
     assert step_basis(6).dtype == torch.float32 and (step_basis(6)[-1] == 0).all()
     with pytest.raises(ValueError):
         step_basis(1)
+
+
+def test_step_basis_with_free_ends_starts_with_a_translation():
+    basis = step_basis(3, zero_boundary=False, dtype=torch.float64)
+    np.testing.assert_array_equal(basis.numpy(), [[1, 0, 0, 0], [1, 1, 0, 0], [1, 1, 1, 0], [1, 1, 1, 1]])
+    assert step_basis(1, zero_boundary=False).shape == (2, 2)
+
+
+@pytest.mark.parametrize("zero_boundary", [True, False])
+def test_the_default_basis_is_the_step_basis_in_the_precision_of_the_parameters(zero_boundary):
+    warp = CPAWarp(6, zero_boundary)
+    assert warp.basis is None and not warp.state_dict()  # nothing to store or to move
+    assert warp.n_params == (5 if zero_boundary else 7)
+    for dtype in (torch.float32, torch.float64):
+        expected = step_basis(6, zero_boundary, dtype=dtype)
+        assert warp.basis_matrix(dtype).dtype == dtype and torch.equal(warp.basis_matrix(dtype), expected)
+        theta = random_theta(warp, dtype=dtype, scale=0.3)
+        x = torch.tensor(GRID, dtype=dtype)
+        np.testing.assert_array_equal(warp(x, theta).numpy(), CPAWarp(6, basis=expected)(x, theta).numpy())
+    assert CPAWarp(6, basis=nodal_basis(6)).basis_matrix(torch.float64).dtype == torch.float64
 
 
 def test_basis_from_affine_coefficients():
@@ -119,7 +140,7 @@ def test_a_custom_basis_is_used():
         (lambda w, x, th: w(x, th * float("nan")), ValueError, "finite"),
         (lambda w, x, th: w(x * float("inf"), th), ValueError, "finite"),
         (lambda w, x, th: w(x, th, t=float("nan")), ValueError, "t must be finite"),
-        (lambda w, x, th: w(x, th, t=torch.ones(2)), ValueError, "one value per batch element"),
+        (lambda w, x, th: w(x, th, t=torch.ones(2)), ValueError, "one value per map"),
         (lambda w, x, th: w.velocity(x, th[:, :-1]), ValueError, "theta must be"),
     ],
 )
@@ -142,8 +163,8 @@ def test_validation_can_be_switched_off():
     assert torch.isnan(warp(t64(GRID), theta * float("nan"))).all()
 
 
-def test_the_basis_travels_with_the_module():
-    warp = CPAWarp(6)
+def test_a_basis_that_is_given_travels_with_the_module():
+    warp = CPAWarp(6, basis=nodal_basis(6, dtype=torch.float64))
     assert "basis" in warp.state_dict()
     theta32 = random_theta(warp, dtype=torch.float32)
     assert warp.float()(torch.tensor(GRID, dtype=torch.float32), theta32).dtype == torch.float32
@@ -155,8 +176,11 @@ def test_warp_signal_reads_the_signal_at_the_warped_positions():
     grid = warp.grid(length, dtype=torch.float64)
     signal = torch.stack([torch.sin(6 * grid), grid**2])[None]  # [1, 2 channels, length]
     np.testing.assert_allclose(warp.warp_signal(signal, warp.identity_params(1, torch.float64)).numpy(), signal.numpy(), rtol=0, atol=1e-13)
-    # A constant field of velocity 0.1 moves every point by 0.1: the output is the signal read 0.1 later
-    shifted = warp.warp_signal(signal, torch.full((1, warp.n_params), 0.1, dtype=torch.float64), n_points=51)
+    # With free ends the first parameter is a constant field. Velocity 0.1 moves every point by
+    # 0.1: the output is the signal read 0.1 later
+    translation = torch.zeros(1, warp.n_params, dtype=torch.float64)
+    translation[0, 0] = 0.1
+    shifted = warp.warp_signal(signal, translation, n_points=51)
     assert shifted.shape == (1, 2, 51)
     x = (warp.grid(51, dtype=torch.float64) + 0.1).clamp(max=1.0)
     np.testing.assert_allclose(shifted[0, 1].numpy(), (x**2).numpy(), rtol=0, atol=1e-4)  # linear interpolation
@@ -185,7 +209,7 @@ def test_training_loop_aligns_a_shifted_signal():
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no Apple GPU")
 def test_apple_gpu_matches_the_cpu():
     warp = CPAWarp(16)
-    theta = (0.5 * random_theta(warp, n_batch=4, dtype=torch.float32)).requires_grad_()
+    theta = (0.2 * random_theta(warp, n_batch=4, dtype=torch.float32)).requires_grad_()
     x = torch.linspace(0, 1, 300)
     y, log_derivative = warp.forward_with_log_derivative(x, theta)
     (y.sum() + log_derivative.sum()).backward()
@@ -197,7 +221,11 @@ def test_apple_gpu_matches_the_cpu():
     np.testing.assert_allclose(log_derivative_gpu.detach().cpu().numpy(), log_derivative.detach().numpy(), rtol=0, atol=1e-4)
     np.testing.assert_allclose(theta_gpu.grad.cpu().numpy(), theta.grad.numpy(), rtol=1e-3, atol=1e-3)
     with pytest.raises(ValueError, match="same device"):
-        gpu(x, theta)
+        gpu(x.to("mps"), theta)
+    # A basis that is given lives on the device of the module
+    with pytest.raises(ValueError, match="same device"):
+        CPAWarp(16, basis=nodal_basis(16)).to("mps")(x, theta)
+    assert CPAWarp(16, basis=nodal_basis(16)).to("mps").identity_params(2).device.type == "mps"
 
 
 @pytest.mark.slow
@@ -214,6 +242,6 @@ def test_torch_compile_gives_the_same_result():
 
 
 def test_public_names():
-    families = {"CPAWarp", "NumericCPAWarp", "PiecewiseLinearWarp", "RationalQuadraticWarp"}
+    families = {"CPAWarp", "NumericCPAWarp", "PiecewiseLinearWarp", "RationalQuadraticWarp", "ComposedWarp"}
     assert set(diffwarp.__all__) == families | {"Warp", "basis_from_affine", "functional", "nodal_basis", "step_basis"}
     assert all(issubclass(getattr(diffwarp, name), diffwarp.Warp) for name in families)

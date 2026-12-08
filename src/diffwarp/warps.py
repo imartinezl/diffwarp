@@ -1,8 +1,8 @@
 """Families of increasing maps of an interval ("warps"), behind one interface.
 
-A warp does not own its parameters: they are an input, one row per batch element, so that they can
-come from a network, from an optimiser or from a sampler. A family only fixes how a row of
-parameters becomes a map.
+A warp does not own its parameters: they are an input, one row per map, so that they can come
+from a network, from an optimiser or from a sampler. A family only fixes how a row of parameters
+becomes a map.
 """
 import math
 
@@ -10,58 +10,97 @@ import torch
 from torch import nn
 
 from . import functional as F
-from .basis import nodal_basis
+from .basis import step_basis
 
-__all__ = ["Warp", "CPAWarp", "NumericCPAWarp", "PiecewiseLinearWarp", "RationalQuadraticWarp"]
+__all__ = ["Warp", "CPAWarp", "NumericCPAWarp", "PiecewiseLinearWarp", "RationalQuadraticWarp", "ComposedWarp"]
 
 
 class Warp(nn.Module):
     """Interface of a family of increasing maps y = w(x; params) of the interval `domain`.
 
-    x and y are [n_batch, n_points] (or [n_points], shared by the batch) and params is
-    [n_batch, n_params]. Subclasses implement `forward_with_log_derivative` and `inverse`.
-    With `validate`, shapes, types and finiteness of the inputs are checked on every call.
+    params is [..., n_params], one row per map: [n_batch, n_params], or with more leading
+    dimensions, such as [n_batch, n_channels, n_params] for one map per channel. x and y are
+    [..., n_points] with the same leading dimensions (those of size 1 in x are expanded), or
+    [n_points], shared by all the maps.
+
+    Subclasses implement `_map`. With `validate`, shapes, types and finiteness of the inputs are
+    checked on every call.
     """
 
     n_params: int
     domain: tuple
     validate = True
+    periodic = False
     _params_name = "params"
 
-    def forward_with_log_derivative(self, x, params):
+    def forward(self, x, params, **options):
+        """y = w(x)."""
+        return self._call(x, params, False, False, options)
+
+    def forward_with_log_derivative(self, x, params, **options):
         """(y, log dy/dx)."""
-        raise NotImplementedError
+        return self._call(x, params, False, True, options)
 
-    def inverse_with_log_derivative(self, y, params):
-        """(x, log dx/dy), with x such that forward(x, params) == y."""
-        raise NotImplementedError
-
-    def forward(self, x, params):
-        return self.forward_with_log_derivative(x, params)[0]
-
-    def inverse(self, y, params):
+    def inverse(self, y, params, **options):
         """x such that forward(x, params) == y."""
-        return self.inverse_with_log_derivative(y, params)[0]
+        return self._call(y, params, True, False, options)
+
+    def inverse_with_log_derivative(self, y, params, **options):
+        """(x, log dx/dy), with x such that forward(x, params) == y."""
+        return self._call(y, params, True, True, options)
 
     def identity_params(self, n_batch=1, dtype=torch.float32, device=None):
-        """Parameters of the identity map: zeros, in every family."""
-        return torch.zeros(n_batch, self.n_params, dtype=dtype, device=device)
+        """Parameters of the identity map: zeros, in every family. `n_batch` can be a tuple of
+        leading dimensions, such as (n_batch, n_channels)."""
+        lead = (n_batch,) if isinstance(n_batch, int) else tuple(n_batch)
+        return torch.zeros(*lead, self.n_params, dtype=dtype, device=device)
 
     def grid(self, n_points, dtype=torch.float32, device=None):
         """n_points equally spaced points covering the domain, ends included."""
         return torch.linspace(self.domain[0], self.domain[1], n_points, dtype=dtype, device=device)
 
-    def warp_signal(self, signal, params, n_points=None, **kwargs):
+    def warp_signal(self, signal, params, n_points=None, lengths=None, **options):
         """Signals read at the warped positions: out(x) = signal(w(x)).
 
         signal: [n_batch, length] or [n_batch, channels, length], sampled on `grid(length)`.
-        Returns the same layout with `n_points` samples (default: the input length).
+        params: [n_batch, n_params], one map per signal, shared by its channels; or
+            [n_batch, channels, n_params], one map per channel.
+        lengths: [n_batch], for series of different lengths stored in one tensor: series b is
+            the first lengths[b] samples of its row and covers the whole domain.
+        Returns the same layout with `n_points` samples (default: the length of the input).
         """
         grid = self.grid(n_points or signal.shape[-1], dtype=signal.dtype, device=signal.device)
-        return F.resample(signal, self.forward(grid, params, **kwargs), *self.domain)
+        return F.resample(signal, self.forward(grid, params, **options), *self.domain, lengths=lengths, periodic=self.periodic)
 
     def extra_repr(self):
         return "n_params=%d, domain=%s" % (self.n_params, self.domain)
+
+    def _map(self, x, params, inverse, log_derivative, **options):
+        """The map itself, for x [n, n_points] or [n_points] and params [n, n_params]: the image
+        (or the preimage, with `inverse`), and with `log_derivative` also the logarithm of its
+        derivative, as a pair."""
+        raise NotImplementedError
+
+    def _call(self, x, params, inverse, log_derivative, options):
+        if self.validate:
+            self._check_inputs(x, params)
+            self._check_options(params, **options)
+        lead = params.shape[:-1]
+        if x.dim() > 1:
+            x = x.expand(*lead, x.shape[-1]).reshape(-1, x.shape[-1])
+        if len(lead) > 1:
+            params = params.reshape(-1, params.shape[-1])
+        out = self._map(x, params, inverse, log_derivative, **self._per_map(lead, options))
+        if len(lead) == 1:
+            return out
+        return tuple(o.reshape(*lead, -1) for o in out) if log_derivative else out.reshape(*lead, -1)
+
+    def _check_options(self, params):
+        pass
+
+    def _per_map(self, lead, options):
+        """The options, with those that hold one value per map flattened as the parameters are."""
+        return options
 
     def _set_domain(self, domain, validate):
         if not float(domain[1]) > float(domain[0]):
@@ -70,8 +109,6 @@ class Warp(nn.Module):
         self.validate = bool(validate)
 
     def _check_inputs(self, x, params):
-        if not self.validate:
-            return
         name = self._params_name
         if not (torch.is_tensor(x) and torch.is_tensor(params)):
             raise TypeError("x and %s must be tensors" % name)
@@ -79,10 +116,11 @@ class Warp(nn.Module):
             raise TypeError("x and %s must both be float32 or both float64, got %s and %s" % (name, x.dtype, params.dtype))
         if x.device != params.device:
             raise ValueError("x (%s) and %s (%s) must be on the same device" % (x.device, name, params.device))
-        if params.dim() != 2 or params.shape[1] != self.n_params:
-            raise ValueError("%s must be [n_batch, %d], got %s" % (name, self.n_params, tuple(params.shape)))
-        if x.dim() not in (1, 2) or (x.dim() == 2 and x.shape[0] != params.shape[0]):
-            raise ValueError("x must be [n_points] or [%d, n_points], got %s" % (params.shape[0], tuple(x.shape)))
+        if params.dim() < 2 or params.shape[-1] != self.n_params:
+            raise ValueError("%s must be [n_batch, ..., %d], got %s" % (name, self.n_params, tuple(params.shape)))
+        lead = tuple(params.shape[:-1])
+        if x.dim() != 1 and (x.dim() != params.dim() or any(n not in (1, m) for n, m in zip(x.shape[:-1], lead))):
+            raise ValueError("x must be [n_points] or %s + [n_points], got %s" % (list(lead), tuple(x.shape)))
         if not (torch.isfinite(x).all() and torch.isfinite(params).all()):
             raise ValueError("x and %s must be finite" % name)
 
@@ -97,11 +135,12 @@ class CPAWarp(Warp):
     n_cells: cells of equal width in which v is affine.
     zero_boundary: v vanishes at both ends, so the ends do not move and the domain maps onto itself.
     domain: the interval (xmin, xmax).
-    basis: matrix [n_cells + 1, n_params] giving the vertex velocities of each parameter; default
-        `nodal_basis`, where the parameters are the vertex velocities. See `step_basis` and
-        `basis_from_affine`.
-        When given, `zero_boundary` is read from it. It is stored in its own precision and
-        converted to that of the parameters on every call.
+    basis: matrix [n_cells + 1, n_params] giving the vertex velocities of each parameter. The
+        default is `step_basis`, computed in the precision and on the device of the parameters
+        (`basis` is then None and the module has no state). `nodal_basis` makes the parameters
+        the vertex velocities themselves; see also `basis_from_affine`.
+        When given, `zero_boundary` is read from it. It is stored with the module in its own
+        precision, and converted to that of the parameters on every call.
     """
 
     _params_name = "theta"
@@ -110,7 +149,7 @@ class CPAWarp(Warp):
         super().__init__()
         self._set_domain(domain, validate)
         if basis is None:
-            basis = nodal_basis(n_cells, zero_boundary)
+            step_basis(n_cells, zero_boundary)  # refuses a number of cells that is too small
         else:
             basis = torch.as_tensor(basis).detach().clone()
             if basis.dtype not in (torch.float32, torch.float64):
@@ -124,55 +163,84 @@ class CPAWarp(Warp):
 
     @property
     def n_params(self):
+        if self.basis is None:
+            return self.n_cells - 1 if self.zero_boundary else self.n_cells + 1
         return self.basis.shape[1]
+
+    def basis_matrix(self, dtype=torch.float32, device=None):
+        """The basis in use, [n_cells + 1, n_params]: the one given (where it is stored), or
+        `step_basis` (on `device`)."""
+        if self.basis is None:
+            return step_basis(self.n_cells, self.zero_boundary, dtype=dtype, device=device)
+        return self.basis.to(dtype)
 
     def extra_repr(self):
         return "n_cells=%d, n_params=%d, zero_boundary=%s, domain=%s" % (self.n_cells, self.n_params, self.zero_boundary, self.domain)
 
     def identity_params(self, n_batch=1, dtype=torch.float32, device=None):
-        return super().identity_params(n_batch, dtype, self.basis.device if device is None else device)
+        if device is None and self.basis is not None:
+            device = self.basis.device
+        return super().identity_params(n_batch, dtype, device)
 
     def vertex_velocities(self, theta):
         """The field of each row of parameters, as its values at the vertices [n_batch, n_cells + 1]."""
-        return theta @ self.basis.to(theta.dtype).T
+        return theta @ self.basis_matrix(theta.dtype, theta.device).T
 
     def velocity(self, x, theta):
         """v(x) [n_batch, n_points]."""
-        self._check(x, theta)
+        if self.validate:
+            self._check_inputs(x, theta)
+            self._check_options(theta)
         return F.cpa_velocity(x, self.vertex_velocities(theta), *self.domain)
 
     def forward(self, x, theta, t=1.0):
-        """y = phi^t(x)."""
-        return self._flow(x, theta, t, False)
+        """y = phi^t(x). t is a number, or a tensor with one time per map: with the leading
+        dimensions of theta, or those and a last one of size 1."""
+        return self._call(x, theta, False, False, {"t": t})
 
     def forward_with_log_derivative(self, x, theta, t=1.0):
         """(phi^t(x), log d phi^t / dx), the second one exact and at almost no extra cost."""
-        return self._flow(x, theta, t, True)
+        return self._call(x, theta, False, True, {"t": t})
 
     def inverse(self, y, theta, t=1.0):
         """x such that phi^t(x) == y, which is phi^-t(y)."""
-        return self._flow(y, theta, t.neg() if torch.is_tensor(t) else -t, False)
+        return self._call(y, theta, True, False, {"t": t})
 
     def inverse_with_log_derivative(self, y, theta, t=1.0):
         """(x, log dx/dy), with x such that phi^t(x) == y."""
-        return self._flow(y, theta, t.neg() if torch.is_tensor(t) else -t, True)
+        return self._call(y, theta, True, True, {"t": t})
 
-    def _flow(self, x, theta, t, log_derivative):
-        self._check(x, theta, t)
-        return F.cpa_flow(x, self.vertex_velocities(theta), t, *self.domain, log_derivative=log_derivative)
+    def _map(self, x, theta, inverse, log_derivative, t=1.0):
+        if inverse:
+            t = t.neg() if torch.is_tensor(t) else -t
+        return self._integrate(x, self.vertex_velocities(theta), t, log_derivative)
 
-    def _check(self, x, theta, t=None):
-        if not self.validate:
-            return
-        self._check_inputs(x, theta)
-        if theta.device != self.basis.device:
+    def _integrate(self, x, V, t, log_derivative):
+        return F.cpa_flow(x, V, t, *self.domain, log_derivative=log_derivative)
+
+    def _per_map(self, lead, options):
+        t = options.get("t")
+        if torch.is_tensor(t) and t.numel() > 1:
+            if t.dim() == len(lead) + 1:
+                t = t.squeeze(-1)
+            options = dict(options, t=t.expand(lead).reshape(-1))
+        return options
+
+    def _check_options(self, theta, t=1.0):
+        if self.basis is not None and theta.device != self.basis.device:
             raise ValueError("theta (%s) and the warp (%s) must be on the same device" % (theta.device, self.basis.device))
         if torch.is_tensor(t):
-            if t.numel() not in (1, theta.shape[0]):
-                raise ValueError("t must be a number or have one value per batch element, got %s" % (tuple(t.shape),))
+            lead = theta.shape[:-1]
+            shape = t.shape[:-1] if t.dim() == len(lead) + 1 and t.shape[-1] == 1 else t.shape
+            try:
+                fits = t.numel() == 1 or torch.broadcast_shapes(shape, lead) == lead
+            except RuntimeError:
+                fits = False
+            if not fits:
+                raise ValueError("t must be a number or have one value per map, %s, got %s" % (list(lead), tuple(t.shape)))
             if not torch.isfinite(t).all():
                 raise ValueError("t must be finite")
-        elif t is not None and not math.isfinite(t):
+        elif not math.isfinite(t):
             raise ValueError("t must be finite")
 
 
@@ -197,9 +265,8 @@ class NumericCPAWarp(CPAWarp):
     def extra_repr(self):
         return super().extra_repr() + ", n_steps=%d, method=%s" % (self.n_steps, self.method)
 
-    def _flow(self, x, theta, t, log_derivative):
-        self._check(x, theta, t)
-        return F.cpa_flow_numeric(x, self.vertex_velocities(theta), t, *self.domain, n_steps=self.n_steps, method=self.method, log_derivative=log_derivative)
+    def _integrate(self, x, V, t, log_derivative):
+        return F.cpa_flow_numeric(x, V, t, *self.domain, n_steps=self.n_steps, method=self.method, log_derivative=log_derivative)
 
 
 def _cumulative(logits, floor, xmin, xmax):
@@ -236,13 +303,9 @@ class PiecewiseLinearWarp(Warp):
         """Values of the map at the knots [n_batch, n_segments + 1], from xmin to xmax."""
         return _cumulative(params, self.min_slope, *self.domain)
 
-    def forward_with_log_derivative(self, x, params):
-        self._check_inputs(x, params)
-        return F.piecewise_linear(x, self.knot_values(params), *self.domain)
-
-    def inverse_with_log_derivative(self, y, params):
-        self._check_inputs(y, params)
-        return F.piecewise_linear(y, self.knot_values(params), *self.domain, inverse=True)
+    def _map(self, x, params, inverse, log_derivative):
+        out = F.piecewise_linear(x, self.knot_values(params), *self.domain, inverse=inverse)
+        return out if log_derivative else out[0]
 
 
 class RationalQuadraticWarp(Warp):
@@ -281,10 +344,47 @@ class RationalQuadraticWarp(Warp):
             D = torch.cat([one, D, one], 1)
         return X, Y, D
 
-    def forward_with_log_derivative(self, x, params):
-        self._check_inputs(x, params)
-        return F.rational_quadratic(x, *self.knots(params))
+    def _map(self, x, params, inverse, log_derivative):
+        out = F.rational_quadratic(x, *self.knots(params), inverse=inverse)
+        return out if log_derivative else out[0]
 
-    def inverse_with_log_derivative(self, y, params):
-        self._check_inputs(y, params)
-        return F.rational_quadratic(y, *self.knots(params), inverse=True)
+
+class ComposedWarp(Warp):
+    """Several warps applied one after another: y = w_n(... w_2(w_1(x))).
+
+    The parameters are those of the warps, side by side in the same order, so n_params is the sum
+    of theirs. The inverse undoes them in reverse order and the log-derivatives add up. Composing
+    K flows of `CPAWarp` gives, exactly, the flow of a field that changes K times along the
+    integration: more maps than a single field reaches, still in closed form.
+    """
+
+    def __init__(self, warps, validate=True):
+        super().__init__()
+        warps = list(warps)
+        if not warps:
+            raise ValueError("at least one warp is needed")
+        if any(warp.domain != warps[0].domain for warp in warps):
+            raise ValueError("the warps must share their domain, got %s" % ([warp.domain for warp in warps],))
+        if any(warp.periodic != warps[0].periodic for warp in warps):
+            raise ValueError("the warps must be all periodic or none")
+        self.warps = nn.ModuleList(warps)
+        self._set_domain(warps[0].domain, validate)
+        self.periodic = warps[0].periodic
+        self.n_params = sum(warp.n_params for warp in warps)
+
+    def split(self, params):
+        """The parameters of each warp, in order."""
+        return params.split([warp.n_params for warp in self.warps], dim=-1)
+
+    def grid(self, n_points, dtype=torch.float32, device=None):
+        return self.warps[0].grid(n_points, dtype, device)
+
+    def _map(self, x, params, inverse, log_derivative):
+        steps = list(zip(self.warps, self.split(params)))
+        total = 0.0
+        for warp, piece in reversed(steps) if inverse else steps:
+            x = warp._map(x, piece, inverse, log_derivative)
+            if log_derivative:
+                x, log = x
+                total = total + log
+        return (x, total) if log_derivative else x

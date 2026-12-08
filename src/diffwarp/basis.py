@@ -21,20 +21,24 @@ def nodal_basis(n_cells, zero_boundary=True, dtype=torch.float32):
     return eye[:, 1:-1].clone() if zero_boundary else eye
 
 
-def step_basis(n_cells, dtype=torch.float32):
-    """The same fields as `nodal_basis(n_cells)`, the ones that vanish at both ends, in other
-    coordinates: each parameter is a step at one interior vertex minus a ramp, so it pushes
-    everything on one side of its vertex one way and everything on the other side the other way.
+def step_basis(n_cells, zero_boundary=True, dtype=torch.float32, device=None):
+    """Each parameter is a step of the field at one vertex, so it pushes everything on one side
+    of that vertex one way. It is the default of `CPAWarp`: found by gradient descent, a warp is
+    recovered much more often with these parameters than with the vertex velocities, which act
+    locally (see benchmarks/recovery_study.py). The fields are those of `nodal_basis`.
 
-    The warps are the same; what changes is how gradient descent moves through them. Recovering a
-    warp from a pair of signals, the steps of the nodal basis are local and get trapped much more
-    often (see benchmarks/recovery_study.py).
+    With `zero_boundary`, a ramp is subtracted from each step, so that the field vanishes at both
+    ends: the nc - 1 parameters are the steps at the interior vertices. Without it, the first
+    parameter is a constant field (a translation) and the other nc are the steps at vertices 1 to
+    nc.
     """
-    if n_cells < 2:
-        raise ValueError("n_cells must be at least 2")
-    k = torch.arange(n_cells + 1, dtype=dtype)[:, None]
-    j = torch.arange(1, n_cells, dtype=dtype)[None, :]
-    return (k >= j).to(dtype) - k / n_cells  # zero at both ends: k = 0, and k = n_cells where 1 - 1
+    if n_cells < 1 or (zero_boundary and n_cells < 2):
+        raise ValueError("n_cells must be at least 1, and at least 2 with zero_boundary")
+    k = torch.arange(n_cells + 1, dtype=dtype, device=device)[:, None]
+    if zero_boundary:
+        j = torch.arange(1, n_cells, dtype=dtype, device=device)[None, :]
+        return (k >= j).to(dtype) - k / n_cells  # zero at both ends: k = 0, and k = n_cells where 1 - 1
+    return (k >= k.T).to(dtype)  # ones on and below the diagonal: the first column is the constant
 
 
 def basis_from_affine(B, xmin=0.0, xmax=1.0, atol=1e-8):

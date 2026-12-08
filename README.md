@@ -2,11 +2,11 @@
 
 Differentiable increasing maps of an interval ("warps") in PyTorch. Early version.
 
-Four families share one interface:
+Four families share one interface, and `ComposedWarp` chains them:
 
 | class | the map | parameters | inverse | smoothness |
 |---|---|---|---|---|
-| `CPAWarp` | flow of a continuous piecewise-affine velocity field, integrated in closed form | `n_cells - 1` (velocities at the interior vertices), or any linear basis of fields | exact: the flow run backwards | C1 |
+| `CPAWarp` | flow of a continuous piecewise-affine velocity field, integrated in closed form | `n_cells - 1` (steps of the field at the interior vertices), or any linear basis of fields | exact: the flow run backwards | C1 |
 | `PiecewiseLinearWarp` | increasing piecewise-linear map, knots equally spaced | `n_segments` | exact | C0 (kinks) |
 | `RationalQuadraticWarp` | rational-quadratic spline, the map of neural spline flows | `3 n_bins + 1` | exact | C1 |
 | `NumericCPAWarp` | the fields of `CPAWarp`, integrated with fixed steps of Runge-Kutta 4 or Euler | as `CPAWarp` | approximate | a baseline |
@@ -21,7 +21,7 @@ Everything is written with plain tensor operations, so
 import torch
 from diffwarp import CPAWarp, RationalQuadraticWarp
 
-warp = CPAWarp(n_cells=16)                      # 15 parameters: the velocities at the interior vertices
+warp = CPAWarp(n_cells=16)                      # 15 parameters: steps of the field at the interior vertices
 theta = 0.5 * torch.randn(8, warp.n_params, requires_grad=True)
 x = warp.grid(100)                              # 100 points on [0, 1], shared by the batch
 
@@ -37,10 +37,46 @@ spline = RationalQuadraticWarp(n_bins=5)        # the same calls, with another f
 y = spline(x, torch.zeros(8, spline.n_params))  # zero parameters are the identity in every family
 ```
 
-Parameters are an input, one row per batch element, so they can come from a network.
+Parameters are an input, one row per map, so they can come from a network.
 
 Only `CPAWarp` has a time: `warp(x, theta, t=0.5)` is the map that, applied twice, gives
 `warp(x, theta)`, and `t=-1` is the inverse.
+
+### One map per channel
+
+Parameters can have more leading dimensions; the points follow them, or are shared:
+
+```python
+theta = 0.5 * torch.randn(8, 3, warp.n_params)  # [batch, channels, parameters]
+y = warp(x, theta)                              # [8, 3, 100]
+aligned = warp.warp_signal(signals, theta)      # each channel read through its own map
+```
+
+### Composition
+
+```python
+from diffwarp import ComposedWarp
+
+both = ComposedWarp([CPAWarp(16), RationalQuadraticWarp(5)])   # the flow first, then the spline
+params = torch.zeros(8, both.n_params)                         # those of each warp, side by side
+y, log_dydx = both.forward_with_log_derivative(x, params)      # the log-derivatives add up
+x_back = both.inverse(y, params)                               # undone in reverse order
+```
+
+Composing K flows of `CPAWarp` is the flow of a field that changes K times along the integration:
+it reaches maps that the flow of a single field does not, and stays in closed form.
+
+### Series of different lengths
+
+```python
+from diffwarp.functional import pad_series
+
+series = [torch.randn(3, 80), torch.randn(3, 120), torch.randn(3, 95)]   # [channels, length] each
+padded, lengths = pad_series(series)                                     # [3, 3, 120] and [80, 120, 95]
+aligned = warp.warp_signal(padded, theta[:3], n_points=100, lengths=lengths)   # [3, 3, 100]
+```
+
+Each series covers the whole domain with its own number of samples; the padding is never read.
 
 ## Tests
 
@@ -67,17 +103,19 @@ That run (2026-12-08, Apple Silicon, 6 CPU threads, PyTorch 2.15), with 16 param
 
 | | CPA flow, closed form | piecewise linear | rational-quadratic spline | CPA flow, RK4 50 steps | CPA flow, Euler 50 steps |
 |---|---|---|---|---|---|
-| forward / forward+backward, ms (32 x 1000 points, float32) | 1.31 / 2.34 | 0.37 / 0.56 | 0.57 / 1.14 | 40.4 / 73.5 | 10.2 / 18.6 |
-| inverse error, float64 (warps that stretch up to e^3) | 4e-15 | 4e-15 | 1e-14 | 7e-7 | 1e-2 |
+| forward / forward+backward, ms (32 x 1000 points, float32) | 1.12 / 2.35 | 0.32 / 0.53 | 0.52 / 1.08 | 39.1 / 75.1 | 9.3 / 16.5 |
+| inverse error, float64 (warps that stretch up to e^3) | 5e-15 | 4e-15 | 1e-14 | 4e-6 | 2e-2 |
 | fit error with 7 / 16 / 31 parameters ("smooth, medium" targets) | 9.4e-3 / 2.0e-3 / 5.4e-4 | 1.6e-2 / 4.1e-3 / 9.5e-4 | 2.0e-2 / 1.4e-3 / 2.2e-4 | | |
-| warps recovered by Adam: mild / medium / strong / kinked targets | 56 / 19 / 6 / 6 % | 94 / 62 / 12 / 12 % | 94 / 75 / 31 / 31 % | | |
+| warps recovered by Adam: mild / medium / strong / kinked targets | 100 / 75 / 19 / 44 % | 94 / 62 / 12 / 12 % | 94 / 75 / 31 / 31 % | | |
 
 What it says: the closed form is about 30 times cheaper than 50 steps of Runge-Kutta 4 on the same
 fields, and inverts to rounding instead of to the truncation error. Among the exact families, the
 piecewise-linear map is the cheapest and the least accurate per parameter; the closed-form flow is
-the most accurate with few parameters; the spline is the most accurate with many, costs half as
-much as the flow, and is recovered more often by gradient descent from the identity. That last
-difference comes from the default basis of the flow and not from the flow: see the next section.
+the most accurate with few parameters; the spline is the most accurate with many and costs half as
+much as the flow. By gradient descent from the identity, the flow and the spline are recovered
+about as often (with 16 targets per set, one target is 6 %) and the piecewise-linear map less.
+With the vertex velocities as parameters the flow is recovered in 56 / 19 / 6 / 6 % of the cases:
+see the next section.
 
 What it does not say: the recovery test uses one synthetic signal, 16 targets per set, Adam, no
 regularisation and no network predicting the parameters; and the fits are what L-BFGS finds from
@@ -94,8 +132,8 @@ asks why the flow is recovered less often, by optimising the same maps in other 
 
 | parameters | each one acts | recovered, mild / medium targets |
 |---|---|---|
-| flow, vertex velocities (`nodal_basis`, the default) | locally | 56 / 16 % |
-| flow, steps (`step_basis`) | on everything to one side of a vertex | 100 / 81 % |
+| flow, vertex velocities (`nodal_basis`) | locally | 56 / 16 % |
+| flow, steps (`step_basis`, the default) | on everything to one side of a vertex | 100 / 81 % |
 | piecewise linear, values at the knots | locally | 62 / 12 % |
 | piecewise linear, logits of the heights (`PiecewiseLinearWarp`) | on everything to one side of a knot | 97 / 72 % |
 | spline, logits (`RationalQuadraticWarp`) | on everything to one side of a knot | 97 / 78 % |
@@ -107,12 +145,12 @@ that move everything to one side, the first step already points along the true d
 (cosine 0.8 against 0.4 to 0.5) and the flow is recovered as often as the spline. Fitting the slow
 components of the signal first helps all of them (flow with steps 100 / 97 %, spline 100 / 97 %).
 
-So, to find the parameters by gradient descent:
+This is why `step_basis` is the default of `CPAWarp`. The vertex velocities are still available:
 
 ```python
-from diffwarp import CPAWarp, step_basis
+from diffwarp import CPAWarp, nodal_basis
 
-warp = CPAWarp(n_cells=17, basis=step_basis(17))   # the same warps as CPAWarp(17)
+warp = CPAWarp(n_cells=17, basis=nodal_basis(17))   # the same warps as CPAWarp(17), other parameters
 ```
 
 The study has the same limits as the recovery test above; in particular, it says nothing about

@@ -7,11 +7,12 @@ are plain tensor operations: no compiled extension, gradients by autograd, any d
 """
 from . import functional
 from .basis import basis_from_affine, nodal_basis, step_basis
-from .warps import CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp, Warp
+from .warps import ComposedWarp, CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp, Warp
 
 __version__ = "0.0.1"
 __all__ = [
     "CPAWarp",
+    "ComposedWarp",
     "NumericCPAWarp",
     "PiecewiseLinearWarp",
     "RationalQuadraticWarp",

@@ -7,91 +7,91 @@
    {
     "family": "CPA flow, closed form",
     "32x1000": {
-     "forward": 1.3145618793328828,
-     "inverse": 1.1975173753550432,
-     "forward+backward": 2.3393588344333693
+     "forward": 1.1217650551568819,
+     "inverse": 1.129412790760398,
+     "forward+backward": 2.35270833169731
     },
     "1024x500": {
-     "forward": 9.171291597886011,
-     "inverse": 9.636499999032822,
-     "forward+backward": 17.89939599984791
+     "forward": 8.41865966503974,
+     "inverse": 7.760991604300216,
+     "forward+backward": 15.725027663089957
     },
     "16x20000": {
-     "forward": 6.433410715544596,
-     "inverse": 6.591555667303813,
-     "forward+backward": 13.103305333061144
+     "forward": 6.342232144171638,
+     "inverse": 6.588285714055279,
+     "forward+backward": 12.244291671474153
     }
    },
    {
     "family": "piecewise linear",
     "32x1000": {
-     "forward": 0.3669758199248463,
-     "inverse": 0.3896458400413394,
-     "forward+backward": 0.5621050001354888
+     "forward": 0.31910084013361484,
+     "inverse": 0.343173339497298,
+     "forward+backward": 0.5288599996129051
     },
     "1024x500": {
-     "forward": 1.9745099998544902,
-     "inverse": 2.9314232631709034,
-     "forward+backward": 3.177575000639384
+     "forward": 1.9473804340637086,
+     "inverse": 2.375341238110282,
+     "forward+backward": 2.67727452891824
     },
     "16x20000": {
-     "forward": 1.7204557498189388,
-     "inverse": 2.0448766800109297,
-     "forward+backward": 2.469830999163807
+     "forward": 1.4195520828555648,
+     "inverse": 1.8015616084955148,
+     "forward+backward": 2.326045453876511
     }
    },
    {
     "family": "rational-quadratic spline",
     "32x1000": {
-     "forward": 0.5690249998588115,
-     "inverse": 0.5767324997577816,
-     "forward+backward": 1.1363181825303896
+     "forward": 0.5185275000985712,
+     "inverse": 0.5310908402316272,
+     "forward+backward": 1.08348062806113
     },
     "1024x500": {
-     "forward": 3.7722538188311523,
-     "inverse": 4.479155272499405,
-     "forward+backward": 9.054499998455867
+     "forward": 3.408015998922145,
+     "inverse": 3.79631250204208,
+     "forward+backward": 7.658659834608746
     },
     "16x20000": {
-     "forward": 3.3177291861647973,
-     "inverse": 3.079916693073196,
-     "forward+backward": 6.682300003012642
+     "forward": 2.200164600799326,
+     "inverse": 2.9662444663699716,
+     "forward+backward": 6.12355357069256
     }
    },
    {
     "family": "CPA flow, RK4 50 steps",
     "32x1000": {
-     "forward": 40.433416987070814,
-     "inverse": 40.009250020375475,
-     "forward+backward": 73.47674999618903
+     "forward": 39.090334001230076,
+     "inverse": 36.721749987918884,
+     "forward+backward": 75.12466600746848
     },
     "1024x500": {
-     "forward": 255.5104999919422,
-     "inverse": 248.68187500396743,
-     "forward+backward": 647.7472919796128
+     "forward": 224.1901659872383,
+     "inverse": 237.05483399680816,
+     "forward+backward": 602.656625007512
     },
     "16x20000": {
-     "forward": 188.8893329887651,
-     "inverse": 206.8380000127945,
-     "forward+backward": 503.33750000572763
+     "forward": 176.15145799936727,
+     "inverse": 178.49849999765866,
+     "forward+backward": 445.652374997735
     }
    },
    {
     "family": "CPA flow, Euler 50 steps",
     "32x1000": {
-     "forward": 10.201177246926818,
-     "inverse": 9.577983396593481,
-     "forward+backward": 18.604749988298863
+     "forward": 9.30598950071726,
+     "inverse": 9.356583200860769,
+     "forward+backward": 16.47731249977369
     },
     "1024x500": {
-     "forward": 65.00379097997211,
-     "inverse": 58.954708016244695,
-     "forward+backward": 136.55716698849574
+     "forward": 53.68945901864208,
+     "inverse": 58.843832986894995,
+     "forward+backward": 111.5129169775173
     },
     "16x20000": {
-     "forward": 46.42979201162234,
-     "inverse": 56.96441698819399,
-     "forward+backward": 99.51416699914262
+     "forward": 44.50587500468828,
+     "inverse": 45.862667000619695,
+     "forward+backward": 84.38104100059718
     }
    }
   ]
@@ -106,16 +106,16 @@
     "float32": 1.1920928955078125e-07
    },
    "strength 3": {
-    "float64": 4.3298697960381105e-15,
+    "float64": 4.884981308350689e-15,
     "increasing": true,
     "inside": true,
-    "float32": 1.5944242477416992e-06
+    "float32": 1.7285346984863281e-06
    },
    "strength 6": {
-    "float64": 5.717093465307244e-13,
+    "float64": 3.6488589927330395e-12,
     "increasing": true,
     "inside": true,
-    "float32": 0.00025741755962371826
+    "float32": 0.0015830248594284058
    }
   },
   {
@@ -163,43 +163,43 @@
   {
    "family": "CPA flow, RK4 50 steps",
    "strength 1": {
-    "float64": 2.4034888509993912e-08,
+    "float64": 6.430900700848952e-08,
     "increasing": true,
     "inside": true,
     "float32": 9.5367431640625e-07
    },
    "strength 3": {
-    "float64": 6.58029032041263e-07,
+    "float64": 3.465968223648197e-06,
     "increasing": true,
     "inside": true,
-    "float32": 6.735324859619141e-06
+    "float32": 6.377696990966797e-06
    },
    "strength 6": {
-    "float64": 9.013529449777846e-06,
+    "float64": 7.045379634706972e-05,
     "increasing": true,
     "inside": true,
-    "float32": 0.0012476742267608643
+    "float32": 0.0060003697872161865
    }
   },
   {
    "family": "CPA flow, Euler 50 steps",
    "strength 1": {
-    "float64": 0.0013988370547455276,
+    "float64": 0.0027793678507052055,
     "increasing": true,
     "inside": true,
-    "float32": 0.0013983845710754395
+    "float32": 0.002779334783554077
    },
    "strength 3": {
-    "float64": 0.011861756195964857,
+    "float64": 0.022764424655357995,
     "increasing": true,
     "inside": true,
-    "float32": 0.01186060905456543
+    "float32": 0.02276712656021118
    },
    "strength 6": {
-    "float64": 0.04934807859863766,
+    "float64": 0.13227684219591707,
     "increasing": true,
     "inside": true,
-    "float32": 0.04945939779281616
+    "float32": 0.13229364156723022
    }
   }
  ],
@@ -208,10 +208,10 @@
    "targets": "smooth, mild",
    "parameters": 7,
    "family": "CPA flow, closed form",
-   "median": 0.005451747216284275,
-   "worst": 0.013931149616837502,
-   "evaluations": 17.5,
-   "seconds": 2.3662100420042407
+   "median": 0.0054517448879778385,
+   "worst": 0.013931161724030972,
+   "evaluations": 29.125,
+   "seconds": 2.3340081250062212
   },
   {
    "targets": "smooth, mild",
@@ -220,7 +220,7 @@
    "median": 0.006901501677930355,
    "worst": 0.015134891495108604,
    "evaluations": 24.9375,
-   "seconds": 0.068052082991926
+   "seconds": 0.06563583400566131
   },
   {
    "targets": "smooth, mild",
@@ -229,16 +229,16 @@
    "median": 0.009362826123833656,
    "worst": 0.032023120671510696,
    "evaluations": 37.3125,
-   "seconds": 0.1989481250056997
+   "seconds": 0.19177641699207015
   },
   {
    "targets": "smooth, mild",
    "parameters": 16,
    "family": "CPA flow, closed form",
-   "median": 0.0010169567540287971,
-   "worst": 0.0025484480429440737,
-   "evaluations": 94.875,
-   "seconds": 1.4044483749894425
+   "median": 0.0010169583838433027,
+   "worst": 0.0025484468787908554,
+   "evaluations": 288.6875,
+   "seconds": 2.7819329999911133
   },
   {
    "targets": "smooth, mild",
@@ -247,7 +247,7 @@
    "median": 0.0018671894213184714,
    "worst": 0.003966252785176039,
    "evaluations": 106.6875,
-   "seconds": 0.3700235410069581
+   "seconds": 0.3000790830119513
   },
   {
    "targets": "smooth, mild",
@@ -256,16 +256,16 @@
    "median": 0.0008836484048515558,
    "worst": 0.002101130085065961,
    "evaluations": 1355.1875,
-   "seconds": 8.762094082980184
+   "seconds": 8.237280875007855
   },
   {
    "targets": "smooth, mild",
    "parameters": 31,
    "family": "CPA flow, closed form",
-   "median": 0.0002763794327620417,
-   "worst": 0.0007827542722225189,
-   "evaluations": 421.5625,
-   "seconds": 4.40808104199823
+   "median": 0.00027638603933155537,
+   "worst": 0.0007827533408999443,
+   "evaluations": 751.0,
+   "seconds": 7.2543128749821335
   },
   {
    "targets": "smooth, mild",
@@ -274,7 +274,7 @@
    "median": 0.0004536831984296441,
    "worst": 0.0011312548303976655,
    "evaluations": 163.8125,
-   "seconds": 0.5167992080096155
+   "seconds": 0.46637800001190044
   },
   {
    "targets": "smooth, mild",
@@ -283,16 +283,16 @@
    "median": 0.0001021475181914866,
    "worst": 0.00032785566872917116,
    "evaluations": 1460.9375,
-   "seconds": 9.993265333003365
+   "seconds": 8.117450792022282
   },
   {
    "targets": "smooth, medium",
    "parameters": 7,
    "family": "CPA flow, closed form",
-   "median": 0.00943953450769186,
-   "worst": 0.026524031534790993,
-   "evaluations": 19.875,
-   "seconds": 0.18826820800313726
+   "median": 0.009439533576369286,
+   "worst": 0.026524025946855545,
+   "evaluations": 27.125,
+   "seconds": 0.25642879100632854
   },
   {
    "targets": "smooth, medium",
@@ -301,7 +301,7 @@
    "median": 0.015639200806617737,
    "worst": 0.02896878682076931,
    "evaluations": 64.0625,
-   "seconds": 0.23172599999816157
+   "seconds": 0.204815332981525
   },
   {
    "targets": "smooth, medium",
@@ -310,16 +310,16 @@
    "median": 0.01971856690943241,
    "worst": 0.05535459145903587,
    "evaluations": 68.625,
-   "seconds": 0.4484800409991294
+   "seconds": 0.36382329199113883
   },
   {
    "targets": "smooth, medium",
    "parameters": 16,
    "family": "CPA flow, closed form",
-   "median": 0.0020043961703777313,
-   "worst": 0.005175954662263393,
-   "evaluations": 192.875,
-   "seconds": 1.9245968329778407
+   "median": 0.002004393143579364,
+   "worst": 0.005175965838134289,
+   "evaluations": 708.9375,
+   "seconds": 6.5540846250078175
   },
   {
    "targets": "smooth, medium",
@@ -328,7 +328,7 @@
    "median": 0.004093665163964033,
    "worst": 0.011236090213060379,
    "evaluations": 342.375,
-   "seconds": 1.184089959017001
+   "seconds": 1.1155289159796666
   },
   {
    "targets": "smooth, medium",
@@ -337,16 +337,16 @@
    "median": 0.001444043475203216,
    "worst": 0.004712922964245081,
    "evaluations": 1217.125,
-   "seconds": 7.621193500002846
+   "seconds": 6.873472292005317
   },
   {
    "targets": "smooth, medium",
    "parameters": 31,
    "family": "CPA flow, closed form",
-   "median": 0.0005377352936193347,
-   "worst": 0.002191391307860613,
-   "evaluations": 856.25,
-   "seconds": 8.932643874984933
+   "median": 0.0005447527510114014,
+   "worst": 0.0027479364071041346,
+   "evaluations": 1335.875,
+   "seconds": 13.028769582975656
   },
   {
    "targets": "smooth, medium",
@@ -355,7 +355,7 @@
    "median": 0.0009498384315520525,
    "worst": 0.0029078605584800243,
    "evaluations": 488.5625,
-   "seconds": 1.995102916000178
+   "seconds": 1.607844665995799
   },
   {
    "targets": "smooth, medium",
@@ -364,16 +364,16 @@
    "median": 0.00021581616601906717,
    "worst": 0.0013915336458012462,
    "evaluations": 1374.0,
-   "seconds": 9.093327334005153
+   "seconds": 7.668811499985168
   },
   {
    "targets": "smooth, strong",
    "parameters": 7,
    "family": "CPA flow, closed form",
-   "median": 0.01618623360991478,
-   "worst": 0.05405973270535469,
-   "evaluations": 25.375,
-   "seconds": 0.2570546669885516
+   "median": 0.016186237335205078,
+   "worst": 0.05405973643064499,
+   "evaluations": 35.9375,
+   "seconds": 0.32650916700367816
   },
   {
    "targets": "smooth, strong",
@@ -382,7 +382,7 @@
    "median": 0.030878856778144836,
    "worst": 0.07434958219528198,
    "evaluations": 316.1875,
-   "seconds": 1.1122831660031807
+   "seconds": 1.0559887500130571
   },
   {
    "targets": "smooth, strong",
@@ -391,16 +391,16 @@
    "median": 0.03743119165301323,
    "worst": 0.14510686695575714,
    "evaluations": 543.625,
-   "seconds": 2.9198939579946455
+   "seconds": 2.814412750012707
   },
   {
    "targets": "smooth, strong",
    "parameters": 16,
    "family": "CPA flow, closed form",
-   "median": 0.004199820104986429,
-   "worst": 0.028552405536174774,
-   "evaluations": 560.875,
-   "seconds": 5.559808000019984
+   "median": 0.0041382755152881145,
+   "worst": 0.026814527809619904,
+   "evaluations": 1142.5,
+   "seconds": 10.775534792017424
   },
   {
    "targets": "smooth, strong",
@@ -409,7 +409,7 @@
    "median": 0.00955768208950758,
    "worst": 0.033607348799705505,
    "evaluations": 815.25,
-   "seconds": 3.141846707992954
+   "seconds": 2.83703633400728
   },
   {
    "targets": "smooth, strong",
@@ -418,16 +418,16 @@
    "median": 0.002379756886512041,
    "worst": 0.009716669097542763,
    "evaluations": 1150.8125,
-   "seconds": 6.8744037080032285
+   "seconds": 6.690788792009698
   },
   {
    "targets": "smooth, strong",
    "parameters": 31,
    "family": "CPA flow, closed form",
-   "median": 0.0026721565518528223,
-   "worst": 0.007077422458678484,
-   "evaluations": 1136.0625,
-   "seconds": 11.31324187500286
+   "median": 0.0028121431823819876,
+   "worst": 0.006881227251142263,
+   "evaluations": 1381.5,
+   "seconds": 13.073073000006843
   },
   {
    "targets": "smooth, strong",
@@ -436,7 +436,7 @@
    "median": 0.002235023071989417,
    "worst": 0.008861883543431759,
    "evaluations": 1068.75,
-   "seconds": 3.724379583989503
+   "seconds": 3.5947918340098113
   },
   {
    "targets": "smooth, strong",
@@ -445,16 +445,16 @@
    "median": 0.0007625442813150585,
    "worst": 0.002073188778012991,
    "evaluations": 1348.0,
-   "seconds": 7.852908625005512
+   "seconds": 7.567325541022001
   },
   {
    "targets": "kinked (DTW-like)",
    "parameters": 7,
    "family": "CPA flow, closed form",
-   "median": 0.020751552656292915,
+   "median": 0.020751550793647766,
    "worst": 0.05395174399018288,
-   "evaluations": 19.875,
-   "seconds": 0.17378779200953431
+   "evaluations": 30.0625,
+   "seconds": 0.25840400002198294
   },
   {
    "targets": "kinked (DTW-like)",
@@ -463,7 +463,7 @@
    "median": 0.04327307641506195,
    "worst": 0.11211217939853668,
    "evaluations": 59.0,
-   "seconds": 0.17541304102633148
+   "seconds": 0.17502662498736754
   },
   {
    "targets": "kinked (DTW-like)",
@@ -472,16 +472,16 @@
    "median": 0.03058823011815548,
    "worst": 0.09081076085567474,
    "evaluations": 83.125,
-   "seconds": 0.4629897080012597
+   "seconds": 0.45000858398270793
   },
   {
    "targets": "kinked (DTW-like)",
    "parameters": 16,
    "family": "CPA flow, closed form",
-   "median": 0.008710971102118492,
-   "worst": 0.015538487583398819,
-   "evaluations": 162.5625,
-   "seconds": 1.506815375003498
+   "median": 0.008703121915459633,
+   "worst": 0.015538514591753483,
+   "evaluations": 647.75,
+   "seconds": 6.042808792000869
   },
   {
    "targets": "kinked (DTW-like)",
@@ -490,7 +490,7 @@
    "median": 0.01677779108285904,
    "worst": 0.03126032277941704,
    "evaluations": 300.25,
-   "seconds": 1.201300499989884
+   "seconds": 1.0312473750091158
   },
   {
    "targets": "kinked (DTW-like)",
@@ -499,16 +499,16 @@
    "median": 0.008246460929512978,
    "worst": 0.017017299309372902,
    "evaluations": 843.8125,
-   "seconds": 5.587790499994298
+   "seconds": 4.822937999997521
   },
   {
    "targets": "kinked (DTW-like)",
    "parameters": 31,
    "family": "CPA flow, closed form",
-   "median": 0.004434098023921251,
-   "worst": 0.008055049926042557,
-   "evaluations": 909.0625,
-   "seconds": 8.857180124992738
+   "median": 0.004804651718586683,
+   "worst": 0.00804720539599657,
+   "evaluations": 1295.375,
+   "seconds": 12.160151499992935
   },
   {
    "targets": "kinked (DTW-like)",
@@ -517,7 +517,7 @@
    "median": 0.007001473102718592,
    "worst": 0.02009577676653862,
    "evaluations": 976.5625,
-   "seconds": 3.3035892090119887
+   "seconds": 3.301229125005193
   },
   {
    "targets": "kinked (DTW-like)",
@@ -526,7 +526,7 @@
    "median": 0.0031914757564663887,
    "worst": 0.007772093638777733,
    "evaluations": 1299.875,
-   "seconds": 7.561218209011713
+   "seconds": 7.7022407920158
   }
  ],
  "displacement": {
@@ -541,12 +541,12 @@
    "parameters": 16,
    "family": "CPA flow, closed form",
    "rate": 0.003,
-   "median": 0.003433602787339618,
-   "recovered": 0.5625,
+   "median": 0.0016971846167577187,
+   "recovered": 1.0,
    "after": {
-    "100": 0.018638468680403197,
-    "300": 0.0034336019512132276,
-    "600": 0.003433602787339618
+    "100": 0.0055879757004621,
+    "300": 0.0018072459204791502,
+    "600": 0.0016971846167577187
    }
   },
   {
@@ -578,27 +578,27 @@
   {
    "targets": "smooth, mild",
    "parameters": 16,
-   "family": "CPA flow, sine basis",
-   "rate": 0.01,
-   "median": 0.0017978782866177045,
-   "recovered": 0.75,
+   "family": "CPA flow, vertex velocities",
+   "rate": 0.003,
+   "median": 0.003433602787339618,
+   "recovered": 0.5625,
    "after": {
-    "100": 0.003330824619155015,
-    "300": 0.0017986147432945687,
-    "600": 0.0017978782866177045
+    "100": 0.018638468680403197,
+    "300": 0.0034336019512132276,
+    "600": 0.003433602787339618
    }
   },
   {
    "targets": "smooth, medium",
    "parameters": 16,
    "family": "CPA flow, closed form",
-   "rate": 0.003,
-   "median": 0.15926581629675285,
-   "recovered": 0.1875,
+   "rate": 0.01,
+   "median": 0.005876066058181584,
+   "recovered": 0.75,
    "after": {
-    "100": 0.15747489742171722,
-    "300": 0.15878735432306512,
-    "600": 0.15926581629675285
+    "100": 0.005206357429815123,
+    "300": 0.004192840784748075,
+    "600": 0.005876066058181584
    }
   },
   {
@@ -630,27 +630,27 @@
   {
    "targets": "smooth, medium",
    "parameters": 16,
-   "family": "CPA flow, sine basis",
-   "rate": 0.01,
-   "median": 0.07512282608483178,
-   "recovered": 0.4375,
+   "family": "CPA flow, vertex velocities",
+   "rate": 0.003,
+   "median": 0.15926581629675285,
+   "recovered": 0.1875,
    "after": {
-    "100": 0.09921609956665267,
-    "300": 0.0749420519436177,
-    "600": 0.07512282608483178
+    "100": 0.15747489742171722,
+    "300": 0.15878735432306512,
+    "600": 0.15926581629675285
    }
   },
   {
    "targets": "smooth, strong",
    "parameters": 16,
    "family": "CPA flow, closed form",
-   "rate": 0.0003,
-   "median": 0.27974575075487973,
-   "recovered": 0.0625,
+   "rate": 0.01,
+   "median": 0.2324860322055608,
+   "recovered": 0.1875,
    "after": {
-    "100": 0.24979559918971206,
-    "300": 0.2693716647461498,
-    "600": 0.27974575075487973
+    "100": 0.2606586692745835,
+    "300": 0.246937918811137,
+    "600": 0.2324860322055608
    }
   },
   {
@@ -682,27 +682,27 @@
   {
    "targets": "smooth, strong",
    "parameters": 16,
-   "family": "CPA flow, sine basis",
-   "rate": 0.01,
-   "median": 0.27085777067907735,
-   "recovered": 0.125,
+   "family": "CPA flow, vertex velocities",
+   "rate": 0.0003,
+   "median": 0.27974575075487973,
+   "recovered": 0.0625,
    "after": {
-    "100": 0.2633327445528796,
-    "300": 0.26918764737497025,
-    "600": 0.27085777067907735
+    "100": 0.24979559918971206,
+    "300": 0.2693716647461498,
+    "600": 0.27974575075487973
    }
   },
   {
    "targets": "kinked (DTW-like)",
    "parameters": 16,
    "family": "CPA flow, closed form",
-   "rate": 0.0003,
-   "median": 0.2087672220825567,
-   "recovered": 0.0625,
+   "rate": 0.01,
+   "median": 0.010808426985262354,
+   "recovered": 0.4375,
    "after": {
-    "100": 0.1811634924490868,
-    "300": 0.20114247451563477,
-    "600": 0.2087672220825567
+    "100": 0.014738426102149482,
+    "300": 0.012198406229327274,
+    "600": 0.010808426985262354
    }
   },
   {
@@ -734,14 +734,14 @@
   {
    "targets": "kinked (DTW-like)",
    "parameters": 16,
-   "family": "CPA flow, sine basis",
-   "rate": 0.03,
-   "median": 0.013820639012737113,
-   "recovered": 0.3125,
+   "family": "CPA flow, vertex velocities",
+   "rate": 0.0003,
+   "median": 0.2087672220825567,
+   "recovered": 0.0625,
    "after": {
-    "100": 0.019989143775267837,
-    "300": 0.018968976188958542,
-    "600": 0.013820639012737113
+    "100": 0.1811634924490868,
+    "300": 0.20114247451563477,
+    "600": 0.2087672220825567
    }
   }
  ]

@@ -4,31 +4,9 @@ import pytest
 import torch
 
 from cases import GRID, t64
-from diffwarp import CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp
+from diffwarp import CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp, nodal_basis
 from diffwarp import functional as F
-
-FAMILIES = {
-    "cpa": lambda **kw: CPAWarp(8, **kw),
-    "numeric_rk4": lambda **kw: NumericCPAWarp(8, n_steps=40, **kw),
-    "numeric_euler": lambda **kw: NumericCPAWarp(8, n_steps=200, method="euler", **kw),
-    "piecewise_linear": lambda **kw: PiecewiseLinearWarp(8, **kw),
-    "rational_quadratic": lambda **kw: RationalQuadraticWarp(5, **kw),
-    "rational_quadratic_fixed_ends": lambda **kw: RationalQuadraticWarp(5, free_ends=False, **kw),
-}
-# How well inverse() undoes forward(): to rounding in the families with a closed-form inverse, to
-# the truncation error of the integrator in the numerical ones (measured: 7e-5 with 40 steps of
-# Runge-Kutta 4 and 5e-2 with 200 steps of Euler, for these parameters)
-INVERSE_TOLERANCE = {"numeric_rk4": 2e-4, "numeric_euler": 6e-2}
-
-
-def random_params(warp, n_batch=3, seed=11, dtype=torch.float64):
-    return torch.tensor(0.5 * np.random.default_rng(seed).normal(size=(n_batch, warp.n_params)), dtype=dtype)
-
-
-@pytest.fixture(params=list(FAMILIES))
-def family(request):
-    warp = FAMILIES[request.param]()
-    return request.param, warp, random_params(warp)
+from families import FAMILIES, INVERSE_TOLERANCE, random_params
 
 
 def test_zero_parameters_are_the_identity(family):
@@ -279,13 +257,14 @@ def test_numerical_integration_converges_to_the_closed_form(method, order, final
 
 def test_numerical_integration_says_when_it_stops_being_increasing():
     # One Euler step of length 1 on a field with slope -20 folds the interval over itself
-    warp = NumericCPAWarp(1, n_steps=1, method="euler", zero_boundary=False)
+    velocities = nodal_basis(1, zero_boundary=False, dtype=torch.float64)  # the parameters are the two end velocities
+    warp = NumericCPAWarp(1, n_steps=1, method="euler", basis=velocities)
     theta = t64([[10.0, -10.0]])
     y, log_derivative = warp.forward_with_log_derivative(t64([0.2, 0.4, 0.6]), theta)
     assert (np.diff(y.numpy()[0]) < 0).all()
     assert torch.isnan(log_derivative).all()
     # ... while the closed form contracts by exp(-20) and stays increasing
-    y_exact, log_exact = CPAWarp(1, zero_boundary=False).forward_with_log_derivative(t64([0.2, 0.4, 0.6]), theta)
+    y_exact, log_exact = CPAWarp(1, basis=velocities).forward_with_log_derivative(t64([0.2, 0.4, 0.6]), theta)
     assert (np.diff(y_exact.numpy()[0]) > 0).all()
     np.testing.assert_allclose(log_exact.numpy(), -20.0, rtol=1e-14)
 

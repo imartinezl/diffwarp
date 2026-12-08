@@ -20,7 +20,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 from compare_families import N_SAMPLES, sine_basis, smooth_targets, table  # noqa: E402
 from compare_families import signal as full_signal  # noqa: E402
-from diffwarp import CPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp, step_basis  # noqa: E402
+from diffwarp import CPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp, nodal_basis  # noqa: E402
 from diffwarp import functional as F  # noqa: E402
 
 RATES = (0.0003, 0.001, 0.003, 0.01, 0.03, 0.1)
@@ -54,10 +54,10 @@ class KnotValues:
 def parametrisations(which="all"):
     """name -> (model, acts): 16 parameters each (15 for the knot values)."""
     made = {
-        "flow, vertex velocities": (CPAWarp(17), "locally"),
+        "flow, vertex velocities": (CPAWarp(17, basis=nodal_basis(17, dtype=torch.float64)), "locally"),
         "flow, sines": (CPAWarp(17, basis=sine_basis(17) * torch.arange(1, 17, dtype=torch.float64)), "everywhere"),
         "flow, sines / j": (CPAWarp(17, basis=sine_basis(17)), "everywhere"),
-        "flow, steps": (CPAWarp(17, basis=step_basis(17, dtype=torch.float64)), "to one side"),
+        "flow, steps": (CPAWarp(17), "to one side"),  # step_basis, the default
         "piecewise linear, knot values": (KnotValues(16), "locally"),
         "piecewise linear, logits": (PiecewiseLinearWarp(16), "to one side"),
         "spline, logits": (RationalQuadraticWarp(5), "to one side"),
