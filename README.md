@@ -78,6 +78,30 @@ aligned = warp.warp_signal(padded, theta[:3], n_points=100, lengths=lengths)   #
 
 Each series covers the whole domain with its own number of samples; the padding is never read.
 
+### Cells of different widths
+
+The cells of `CPAWarp` can be narrow where the warps need detail and wide elsewhere:
+
+```python
+warp = CPAWarp(vertices=[0.0, 0.05, 0.1, 0.15, 0.2, 0.6, 1.0])    # 6 cells, 5 parameters
+y = warp(x, torch.zeros(8, warp.n_params))
+```
+
+The vertices can also be an input, shared by the batch or one set per map, and then they can be
+learned or predicted, as the parameters are:
+
+```python
+from diffwarp.functional import increasing_knots
+
+warp = CPAWarp(n_cells=6)
+logits = torch.zeros(8, 6, requires_grad=True)       # zeros are cells of equal width
+vertices = increasing_knots(logits)                  # [8, 7], increasing from 0 to 1
+y = warp(x, torch.zeros(8, warp.n_params), vertices=vertices)
+```
+
+With the default basis a parameter gives the same slope to the field whatever the width of its
+cell, so the same parameter values are as strong a warp on any vertices.
+
 ## Tests
 
 ```bash
@@ -164,7 +188,6 @@ Tested with PyTorch 2.15 on macOS (CPU and Apple GPU). Not yet run on an NVIDIA 
 
 Known limits:
 
-- `CPAWarp` has cells of equal width only.
 - Under a contraction stronger than the precision resolves, the closed-form flow can step down by
   one rounding error between neighbouring points that it brings together.
 - `NumericCPAWarp` is there to be compared with: it is slower, its inverse is approximate, and with

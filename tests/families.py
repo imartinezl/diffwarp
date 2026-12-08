@@ -4,6 +4,8 @@ import torch
 
 from diffwarp import ComposedWarp, CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp
 
+UNEQUAL = (0.0, 0.03, 0.2, 0.25, 0.6, 0.61, 0.9, 1.0)  # seven cells, the widest 35 times the narrowest
+
 FAMILIES = {
     "cpa": lambda **kw: CPAWarp(8, **kw),
     "numeric_rk4": lambda **kw: NumericCPAWarp(8, n_steps=40, **kw),
@@ -11,13 +13,15 @@ FAMILIES = {
     "piecewise_linear": lambda **kw: PiecewiseLinearWarp(8, **kw),
     "rational_quadratic": lambda **kw: RationalQuadraticWarp(5, **kw),
     "rational_quadratic_fixed_ends": lambda **kw: RationalQuadraticWarp(5, free_ends=False, **kw),
+    "cpa_unequal_cells": lambda **kw: CPAWarp(vertices=UNEQUAL, **kw),
+    "numeric_unequal_cells": lambda **kw: NumericCPAWarp(vertices=UNEQUAL, n_steps=40, **kw),
     "composed": lambda **kw: ComposedWarp([RationalQuadraticWarp(3, **kw), CPAWarp(5, **kw), PiecewiseLinearWarp(4, **kw)]),
 }
 
 # How well inverse() undoes forward(): to rounding in the families with a closed-form inverse, to
 # the truncation error of the integrator in the numerical ones (measured: 7e-5 with 40 steps of
 # Runge-Kutta 4 and 5e-2 with 200 steps of Euler, for these parameters)
-INVERSE_TOLERANCE = {"numeric_rk4": 2e-4, "numeric_euler": 6e-2}
+INVERSE_TOLERANCE = {"numeric_rk4": 2e-4, "numeric_euler": 6e-2, "numeric_unequal_cells": 2e-2}
 
 
 def random_params(warp, n_batch=3, seed=11, dtype=torch.float64):

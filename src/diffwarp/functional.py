@@ -1,8 +1,8 @@
 """Numerical core, as plain functions on tensors. Nothing here is compiled and nothing holds state.
 
 `cpa_flow` integrates, in closed form and without a loop over cells, the ordinary differential
-equation dx/dt = v(x) for a velocity field v that is continuous and affine on each of `nc` cells
-of equal width.
+equation dx/dt = v(x) for a velocity field v that is continuous and affine on each of `nc` cells:
+of equal width, or between any increasing `vertices`.
 
 How it works. In one dimension the flow is a translation in the coordinate F(x) = int dx / v(x):
 F(phi^t(x)) = F(x) + t wherever v keeps its sign, and F has a closed form in every cell. So
@@ -17,10 +17,11 @@ Cells that cannot be crossed within the integration time (v vanishes or changes 
 they are too slow) add nothing to Q and stop the search: a point that enters one stays in it.
 Leaving the slow cells out also keeps Q of the order of the integration time, which float32 needs.
 
-The field is given by its values at the vertices, V[b, k] = v(xmin + k h). Inside cell c
-v(x) = V[c] + a_c (x - x_c) with a_c = (V[c + 1] - V[c]) / h, and the first and last cells extend
-beyond [xmin, xmax]. Gradients come from autograd: every step is an ordinary tensor operation and
-the indices found by the search are locally constant.
+The field is given by its values at the vertices, V[b, k] = v(x_k), with x_k = xmin + k h unless
+`vertices` are given. Inside cell c v(x) = V[c] + a_c (x - x_c) with a_c = (V[c + 1] - V[c]) /
+(x_{c+1} - x_c), and the first and last cells extend beyond [xmin, xmax]. Gradients come from
+autograd: every step is an ordinary tensor operation and the indices found by the search are
+locally constant.
 
 The other functions are the maps of the remaining families: `cpa_flow_numeric` (the same flow
 by numerical integration), `piecewise_linear` and `rational_quadratic`.
@@ -32,7 +33,16 @@ import math
 
 import torch
 
-__all__ = ["cpa_flow", "cpa_flow_numeric", "cpa_velocity", "piecewise_linear", "rational_quadratic", "resample", "pad_series"]
+__all__ = [
+    "cpa_flow",
+    "cpa_flow_numeric",
+    "cpa_velocity",
+    "increasing_knots",
+    "piecewise_linear",
+    "rational_quadratic",
+    "resample",
+    "pad_series",
+]
 
 # (threshold, coefficients) of the series used near zero for expm1(z) / z and log1p(u) / u.
 # The thresholds are large on purpose: autograd differentiates whichever branch is active, and the
@@ -95,28 +105,58 @@ def _vertices(xmin, xmax, nc, like):
     return torch.linspace(xmin, xmax, nc + 1, dtype=like.dtype, device=like.device)
 
 
-def _velocity_in_cell(x, c, V, slope, verts):
+class _Cells:
+    """The cells of a field: where their vertices are and which one holds a point.
+
+    verts: [nc + 1], shared by the batch, or [n_batch, nc + 1].
+    width: of each cell, with the layout of verts; a number when the cells are of equal width.
+    """
+
+    def __init__(self, V, xmin, xmax, vertices):
+        self.nc = V.shape[1] - 1
+        self.uniform = vertices is None
+        if self.uniform:
+            self.xmin = xmin
+            self.verts = _vertices(xmin, xmax, self.nc, V)
+            self.width = (xmax - xmin) / self.nc
+        else:
+            self.verts = vertices
+            self.width = vertices[..., 1:] - vertices[..., :-1]
+        self.lo, self.hi = self.verts[..., :1], self.verts[..., -1:]  # the ends, [1] or [n_batch, 1]
+
+    def of(self, x):
+        """Index of the cell of each point; the first and last cells extend beyond the ends."""
+        if self.uniform:
+            return _cell(x, self.xmin, self.width, self.nc)
+        return (torch.searchsorted(self.verts.detach().contiguous(), x.detach().contiguous(), right=True) - 1).clamp(0, self.nc - 1)
+
+    def vertex(self, k):
+        """Coordinates of the vertices with indices k [n_batch, n_points]."""
+        return self.verts[k] if self.verts.dim() == 1 else self.verts.gather(1, k)
+
+
+def _velocity_in_cell(x, c, V, slope, cells):
     """(v(x), slope) for points x in cells c. The velocity is measured from the nearer vertex, so
     that a point on a vertex has exactly the velocity of that vertex: a point on an end of the
     interval that should not move, does not."""
     a = slope.gather(1, c)
-    from_left, from_right = x - verts[c], x - verts[c + 1]
+    from_left, from_right = x - cells.vertex(c), x - cells.vertex(c + 1)
     return torch.where(from_left <= -from_right, V.gather(1, c) + a * from_left, V.gather(1, c + 1) + a * from_right), a
 
 
-def cpa_velocity(x, V, xmin=0.0, xmax=1.0):
+def cpa_velocity(x, V, xmin=0.0, xmax=1.0, vertices=None):
     """v(x) for the field with vertex values V [n_batch, nc + 1].
 
     x: [n_batch, n_points], or [n_points] shared by the batch. Returns [n_batch, n_points].
+    vertices: as in `cpa_flow`.
     """
-    nc = V.shape[1] - 1
-    h = (xmax - xmin) / nc
+    cells = _Cells(V, xmin, xmax, vertices)
     x = _per_batch(x, V.shape[0])
-    slope = (V[:, 1:] - V[:, :-1]) / h
-    return _velocity_in_cell(x, _cell(x, xmin, h, nc), V, slope, _vertices(xmin, xmax, nc, V))[0]
+    slope = (V[:, 1:] - V[:, :-1]) / cells.width
+    return _velocity_in_cell(x, cells.of(x), V, slope, cells)[0]
 
 
-def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False):
+def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=None):
     """phi^t(x): where the points x are after flowing for a time t along the field V.
 
     x: [n_batch, n_points], or [n_points] shared by the batch.
@@ -125,17 +165,20 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False):
        Negative times integrate backwards: phi^-t is the inverse of phi^t.
     log_derivative: also return log(d phi^t / d x), computed exactly as the integral of the slope
        of v along the trajectory (the sum over the cells visited of slope times time spent).
+    vertices: [nc + 1], or [n_batch, nc + 1] with one set per batch element: the coordinates of
+       the vertices, increasing, when the cells are not of equal width. xmin and xmax are then
+       not used: the interval is the one between the first and the last vertex.
 
-    Returns y [n_batch, n_points], or (y, log_derivative). Differentiable in x, V and t.
+    Returns y [n_batch, n_points], or (y, log_derivative). Differentiable in x, V, t and vertices.
     """
     n_batch, nc = V.shape[0], V.shape[1] - 1
-    h = (xmax - xmin) / nc
+    cells = _Cells(V, xmin, xmax, vertices)
+    h = cells.width
     x = _per_batch(x, n_batch)
     t = torch.as_tensor(t, dtype=V.dtype, device=V.device).reshape(-1, 1)  # [1, 1] or [n_batch, 1]
     V = torch.where(t < 0, -V, V)  # the flow of v for a time -t is the flow of -v for a time t
     t = t.abs()
     slope = (V[:, 1:] - V[:, :-1]) / h  # [n_batch, nc]
-    verts = _vertices(xmin, xmax, nc, V)
     zero = torch.zeros(n_batch, 1, dtype=V.dtype, device=V.device)
 
     # ---- per cell: time to cross it, and whether it can be crossed within t
@@ -145,8 +188,8 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False):
     u = (v_right - v_left) / vl
     crossable = crossable & (u > -1)
     T = (h / vl).abs() * _lam(torch.where(crossable, u, torch.zeros_like(u)))
-    cells = torch.arange(nc, device=V.device)
-    interior = (cells > 0) & (cells < nc - 1)  # the two end cells have nothing behind them
+    index = torch.arange(nc, device=V.device)
+    interior = (index > 0) & (index < nc - 1)  # the two end cells have nothing behind them
     crossable = crossable & (T <= t) & interior
     T = torch.where(crossable, T, torch.zeros_like(T))
     Q = torch.cat([zero, T.cumsum(1)], 1)  # [n_batch, nc + 1], the clock at every vertex
@@ -156,11 +199,11 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False):
     stop_left = torch.searchsorted(blocked_before, blocked_before - 0.5) - 1
 
     # ---- per point: time to leave its own cell
-    c = _cell(x, xmin, h, nc)
-    v, a = _velocity_in_cell(x, c, V, slope, verts)
+    c = cells.of(x)
+    v, a = _velocity_in_cell(x, c, V, slope, cells)
     right = v > 0
     k_ahead = c + right.long()  # vertex the point is heading to
-    dx = verts[k_ahead] - x
+    dx = cells.vertex(k_ahead) - x
     can = (v != 0) & (V.gather(1, k_ahead) * v > 0) & torch.where(right, c < nc - 1, c > 0)
     vs = torch.where(can, v, torch.ones_like(v))
     u = a * dx / vs
@@ -181,7 +224,7 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False):
     k_entry = m + (~right).long()
     Q_entry = Q.gather(1, k_entry)
     since_entry = torch.where(right, clock - Q_entry, Q_entry - clock).clamp(min=0)
-    x0 = torch.where(leaves, verts[k_entry], x)
+    x0 = torch.where(leaves, cells.vertex(k_entry), x)
     v0 = torch.where(leaves, V.gather(1, k_entry), v)
     t0 = torch.where(leaves, since_entry, t.expand_as(x))
     a0 = slope.gather(1, m)
@@ -191,8 +234,8 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False):
     y = x0 + v0 * t0 * _phi1((a0 * t0).clamp(max=_MAX_EXPONENT[V.dtype]))
     # A trajectory that starts inside the interval cannot leave it through an end where the field
     # does not point outwards. Rounding can, after a strong contraction towards that end
-    y = torch.where((V[:, :1] >= 0) & (x >= xmin) & (y < xmin), torch.full_like(y, xmin), y)
-    y = torch.where((V[:, -1:] <= 0) & (x <= xmax) & (y > xmax), torch.full_like(y, xmax), y)
+    y = torch.where((V[:, :1] >= 0) & (x >= cells.lo) & (y < cells.lo), cells.lo, y)
+    y = torch.where((V[:, -1:] <= 0) & (x <= cells.hi) & (y > cells.hi), cells.hi, y)
     if not log_derivative:
         return y
 
@@ -204,7 +247,7 @@ def cpa_flow(x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False):
     return y, in_own_cell + torch.where(leaves, crossed + a0 * since_entry, torch.zeros_like(y))
 
 
-def cpa_flow_numeric(x, V, t=1.0, xmin=0.0, xmax=1.0, n_steps=50, method="rk4", log_derivative=False):
+def cpa_flow_numeric(x, V, t=1.0, xmin=0.0, xmax=1.0, n_steps=50, method="rk4", log_derivative=False, vertices=None):
     """The same flow as `cpa_flow`, integrated with `n_steps` steps of a fixed-step method
     ("rk4" or "euler") instead of in closed form. It is here as the baseline that numerical
     integration of a velocity field gives: an approximation whose cost grows with `n_steps`, whose
@@ -216,15 +259,13 @@ def cpa_flow_numeric(x, V, t=1.0, xmin=0.0, xmax=1.0, n_steps=50, method="rk4", 
     """
     if method not in ("rk4", "euler"):
         raise ValueError("method must be 'rk4' or 'euler', got %r" % (method,))
-    n_batch, nc = V.shape[0], V.shape[1] - 1
-    h = (xmax - xmin) / nc
-    x = _per_batch(x, n_batch)
+    cells = _Cells(V, xmin, xmax, vertices)
+    x = _per_batch(x, V.shape[0])
     dt = torch.as_tensor(t, dtype=V.dtype, device=V.device).reshape(-1, 1) / n_steps
-    slope = (V[:, 1:] - V[:, :-1]) / h
-    verts = _vertices(xmin, xmax, nc, V)
+    slope = (V[:, 1:] - V[:, :-1]) / cells.width
 
     def field(p):
-        return _velocity_in_cell(p, _cell(p, xmin, h, nc), V, slope, verts)
+        return _velocity_in_cell(p, cells.of(p), V, slope, cells)
 
     tangent = torch.ones_like(x) if log_derivative else None
     for _ in range(n_steps):
@@ -245,6 +286,21 @@ def cpa_flow_numeric(x, V, t=1.0, xmin=0.0, xmax=1.0, n_steps=50, method="rk4", 
             tangent = tangent + dt / 6 * (g1 + 2 * g2 + 2 * g3 + g4)
         x = x + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
     return (x, tangent.log()) if log_derivative else x
+
+
+def increasing_knots(logits, xmin=0.0, xmax=1.0, min_step=0.0):
+    """Increasing coordinates from xmin to xmax, both exact, out of unconstrained numbers.
+
+    logits: [..., K]. The K steps between consecutive knots are softmax(logits) times the length
+        of the interval, each kept above `min_step` times the average step. Zeros give knots
+        equally spaced.
+    Returns [..., K + 1]. It is how the piecewise-linear map and the spline get their knots, and
+    a way to make the vertices of `cpa_flow` learnable.
+    """
+    n = logits.shape[-1]
+    steps = min_step / n + (1 - min_step) * torch.softmax(logits, dim=-1)
+    inner = xmin + (xmax - xmin) * steps.cumsum(-1)[..., :-1]
+    return torch.cat([torch.full_like(steps[..., :1], xmin), inner, torch.full_like(steps[..., :1], xmax)], -1)
 
 
 def piecewise_linear(x, Y, xmin=0.0, xmax=1.0, inverse=False):

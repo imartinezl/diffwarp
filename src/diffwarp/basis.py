@@ -1,4 +1,4 @@
-"""Bases of the space of continuous piecewise-affine velocity fields on nc cells of equal width.
+"""Bases of the space of continuous piecewise-affine velocity fields on nc cells.
 
 A basis is a matrix [nc + 1, d]: its columns are fields given by their values at the vertices, and
 the parameters theta [n_batch, d] give the field V = theta @ basis.T.
@@ -21,7 +21,7 @@ def nodal_basis(n_cells, zero_boundary=True, dtype=torch.float32):
     return eye[:, 1:-1].clone() if zero_boundary else eye
 
 
-def step_basis(n_cells, zero_boundary=True, dtype=torch.float32, device=None):
+def step_basis(n_cells, zero_boundary=True, dtype=torch.float32, device=None, vertices=None):
     """Each parameter is a step of the field at one vertex, so it pushes everything on one side
     of that vertex one way. It is the default of `CPAWarp`: found by gradient descent, a warp is
     recovered much more often with these parameters than with the vertex velocities, which act
@@ -31,14 +31,30 @@ def step_basis(n_cells, zero_boundary=True, dtype=torch.float32, device=None):
     ends: the nc - 1 parameters are the steps at the interior vertices. Without it, the first
     parameter is a constant field (a translation) and the other nc are the steps at vertices 1 to
     nc.
+
+    vertices: [..., nc + 1], the coordinates of the vertices when the cells are not of equal
+        width. The basis then depends on them: the ramp is linear in the coordinate, and each
+        step is as high as the cell it climbs is wide (relative to the average width), so that
+        a parameter gives a narrow cell the slope it gives a wide one. The result is
+        [..., nc + 1, n_params], in their precision and on their device; with cells of equal
+        width it is the basis without `vertices`.
     """
     if n_cells < 1 or (zero_boundary and n_cells < 2):
         raise ValueError("n_cells must be at least 1, and at least 2 with zero_boundary")
+    if vertices is not None:
+        dtype, device = vertices.dtype, vertices.device
     k = torch.arange(n_cells + 1, dtype=dtype, device=device)[:, None]
+    j = torch.arange(1, n_cells, dtype=dtype, device=device)[None, :]
+    if vertices is None:
+        if zero_boundary:
+            return (k >= j).to(dtype) - k / n_cells  # zero at both ends: k = 0, and k = n_cells where 1 - 1
+        return (k >= k.T).to(dtype)  # ones on and below the diagonal: the first column is the constant
+    first, last = vertices[..., :1], vertices[..., -1:]
+    width = (vertices[..., 1:] - vertices[..., :-1]) * (n_cells / (last - first))  # of each cell, 1 on average
     if zero_boundary:
-        j = torch.arange(1, n_cells, dtype=dtype, device=device)[None, :]
-        return (k >= j).to(dtype) - k / n_cells  # zero at both ends: k = 0, and k = n_cells where 1 - 1
-    return (k >= k.T).to(dtype)  # ones on and below the diagonal: the first column is the constant
+        ramp = ((vertices - first) / (last - first))[..., None]
+        return ((k >= j).to(dtype) - ramp) * width[..., None, :-1]  # the step at vertex j climbs cell j - 1
+    return (k >= k.T).to(dtype) * torch.cat([torch.ones_like(first), width], -1)[..., None, :]
 
 
 def basis_from_affine(B, xmin=0.0, xmax=1.0, atol=1e-8):

@@ -132,22 +132,40 @@ class CPAWarp(Warp):
     a one-parameter group for each field: phi^0 is the identity, phi^-t is the inverse of phi^t and
     phi^(t+s) = phi^t o phi^s, all at the cost of one evaluation.
 
-    n_cells: cells of equal width in which v is affine.
+    n_cells: cells in which v is affine, of equal width unless `vertices` are given.
     zero_boundary: v vanishes at both ends, so the ends do not move and the domain maps onto itself.
-    domain: the interval (xmin, xmax).
+    domain: the interval (xmin, xmax); (0, 1) by default, or the ends of `vertices`.
     basis: matrix [n_cells + 1, n_params] giving the vertex velocities of each parameter. The
         default is `step_basis`, computed in the precision and on the device of the parameters
         (`basis` is then None and the module has no state). `nodal_basis` makes the parameters
         the vertex velocities themselves; see also `basis_from_affine`.
         When given, `zero_boundary` is read from it. It is stored with the module in its own
         precision, and converted to that of the parameters on every call.
+    vertices: increasing coordinates of the n_cells + 1 vertices, for cells of different widths
+        (narrow ones where the warps need more detail). `n_cells` can then be left out. The
+        calls also take `vertices`, a tensor that replaces these: [n_cells + 1], or one set per
+        map with the leading dimensions of the parameters. Those can be learned or predicted
+        (`functional.increasing_knots` makes them out of unconstrained numbers).
     """
 
     _params_name = "theta"
 
-    def __init__(self, n_cells, zero_boundary=True, domain=(0.0, 1.0), basis=None, validate=True):
+    def __init__(self, n_cells=None, zero_boundary=True, domain=None, basis=None, vertices=None, validate=True):
         super().__init__()
-        self._set_domain(domain, validate)
+        if vertices is not None:
+            vertices = tuple(float(v) for v in (vertices.tolist() if torch.is_tensor(vertices) else vertices))
+            if len(vertices) < 2 or not all(math.isfinite(v) for v in vertices) or not all(b > a for a, b in zip(vertices, vertices[1:])):
+                raise ValueError("vertices must be increasing coordinates, at least two, got %s" % (vertices,))
+            ends = (vertices[0], vertices[-1])
+            if domain is not None and (float(domain[0]), float(domain[1])) != ends:
+                raise ValueError("domain %s is not the first and last of the vertices, %s" % (tuple(domain), ends))
+            if n_cells is not None and int(n_cells) != len(vertices) - 1:
+                raise ValueError("n_cells is %d, but %d vertices make %d cells" % (n_cells, len(vertices), len(vertices) - 1))
+            n_cells, domain = len(vertices) - 1, ends
+        elif n_cells is None:
+            raise TypeError("n_cells or vertices must be given")
+        self.vertices = vertices
+        self._set_domain((0.0, 1.0) if domain is None else domain, validate)
         if basis is None:
             step_basis(n_cells, zero_boundary)  # refuses a number of cells that is too small
         else:
@@ -167,68 +185,95 @@ class CPAWarp(Warp):
             return self.n_cells - 1 if self.zero_boundary else self.n_cells + 1
         return self.basis.shape[1]
 
-    def basis_matrix(self, dtype=torch.float32, device=None):
+    def basis_matrix(self, dtype=torch.float32, device=None, vertices=None):
         """The basis in use, [n_cells + 1, n_params]: the one given (where it is stored), or
-        `step_basis` (on `device`)."""
-        if self.basis is None:
-            return step_basis(self.n_cells, self.zero_boundary, dtype=dtype, device=device)
-        return self.basis.to(dtype)
+        `step_basis` (on `device`) for the vertices of the warp, or for those given here."""
+        if self.basis is not None:
+            return self.basis.to(dtype)
+        if vertices is None:
+            vertices = self.vertex_coordinates(dtype, device)
+        return step_basis(self.n_cells, self.zero_boundary, dtype=dtype, device=device, vertices=vertices)
+
+    def vertex_coordinates(self, dtype=torch.float32, device=None):
+        """The `vertices` given to the warp as a tensor [n_cells + 1]; None for cells of equal width."""
+        return None if self.vertices is None else torch.tensor(self.vertices, dtype=dtype, device=device)
 
     def extra_repr(self):
-        return "n_cells=%d, n_params=%d, zero_boundary=%s, domain=%s" % (self.n_cells, self.n_params, self.zero_boundary, self.domain)
+        cells = "" if self.vertices is None else ", cells of different widths"
+        return "n_cells=%d, n_params=%d, zero_boundary=%s, domain=%s%s" % (self.n_cells, self.n_params, self.zero_boundary, self.domain, cells)
 
     def identity_params(self, n_batch=1, dtype=torch.float32, device=None):
         if device is None and self.basis is not None:
             device = self.basis.device
         return super().identity_params(n_batch, dtype, device)
 
-    def vertex_velocities(self, theta):
-        """The field of each row of parameters, as its values at the vertices [n_batch, n_cells + 1]."""
-        return theta @ self.basis_matrix(theta.dtype, theta.device).T
+    def vertex_velocities(self, theta, vertices=None):
+        """The field of each row of parameters, as its values at the vertices [..., n_cells + 1]."""
+        basis = self.basis_matrix(theta.dtype, theta.device, vertices)
+        if basis.dim() == 2:
+            return theta @ basis.T
+        return (basis @ theta[..., None])[..., 0]  # one basis per map: its vertices are its own
 
-    def velocity(self, x, theta):
+    def velocity(self, x, theta, vertices=None):
         """v(x) [n_batch, n_points]."""
         if self.validate:
             self._check_inputs(x, theta)
-            self._check_options(theta)
-        return F.cpa_velocity(x, self.vertex_velocities(theta), *self.domain)
+            self._check_options(theta, vertices=vertices)
+        if vertices is None:
+            vertices = self.vertex_coordinates(theta.dtype, theta.device)
+        return F.cpa_velocity(x, self.vertex_velocities(theta, vertices), *self.domain, vertices=vertices)
 
-    def forward(self, x, theta, t=1.0):
+    def forward(self, x, theta, t=1.0, vertices=None):
         """y = phi^t(x). t is a number, or a tensor with one time per map: with the leading
         dimensions of theta, or those and a last one of size 1."""
-        return self._call(x, theta, False, False, {"t": t})
+        return self._call(x, theta, False, False, {"t": t, "vertices": vertices})
 
-    def forward_with_log_derivative(self, x, theta, t=1.0):
+    def forward_with_log_derivative(self, x, theta, t=1.0, vertices=None):
         """(phi^t(x), log d phi^t / dx), the second one exact and at almost no extra cost."""
-        return self._call(x, theta, False, True, {"t": t})
+        return self._call(x, theta, False, True, {"t": t, "vertices": vertices})
 
-    def inverse(self, y, theta, t=1.0):
+    def inverse(self, y, theta, t=1.0, vertices=None):
         """x such that phi^t(x) == y, which is phi^-t(y)."""
-        return self._call(y, theta, True, False, {"t": t})
+        return self._call(y, theta, True, False, {"t": t, "vertices": vertices})
 
-    def inverse_with_log_derivative(self, y, theta, t=1.0):
+    def inverse_with_log_derivative(self, y, theta, t=1.0, vertices=None):
         """(x, log dx/dy), with x such that phi^t(x) == y."""
-        return self._call(y, theta, True, True, {"t": t})
+        return self._call(y, theta, True, True, {"t": t, "vertices": vertices})
 
-    def _map(self, x, theta, inverse, log_derivative, t=1.0):
+    def _map(self, x, theta, inverse, log_derivative, t=1.0, vertices=None):
         if inverse:
             t = t.neg() if torch.is_tensor(t) else -t
-        return self._integrate(x, self.vertex_velocities(theta), t, log_derivative)
+        if vertices is None:
+            vertices = self.vertex_coordinates(theta.dtype, theta.device)
+        return self._integrate(x, self.vertex_velocities(theta, vertices), t, log_derivative, vertices)
 
-    def _integrate(self, x, V, t, log_derivative):
-        return F.cpa_flow(x, V, t, *self.domain, log_derivative=log_derivative)
+    def _integrate(self, x, V, t, log_derivative, vertices):
+        return F.cpa_flow(x, V, t, *self.domain, log_derivative=log_derivative, vertices=vertices)
 
     def _per_map(self, lead, options):
-        t = options.get("t")
+        t, vertices = options.get("t"), options.get("vertices")
         if torch.is_tensor(t) and t.numel() > 1:
             if t.dim() == len(lead) + 1:
                 t = t.squeeze(-1)
             options = dict(options, t=t.expand(lead).reshape(-1))
+        if vertices is not None and vertices.dim() > 1:
+            options = dict(options, vertices=vertices.expand(*lead, -1).reshape(-1, vertices.shape[-1]))
         return options
 
-    def _check_options(self, theta, t=1.0):
+    def _check_options(self, theta, t=1.0, vertices=None):
         if self.basis is not None and theta.device != self.basis.device:
             raise ValueError("theta (%s) and the warp (%s) must be on the same device" % (theta.device, self.basis.device))
+        if vertices is not None:
+            lead = list(theta.shape[:-1])
+            if not torch.is_tensor(vertices) or vertices.dtype != theta.dtype or vertices.device != theta.device:
+                raise TypeError("vertices must be a tensor with the precision and the device of theta")
+            fits = vertices.dim() == 1 or (vertices.dim() == theta.dim() and all(n in (1, m) for n, m in zip(vertices.shape[:-1], lead)))
+            if vertices.shape[-1] != self.n_cells + 1 or not fits:
+                raise ValueError("vertices must be [%d] or %s, got %s" % (self.n_cells + 1, lead + [self.n_cells + 1], tuple(vertices.shape)))
+            if not (torch.isfinite(vertices).all() and (vertices[..., 1:] > vertices[..., :-1]).all()):
+                raise ValueError("vertices must be finite and increasing")
+            if not ((vertices[..., 0] == self.domain[0]).all() and (vertices[..., -1] == self.domain[1]).all()):
+                raise ValueError("the first and last vertices must be the ends of the domain, %s" % (self.domain,))
         if torch.is_tensor(t):
             lead = theta.shape[:-1]
             shape = t.shape[:-1] if t.dim() == len(lead) + 1 and t.shape[-1] == 1 else t.shape
@@ -253,7 +298,7 @@ class NumericCPAWarp(CPAWarp):
     steps are small enough for the field.
     """
 
-    def __init__(self, n_cells, n_steps=50, method="rk4", **kwargs):
+    def __init__(self, n_cells=None, n_steps=50, method="rk4", **kwargs):
         super().__init__(n_cells, **kwargs)
         if method not in ("rk4", "euler"):
             raise ValueError("method must be 'rk4' or 'euler', got %r" % (method,))
@@ -265,17 +310,10 @@ class NumericCPAWarp(CPAWarp):
     def extra_repr(self):
         return super().extra_repr() + ", n_steps=%d, method=%s" % (self.n_steps, self.method)
 
-    def _integrate(self, x, V, t, log_derivative):
-        return F.cpa_flow_numeric(x, V, t, *self.domain, n_steps=self.n_steps, method=self.method, log_derivative=log_derivative)
-
-
-def _cumulative(logits, floor, xmin, xmax):
-    """Increasing knots from xmin to xmax, both exact: the steps are softmax(logits), each kept
-    above `floor` times the average step."""
-    n = logits.shape[1]
-    steps = floor / n + (1 - floor) * torch.softmax(logits, dim=1)
-    inner = xmin + (xmax - xmin) * steps.cumsum(1)[:, :-1]
-    return torch.cat([torch.full_like(steps[:, :1], xmin), inner, torch.full_like(steps[:, :1], xmax)], 1)
+    def _integrate(self, x, V, t, log_derivative, vertices):
+        return F.cpa_flow_numeric(
+            x, V, t, *self.domain, n_steps=self.n_steps, method=self.method, log_derivative=log_derivative, vertices=vertices
+        )
 
 
 class PiecewiseLinearWarp(Warp):
@@ -301,7 +339,7 @@ class PiecewiseLinearWarp(Warp):
 
     def knot_values(self, params):
         """Values of the map at the knots [n_batch, n_segments + 1], from xmin to xmax."""
-        return _cumulative(params, self.min_slope, *self.domain)
+        return F.increasing_knots(params, *self.domain, min_step=self.min_slope)
 
     def _map(self, x, params, inverse, log_derivative):
         out = F.piecewise_linear(x, self.knot_values(params), *self.domain, inverse=inverse)
@@ -336,8 +374,8 @@ class RationalQuadraticWarp(Warp):
     def knots(self, params):
         """(positions, values, derivatives) at the knots, each [n_batch, n_bins + 1]."""
         K = self.n_bins
-        X = _cumulative(params[:, :K], self.min_bin, *self.domain)
-        Y = _cumulative(params[:, K : 2 * K], self.min_bin, *self.domain)
+        X = F.increasing_knots(params[:, :K], *self.domain, min_step=self.min_bin)
+        Y = F.increasing_knots(params[:, K : 2 * K], *self.domain, min_step=self.min_bin)
         D = self.min_derivative + torch.nn.functional.softplus(params[:, 2 * K :] + self._offset)
         if not self.free_ends:
             one = torch.ones_like(D[:, :1])
