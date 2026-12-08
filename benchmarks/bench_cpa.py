@@ -11,7 +11,7 @@ import time
 
 import torch
 
-from monowarp import CPAWarp, basis_from_affine
+from diffwarp import CPAWarp, basis_from_affine
 
 try:
     import difw
@@ -67,19 +67,19 @@ def main():
                 T.params.use_slow = use_slow
                 rows.append((name,) + measure(lambda th: T.transform_grid(grid, th), theta, reps))
             difference = (warp(grid, theta) - T.transform_grid(grid, theta)).abs().max()
-            assert difference < 1e-4, "monowarp and difw differ by %g" % difference
+            assert difference < 1e-4, "diffwarp and difw differ by %g" % difference
         else:
             warp = CPAWarp(nc)
             grid = warp.grid(n_points)
             theta = (0.5 * torch.randn(n_batch, warp.n_params)).requires_grad_()
-        rows.append(("monowarp",) + measure(lambda th: warp(grid, th), theta, reps))
+        rows.append(("diffwarp",) + measure(lambda th: warp(grid, th), theta, reps))
         if use_compile:
             compiled = torch.compile(warp)
-            rows.append(("monowarp + torch.compile",) + measure(lambda th: compiled(grid, th), theta, reps))
+            rows.append(("diffwarp + torch.compile",) + measure(lambda th: compiled(grid, th), theta, reps))
         if use_mps:
             gpu = CPAWarp(nc, basis=warp.basis).to("mps")
             grid_gpu, theta_gpu = grid.to("mps"), theta.detach().to("mps").requires_grad_()
-            rows.append(("monowarp (Apple GPU)",) + measure(lambda th: gpu(grid_gpu, th), theta_gpu, reps, torch.mps.synchronize))
+            rows.append(("diffwarp (Apple GPU)",) + measure(lambda th: gpu(grid_gpu, th), theta_gpu, reps, torch.mps.synchronize))
 
         label = "%d x %d, %d" % (n_batch, n_points, nc)
         for name, forward, both in rows:

@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from cases import CASES, GRID, field, t64
-from monowarp import functional as F
+from diffwarp import functional as F
 
 EPS = 1e-6
 

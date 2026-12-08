@@ -1,4 +1,4 @@
-"""monowarp: differentiable increasing maps of an interval ("warps") in PyTorch.
+"""diffwarp: differentiable increasing maps of an interval ("warps") in PyTorch.
 
 Several families share one interface (`Warp`): the flow of continuous piecewise-affine velocity
 fields integrated in closed form (`CPAWarp`) or numerically (`NumericCPAWarp`), piecewise-linear

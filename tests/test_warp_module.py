@@ -3,10 +3,10 @@ import numpy as np
 import pytest
 import torch
 
-import monowarp
+import diffwarp
 from cases import GRID, t64
-from monowarp import CPAWarp, basis_from_affine, nodal_basis, step_basis
-from monowarp import functional as F
+from diffwarp import CPAWarp, basis_from_affine, nodal_basis, step_basis
+from diffwarp import functional as F
 
 
 def random_theta(warp, n_batch=3, seed=0, dtype=torch.float64, scale=1.0):
@@ -215,5 +215,5 @@ def test_torch_compile_gives_the_same_result():
 
 def test_public_names():
     families = {"CPAWarp", "NumericCPAWarp", "PiecewiseLinearWarp", "RationalQuadraticWarp"}
-    assert set(monowarp.__all__) == families | {"Warp", "basis_from_affine", "functional", "nodal_basis", "step_basis"}
-    assert all(issubclass(getattr(monowarp, name), monowarp.Warp) for name in families)
+    assert set(diffwarp.__all__) == families | {"Warp", "basis_from_affine", "functional", "nodal_basis", "step_basis"}
+    assert all(issubclass(getattr(diffwarp, name), diffwarp.Warp) for name in families)

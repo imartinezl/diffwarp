@@ -25,7 +25,7 @@ the indices found by the search are locally constant.
 The other functions are the maps of the remaining families: `cpa_flow_numeric` (the same flow
 by numerical integration), `piecewise_linear` and `rational_quadratic`.
 
-Inputs must be finite and float32 or float64; the classes of `monowarp` check that, these
+Inputs must be finite and float32 or float64; the classes of `diffwarp` check that, these
 functions do not.
 """
 import math
@@ -54,7 +54,7 @@ def _series(dtype, which):
     try:
         return _SERIES[dtype][which]
     except KeyError:
-        raise TypeError("monowarp supports float32 and float64, not %s" % dtype) from None
+        raise TypeError("diffwarp supports float32 and float64, not %s" % dtype) from None
 
 
 def _horner(z, coeffs):

@@ -5,7 +5,7 @@ import torch
 
 import reference
 from cases import CASES, GRID, TIMES, field, t64, vertices
-from monowarp import functional as F
+from diffwarp import functional as F
 
 
 def flow(V, x, t=1.0, **kwargs):

@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from cases import GRID, TIMES, t64
-from monowarp import CPAWarp, basis_from_affine
+from diffwarp import CPAWarp, basis_from_affine
 
 difw = pytest.importorskip("difw")
 

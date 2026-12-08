@@ -4,8 +4,8 @@ import pytest
 import torch
 
 from cases import GRID, t64
-from monowarp import CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp
-from monowarp import functional as F
+from diffwarp import CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp
+from diffwarp import functional as F
 
 FAMILIES = {
     "cpa": lambda **kw: CPAWarp(8, **kw),

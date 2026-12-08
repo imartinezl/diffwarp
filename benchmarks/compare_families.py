@@ -20,7 +20,7 @@ import time
 import torch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
-from monowarp import CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp  # noqa: E402
+from diffwarp import CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp  # noqa: E402
 
 BUDGETS = (7, 16, 31)  # numbers of parameters that the three exact families can all have
 N_SAMPLES = 401  # points where the warps are compared

@@ -20,8 +20,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 from compare_families import N_SAMPLES, sine_basis, smooth_targets, table  # noqa: E402
 from compare_families import signal as full_signal  # noqa: E402
-from monowarp import CPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp, step_basis  # noqa: E402
-from monowarp import functional as F  # noqa: E402
+from diffwarp import CPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp, step_basis  # noqa: E402
+from diffwarp import functional as F  # noqa: E402
 
 RATES = (0.0003, 0.001, 0.003, 0.01, 0.03, 0.1)
 COMPONENTS = ((1.0, 2, 0.0), (0.6, 5, 0.7), (0.3, 9, math.pi / 2))  # amplitude, cycles, phase

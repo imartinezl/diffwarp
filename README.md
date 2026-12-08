@@ -1,6 +1,6 @@
-# monowarp
+# diffwarp
 
-Differentiable increasing maps of an interval ("warps") in PyTorch. Working name; early skeleton.
+Differentiable increasing maps of an interval ("warps") in PyTorch. Early version.
 
 Four families share one interface:
 
@@ -19,7 +19,7 @@ Everything is written with plain tensor operations, so
 
 ```python
 import torch
-from monowarp import CPAWarp, RationalQuadraticWarp
+from diffwarp import CPAWarp, RationalQuadraticWarp
 
 warp = CPAWarp(n_cells=16)                      # 15 parameters: the velocities at the interior vertices
 theta = 0.5 * torch.randn(8, warp.n_params, requires_grad=True)
@@ -110,7 +110,7 @@ components of the signal first helps all of them (flow with steps 100 / 97 %, sp
 So, to find the parameters by gradient descent:
 
 ```python
-from monowarp import CPAWarp, step_basis
+from diffwarp import CPAWarp, step_basis
 
 warp = CPAWarp(n_cells=17, basis=step_basis(17))   # the same warps as CPAWarp(17)
 ```

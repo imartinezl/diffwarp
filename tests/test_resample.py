@@ -3,7 +3,7 @@ import numpy as np
 import torch
 
 from cases import t64
-from monowarp.functional import resample
+from diffwarp.functional import resample
 
 
 def test_a_linear_signal_is_reproduced_exactly():

@@ -3,7 +3,7 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "monowarp"
+name = "diffwarp"
 version = "0.0.1"
 description = "Differentiable increasing maps of an interval in PyTorch, with closed-form flows of piecewise-affine velocity fields"
 readme = "README.md"
