@@ -269,6 +269,7 @@ Each entry is for 2 / 10 / 50 cells (`benchmarks/results/fgcpab_protocol_cpu.txt
 | the same, all the points in one block | 20 / 23 / 22 | 46 / 50 / 47 | 393 / 392 / 393 |
 | diffwarp with `torch.compile` | 6.5 / 6.6 / 8.0 | 14 / 14 / 14 | not measured |
 | difw, its C++ extension | 21 / 37 / 51 | 26 / 47 / 116 | 107 / 290 / 1206 |
+| libcpab, its C++ extension | 1195 / 1271 / 1393 | 3264 / 29810 / 176685 | 7.7 / 76 / 382 |
 
 The result alone takes 7.6 MiB. What the table says:
 
@@ -281,7 +282,11 @@ The result alone takes 7.6 MiB. What the table says:
   by 4. Smaller blocks go further both ways: with `block_size=1024`, about 9 MiB (little more
   than the result) and twice that time again. With all the points in one block it is the time
   that is recovered (2 times that of autograd) and the memory that is not;
-- `torch.compile` is the fastest here: 3 times faster forward than without it.
+- `torch.compile` is the fastest here: 3 times faster forward than without it;
+- libcpab is 55 to 60 times slower forward than diffwarp. The time of its gradient grows with
+  the number of cells: 140 times that of diffwarp with 2 cells, 7,800 times with 50 (three
+  minutes for one `backward()`). Its figures are of 3 runs each, and those of 20 and 50 cells
+  were taken while the machine did other light work: a quiet run of 20 cells was 5 % lower.
 
 diffwarp agrees with difw to 3e-7 on the maps of this measurement (`diffwarp, fields of difw`
 in the results).
@@ -310,7 +315,9 @@ Known limits:
   `gradient="closed_form"` lowers it and is slower; it has not been tried on an NVIDIA GPU.
 - A periodic flow has no derivative with respect to the field where the field touches zero
   without crossing it: that is where it starts to turn the circle.
-
+- Where the derivative of the map is beyond what the precision holds (an expansion of more than
+  e^80 in float32, at a still point of a very strong field), the gradients are capped, and the
+  cap of `gradient="closed_form"` is not the one of autograd.
 - Under a contraction stronger than the precision resolves, the closed-form flow can step down by
   one rounding error between neighbouring points that it brings together.
 - `NumericCPAWarp` is there to be compared with: it is slower, its inverse is approximate, and with

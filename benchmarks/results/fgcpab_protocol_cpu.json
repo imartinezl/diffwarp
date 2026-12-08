@@ -462,6 +462,61 @@
    "gradient_ms": 115.98457364090838,
    "gradient_std_ms": 2.1538134195900924,
    "memory_mib": 1205.546875
+  },
+  {
+   "implementation": "libcpab",
+   "cells": 2,
+   "note": "compiled extension",
+   "runs": 3,
+   "forward_ms": 1195.337874989491,
+   "forward_std_ms": 2.3414944107531617,
+   "gradient_ms": 3264.01047167019,
+   "gradient_std_ms": 6.065504266559749,
+   "memory_mib": 7.65625
+  },
+  {
+   "implementation": "libcpab",
+   "cells": 5,
+   "note": "compiled extension",
+   "runs": 3,
+   "forward_ms": 1243.9588333363645,
+   "forward_std_ms": 9.769041745848163,
+   "gradient_ms": 13122.056166330973,
+   "gradient_std_ms": 38.49322491026899,
+   "memory_mib": 38.21875
+  },
+  {
+   "implementation": "libcpab",
+   "cells": 10,
+   "note": "compiled extension",
+   "runs": 3,
+   "forward_ms": 1271.3923473299171,
+   "forward_std_ms": 1.8153598199714047,
+   "gradient_ms": 29809.94804132691,
+   "gradient_std_ms": 116.70670701122039,
+   "memory_mib": 76.359375
+  },
+  {
+   "implementation": "libcpab",
+   "cells": 20,
+   "note": "compiled extension",
+   "runs": 3,
+   "forward_ms": 1325.3165836601208,
+   "forward_std_ms": 4.256838946797966,
+   "gradient_ms": 65365.111916995374,
+   "gradient_std_ms": 3826.6575931823604,
+   "memory_mib": 152.703125
+  },
+  {
+   "implementation": "libcpab",
+   "cells": 50,
+   "note": "compiled extension",
+   "runs": 3,
+   "forward_ms": 1392.8918336653926,
+   "forward_std_ms": 7.48718606928747,
+   "gradient_ms": 176684.8150420022,
+   "gradient_std_ms": 1613.0130395413303,
+   "memory_mib": 381.515625
   }
  ],
  "failures": []
