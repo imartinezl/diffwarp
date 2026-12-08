@@ -109,17 +109,39 @@ def test_gradients_against_finite_differences(kind, periodic):
     assert torch.autograd.gradcheck(flow, (x, V, t), eps=1e-6, atol=1e-6, rtol=1e-4)
 
 
-def test_in_float32_too():
+@pytest.mark.parametrize("block_size", [None, 7])
+def test_in_float32_too(block_size):
     torch.manual_seed(5)
     for kind in KINDS:
         V = fields(kind, 9, torch.float32).requires_grad_(True)
         x = points(False, torch.float32).requires_grad_(True)
         t = torch.tensor(1.0, requires_grad=True)
         weights = torch.randn(2, N_BATCH, N_POINTS)
-        (_, by_autograd), (_, by_hand) = both(x, V, t, weights, log_derivative=True)
+        (outputs, by_autograd), (same, by_hand) = both(x, V, t, weights, log_derivative=True, block_size=block_size)
+        assert all(torch.equal(a, b) for a, b in zip(outputs, same)), kind
         assert difference(by_autograd[0], by_hand[0], whole_rows=True) < 2e-3, kind
         assert difference(by_autograd[1], by_hand[1], whole_rows=False) < 2e-3, kind
         assert difference(by_autograd[2], by_hand[2], whole_rows=False) < 2e-3, kind
+
+
+def test_points_held_on_an_end_do_not_move():
+    """A contraction towards an end that float32 cannot resolve: the flow leaves those points
+    on the end, in every block, and they pass no gradient."""
+    V = torch.tensor([[0.0, -30.0, -30.0, 0.0]], requires_grad=True)
+    x = torch.linspace(0.0, 0.95, 400)[None].clone().requires_grad_(True)  # at 1 the derivative overflows
+    cells = F._Cells(V.detach(), 0.0, 1.0, None)
+    loose = F._flow(x.detach(), V.detach(), torch.tensor([[3.0]]), cells, False, False)
+    assert (loose < 0).sum() > 5  # rounding alone takes them out of the interval
+    found = []
+    for gradient, block_size in (("autograd", None), ("closed_form", 0), ("closed_form", 64)):
+        y = F.cpa_flow(x, V, 3.0, gradient=gradient, block_size=block_size)
+        found.append((y.detach(), *torch.autograd.grad(y.sum(), (x, V))))
+    assert (found[0][0] == 0).sum() > 5 and (found[0][0] >= 0).all()
+    for y, in_x, in_V in found[1:]:
+        assert torch.equal(y, found[0][0])
+        torch.testing.assert_close(in_x, found[0][1], rtol=1e-4, atol=1e-6)  # autograd rounds 1 - 1 to 6e-8
+        assert (in_V - found[0][2]).abs().max() < 1e-5 * found[0][2].abs().max()  # rounding of the sums
+        assert (in_x[y == 0] == 0).all()
 
 
 def test_the_blocks_do_not_change_the_result():
@@ -207,6 +229,29 @@ def test_options_are_checked():
     for wrong in (-1, 2.5, True, "all"):
         with pytest.raises(ValueError, match="block_size"):
             CPAWarp(5, gradient="closed_form", block_size=wrong)
+
+
+def nodes_of(output):
+    """Names of the nodes of the graph that computes `output`."""
+    names, pending = set(), [output.grad_fn]
+    while pending:
+        node = pending.pop()
+        if node is not None and node not in names:
+            names.add(node)
+            pending += [parent for parent, _ in node.next_functions]
+    return {type(node).__name__ for node in names}
+
+
+def test_the_warp_computes_in_blocks_and_by_hand(monkeypatch):
+    calls = []
+    whole = F._flow
+    monkeypatch.setattr(F, "_flow", lambda x, *args: calls.append(x.shape[1]) or whole(x, *args))
+    warp = CPAWarp(6, gradient="closed_form", block_size=4)
+    theta = random_params(warp, 2).requires_grad_(True)
+    y = warp(warp.grid(17, dtype=torch.float64), theta)
+    assert calls == [4, 4, 4, 4, 1]
+    assert any("ClosedFormFlow" in name for name in nodes_of(y))
+    assert not any("ClosedFormFlow" in name for name in nodes_of(CPAWarp(6)(warp.grid(17, dtype=torch.float64), theta)))
 
 
 @pytest.mark.parametrize("options", [{}, {"zero_boundary": False}, {"periodic": True}, {"vertices": UNEQUAL}], ids=["still_ends", "free_ends", "periodic", "unequal_cells"])
