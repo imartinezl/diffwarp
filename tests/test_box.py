@@ -9,7 +9,7 @@ from scipy.interpolate import RegularGridInterpolator
 
 from diffwarp import BoxWarp, CPAWarp
 from diffwarp import functional as F
-from diffwarp.box import axis_flow, box_flow, box_velocity, split_schedule
+from diffwarp.box import _cells_ahead, axis_flow, box_flow, box_velocity, split_schedule
 
 D = torch.float64
 SHAPES = [(6, 5), (4, 3, 5)]
@@ -89,6 +89,48 @@ def test_the_sub_steps_of_a_schedule():
         assert schedule == schedule[::-1]  # symmetric: the same sub-steps backwards undo it
         for axis in range(n_dims):
             assert sum(fraction for k, fraction in schedule if k == axis) == pytest.approx(1.0)
+
+
+def test_the_bound_on_the_cells_a_point_can_enter():
+    # At most the distance the fastest vertex covers, in cells, and one more for the cell a
+    # point leaves; never more than there are
+    assert _cells_ahead(0.0, 1.0, 16) == 1
+    assert _cells_ahead(0.15, 0.5, 16) == 2
+    assert _cells_ahead(0.15, 1.0, 16) == 3
+    assert _cells_ahead(1.0, 0.5, 8) == 5
+    assert _cells_ahead(1.0, 1.0, 8) == 8 and _cells_ahead(50.0, 1.0, 8) == 8
+    assert _cells_ahead(float("nan"), 1.0, 8) == 8 and _cells_ahead(float("inf"), 1.0, 8) == 8
+
+
+@pytest.mark.parametrize("cells", SHAPES)
+def test_the_bound_is_enough_for_every_point(cells, monkeypatch):
+    # On a GPU the rounds are not stopped early: as many as the bound says are run. That is
+    # forced here on the CPU, and it leaves the points where the early stop does
+    import diffwarp.box as module
+
+    d = len(cells)
+    points = random_points(300, d)
+    rounds = []
+    cross = module._cross
+
+    def counted(*args):
+        rounds.append(1)
+        return cross(*args)
+
+    monkeypatch.setattr(module, "_STAGES", (module._locate, module._begin, counted, module._end))
+    for amplitude in (0.3, 2.0, 20.0):
+        fields = smooth_fields(cells, amplitude)
+        del rounds[:]
+        expected = box_flow(points, fields, n_steps=2)
+        stopped_early = len(rounds)
+        del rounds[:]
+        with monkeypatch.context() as patch:
+            patch.setattr(torch.compiler, "is_compiling", lambda: True)
+            bounded = box_flow(points, fields, n_steps=2)
+        assert len(rounds) == sum(_cells_ahead(amplitude, fraction, cells[axis]) for axis, fraction in split_schedule(d, 2))
+        assert stopped_early <= len(rounds)
+        for got, wanted in zip(bounded, expected):
+            assert torch.equal(got, wanted)
 
 
 # ---------------------------------------------------------------- the map
@@ -344,6 +386,25 @@ def test_gpu_matches_the_cpu(gpu):
     torch.testing.assert_close(gradient_gpu.cpu(), gradient, rtol=1e-3, atol=1e-2)
     image = blobs((32, 32)).float()
     torch.testing.assert_close(warp.warp_image(image.to(gpu), theta_gpu).cpu(), warp.warp_image(image, theta), rtol=0, atol=1e-4)
+
+
+@pytest.mark.slow
+def test_compiled_stages_give_the_same_map_and_gradients():
+    eager, compiled = BoxWarp((5, 4), n_steps=2), BoxWarp((5, 4), n_steps=2, compiled=True)
+    assert "compiled=True" in repr(compiled) and "compiled" not in repr(eager)
+    theta = random_theta(eager, 0.5).float().requires_grad_()
+    points = random_points(400, 2).float()
+
+    def outputs(warp):
+        y, log_det = warp.forward_with_log_determinant(points, theta)
+        (gradient,) = torch.autograd.grad((y**2).sum() + log_det.sum(), theta)
+        with torch.no_grad():
+            back = warp.inverse(y, theta)
+        return y.detach(), log_det.detach(), gradient, back
+
+    for got, wanted in zip(outputs(compiled), outputs(eager)):
+        torch.testing.assert_close(got, wanted, rtol=1e-4, atol=1e-5)
+    torch.testing.assert_close(outputs(compiled)[3], points, rtol=0, atol=2e-5)
 
 
 def test_what_is_refused():

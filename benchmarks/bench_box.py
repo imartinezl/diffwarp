@@ -1,9 +1,10 @@
 """Timings of BoxWarp next to scaling and squaring of a field of pixels, and how well each
 undoes itself.
 
-    python benchmarks/bench_box.py [mps] [large]
+    python benchmarks/bench_box.py [mps] [large] [compile]
 
-`mps` adds the Apple GPU and `large` a volume of 128 x 128 x 128. Times are the best of several
+`mps` adds the Apple GPU, `large` a volume of 128 x 128 x 128 and `compile` BoxWarp with
+`compiled=True` (its first calls, which compile, are timed apart). Times are the best of several
 runs, in milliseconds, float32, for the map on every pixel of the grid. "forward" runs without
 autograd; "both" is forward plus the gradient of a loss on the positions with respect to what
 each method optimises: the parameters of BoxWarp (velocities at the vertices of a coarse grid)
@@ -73,7 +74,8 @@ def pixel_field(warp, theta, size):
 
 
 def best(fn, reps, sync):
-    fn()
+    for _ in range(2):
+        fn()
     sync()
     times = []
     for _ in range(reps):
@@ -84,7 +86,8 @@ def best(fn, reps, sync):
     return 1e3 * min(times)
 
 
-def timings(size, cells, device, amplitude, reps):
+def timings(size, cells, device, amplitude, reps, compile_too):
+    """Rows (method, numbers it optimises, forward, both, seconds of the first two calls or None)."""
     sync = torch.mps.synchronize if device == "mps" else (lambda: None)
     d = len(size)
     rows = []
@@ -92,8 +95,8 @@ def timings(size, cells, device, amplitude, reps):
     theta = smooth_theta(reference, amplitude).to(device).requires_grad_()
     points = reference.grid(size, device=device)
     target = points + 0.01
-    for n_steps in (1, 2):
-        warp = BoxWarp(cells, n_steps=n_steps, basis="nodal", validate=False)
+    for n_steps, compiled in [(1, False), (2, False)] + [(2, True)] * compile_too:
+        warp = BoxWarp(cells, n_steps=n_steps, basis="nodal", validate=False, compiled=compiled)
 
         def forward():
             with torch.no_grad():
@@ -102,8 +105,13 @@ def timings(size, cells, device, amplitude, reps):
         def both():
             return torch.autograd.grad(((warp(points, theta) - target) ** 2).mean(), theta)
 
-        name = "BoxWarp, %d step%s (%d flows of one variable)" % (n_steps, "s" * (n_steps > 1), 2 * (d - 1) * n_steps + 1)
-        rows.append((name, theta.numel(), best(forward, reps, sync), best(both, reps, sync)))
+        first = None
+        if compiled:
+            start = time.perf_counter()
+            forward(), both(), sync()
+            first = time.perf_counter() - start
+        name = "BoxWarp, %d step%s%s" % (n_steps, "s" * (n_steps > 1), ", compiled" if compiled else " (%d flows of one variable)" % (2 * (d - 1) * n_steps + 1))
+        rows.append((name, theta.numel(), best(forward, reps, sync), best(both, reps, sync), first))
 
     v, identity = pixel_field(reference, theta.detach(), size)
     v.requires_grad_()
@@ -116,7 +124,7 @@ def timings(size, cells, device, amplitude, reps):
         y = identity + scaling_squaring(v, identity).movedim(1, -1)
         return torch.autograd.grad(((y.reshape(-1, d) - target) ** 2).mean(), v)
 
-    rows.append(("scaling and squaring, 7 squarings", v.numel(), best(forward, reps, sync), best(both, reps, sync)))
+    rows.append(("scaling and squaring, 7 squarings", v.numel(), best(forward, reps, sync), best(both, reps, sync), None))
     return rows
 
 
@@ -154,8 +162,9 @@ def main():
             n_pixels *= n
         case = "%s, %s" % ("x".join(map(str, size)), "x".join(map(str, cells)))
         for device in devices:
-            for name, n_params, forward, both in timings(size, cells, device, amplitude, 5 if n_pixels < 1e6 else 3):
-                print("%-22s %-5s %-46s %10d %9.1f %9.1f" % (case, device, name, n_params, forward, both), flush=True)
+            for name, n_params, forward, both, first in timings(size, cells, device, amplitude, 7 if n_pixels < 1e6 else 3, "compile" in sys.argv):
+                note = "" if first is None else "   (first calls: %.1f s)" % first
+                print("%-22s %-5s %-46s %10d %9.1f %9.1f%s" % (case, device, name, n_params, forward, both, note), flush=True)
 
     print("\nLargest round-trip error in pixels (CPU), and the smallest Jacobian determinant of BoxWarp")
     print("%-22s %-8s %9s %14s %14s %14s %12s" % ("pixels, cells", "numbers", "velocity", "BoxWarp 1 step", "BoxWarp 2", "scal. and sq.", "determinant"))

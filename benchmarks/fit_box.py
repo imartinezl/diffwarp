@@ -10,7 +10,8 @@ the identity. Since the true map is known, what counts is how far the recovered 
 it, not only how well the images match.
 
 Methods
-  BoxWarp            the closed-form sub-steps, with the step or the nodal basis
+  BoxWarp            the closed-form sub-steps, with the step or the nodal basis; "compiled" is
+                     the same map with `compiled=True`
   same field, S&S    the field of a BoxWarp (nodal basis) at the pixels, integrated by scaling
                      and squaring: the same parameters, another integrator
   dense field, S&S   a velocity per pixel, with a penalty on its differences between pixels
@@ -97,7 +98,9 @@ def fit(method, cells, penalty, moving, fixed, truth, steps, rate=None):
     pixels = points.new_tensor([n - 1 for n in SIZE])
     start = ((moving - fixed) ** 2).mean().item()
     if method.startswith("BoxWarp"):
-        warp = BoxWarp(cells, n_steps=2, basis=method.split()[1], validate=False)
+        warp = BoxWarp(cells, n_steps=2, basis=method.split()[1].strip(","), validate=False, compiled="compiled" in method)
+        if warp.compiled:  # the first calls compile: they are not part of the time of an iteration
+            ((warp.warp_image(moving, warp.identity_params().requires_grad_()) - fixed) ** 2).mean().backward()
         theta = warp.identity_params().requires_grad_()
 
         def loss():
@@ -123,7 +126,7 @@ def fit(method, cells, penalty, moving, fixed, truth, steps, rate=None):
             v = theta * pixels.reshape(1, 2, 1, 1)  # in pixels per unit of time
             return match + penalty * ((v[:, :, 1:] - v[:, :, :-1]) ** 2).mean() + penalty * ((v[:, :, :, 1:] - v[:, :, :, :-1]) ** 2).mean()
 
-    optimiser = torch.optim.Adam([theta], lr=rate or RATES[method])
+    optimiser = torch.optim.Adam([theta], lr=rate or RATES[method.replace(", compiled", "")])
     began = time.perf_counter()
     for _ in range(steps):
         optimiser.zero_grad()
@@ -159,7 +162,7 @@ def fit(method, cells, penalty, moving, fixed, truth, steps, rate=None):
 
 
 def methods():
-    rows = [(basis, cells, 0.0) for cells in ((8, 8), (16, 16)) for basis in ("BoxWarp step", "BoxWarp nodal")]
+    rows = [(basis, cells, 0.0) for cells in ((8, 8), (16, 16)) for basis in ("BoxWarp step", "BoxWarp nodal", "BoxWarp nodal, compiled")]
     rows += [("same field, S&S", cells, 0.0) for cells in ((8, 8), (16, 16))]
     rows += [("dense field, S&S", None, penalty) for penalty in (0.0, 0.001, 0.01, 0.1)]
     return rows
@@ -201,12 +204,12 @@ def main():
                 runs.setdefault(key, []).append(fit(*key, moving, fixed, truth, steps))
         points = BoxWarp((2, 2)).grid(SIZE)
         print("\nLargest displacement %d pixels; mean of %d images; without any map the distance to the true one is %.2f pixels" % (pixels, len(seeds), sum(((problem(seed, pixels / (SIZE[0] - 1))[2] - points) * (SIZE[0] - 1)).norm(dim=-1).mean().item() for seed in seeds) / len(seeds)))
-        print("%-18s %-6s %8s %10s %9s %8s %8s %11s %7s" % ("method", "cells", "penalty", "parameters", "image", "map", "folds", "round trip", "ms"))
+        print("%-24s %-6s %8s %10s %9s %8s %8s %11s %7s" % ("method", "cells", "penalty", "parameters", "image", "map", "folds", "round trip", "ms"))
         for (method, cells, penalty), rows in runs.items():
             mean = {name: sum(row[name] for row in rows) / len(rows) for name in ("image", "map", "folds", "round_trip", "ms")}
             mean.update(method=method, cells=rows[0]["cells"], penalty=penalty, parameters=rows[0]["parameters"], displacement=pixels, worst_map=max(row["map"] for row in rows))
             results.append(mean)
-            print("%-18s %-6s %8s %10d %9.4f %8.3f %7.2f%% %11.1e %7.1f" % (method, mean["cells"], penalty or "", mean["parameters"], mean["image"], mean["map"], 100 * mean["folds"], mean["round_trip"], mean["ms"]), flush=True)
+            print("%-24s %-6s %8s %10d %9.4f %8.3f %7.2f%% %11.1e %7.1f" % (method, mean["cells"], penalty or "", mean["parameters"], mean["image"], mean["map"], 100 * mean["folds"], mean["round_trip"], mean["ms"]), flush=True)
     if args.json:
         with open(args.json, "w") as file:
             json.dump({"torch": torch.__version__, "size": SIZE, "steps": steps, "rates": RATES, "rows": results}, file, indent=1)
