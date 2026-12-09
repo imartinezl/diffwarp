@@ -246,6 +246,19 @@ warp = CPAWarp(n_cells=17, basis=nodal_basis(17))   # the same warps as CPAWarp(
 The study has the same limits as the recovery test above; in particular, it says nothing about
 parameters that a network predicts.
 
+When a network predicts them, the advantage is not there. Aligning 20 data sets of the UCR
+archive for nearest-centroid classification (5 seeds, the configuration chosen on a validation
+split; the experiment is outside this repository), the vertex velocities against the steps
+changed the mean test accuracy by +0.006 with the within-class variance and its prior (better
+in 11 data sets, worse in 8; p = 0.40) and by -0.012 with the inverse consistency (better in 8,
+worse in 12; p = 0.04, not corrected for the six comparisons made). Why a network does not
+need the steps has not been looked into.
+
+In the same experiment the flow integrated numerically (`NumericCPAWarp`, 8 steps of
+Runge-Kutta 4) aligned as well as the closed form: -0.003 in mean accuracy (p = 0.48), at 1.38
+times the training time. What the closed form gave there is time, an exact inverse and no
+step count to choose, not accuracy.
+
 `benchmarks/bench_cpa.py` compares the closed-form flow with `difw`.
 
 ## Memory and compilation
