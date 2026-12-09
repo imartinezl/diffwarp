@@ -3,7 +3,9 @@
 Differentiable increasing maps of an interval ("warps") in PyTorch. Early version.
 
 `BoxWarp` builds, from the closed-form flow, bijections of a box in two or three dimensions with
-an exact inverse and an exact Jacobian determinant: see "Two and three dimensions".
+an exact inverse and an exact Jacobian determinant, and `TriangleWarp` is the flow of a continuous
+piecewise-affine field on a triangulated square, followed from triangle to triangle with no
+steps in time: see "Two and three dimensions".
 
 Four families share one interface, and `ComposedWarp` chains them:
 
@@ -254,6 +256,111 @@ What it does not say: one kind of image and of deformation, three images, one im
 Adam with a learning rate per method chosen on a fourth image, no multiresolution and no
 comparison with a registration library. It is not a registration benchmark.
 
+### The flow itself, on triangles
+
+```python
+from diffwarp import TriangleWarp
+
+mesh = TriangleWarp(n_cells=(8, 8))             # 8 x 8 squares, four triangles each; 254 parameters
+speeds = 0.03 * torch.randn(4, mesh.n_params)   # one field per row: the velocities at the vertices
+pixels = mesh.grid((64, 48))                    # [64 * 48, 2]
+
+carried = mesh(pixels, speeds)                  # [4, 3072, 2]: where each point is after one unit of time
+returned = mesh.inverse(carried, speeds)        # the flow run backwards: the points again
+carried, log_area = mesh.forward_with_log_determinant(pixels, speeds)
+halfway = mesh(pixels, speeds, t=0.5)           # half the time; half again from there is `carried`
+```
+
+`TriangleWarp` is not a splitting: it is the flow of its field, in two dimensions. Every cell of
+the grid is cut into four triangles around its centre. The field has a velocity at every vertex
+(the corners and the centres), is affine inside each triangle and continuous across the edges,
+and has no component across the sides of the square, so that no point leaves. The parameters
+are those velocities.
+
+Inside a triangle the flow has a closed form, the exponential of a 2 x 2 matrix. The time at
+which the trajectory leaves the triangle does not, but it is the root of a function of one
+variable that is known in closed form, and so are the times at which that function turns: between
+two of them it is monotone and the root is found to rounding, by a few Halley steps inside a
+bracket. A point is followed from triangle to triangle until its time is used up. From that:
+
+- it is the flow, to rounding, and not an approximation with a number of steps: two stretches
+  of time are their sum, and the inverse is the flow backwards;
+- the log of the Jacobian determinant is the divergence added along the trajectory, the trace
+  of each triangle times the time spent in it: exact, and the map cannot fold;
+- the gradients with respect to the velocities, the points and the time are exact, and the
+  search for the roots is not differentiated. The field is continuous across an edge, so where
+  a point ends does not depend, to first order, on when it crossed; the determinant does, and
+  the derivative of the crossing time is given by the implicit function theorem;
+- a point costs what the triangles it crosses cost, so the map is slower for a stronger field
+  and for a finer mesh;
+- the first derivatives of the map are continuous where the trajectory crosses the edges. They
+  are not defined at a point that stays on an edge or at a vertex (an edge that the field runs
+  along, a vertex where the field is zero): each triangle around it gives its own.
+
+It is for the plane only. In three dimensions the times at which the function turns have no
+closed form.
+
+```bash
+python benchmarks/bench_triangle.py mps
+```
+
+compares it with two ways of integrating the same field in steps. "Fixed steps" is the scheme
+of libcpab and FG-CPAB, written here on the tables of `TriangleWarp`: the time is cut in equal
+steps and in each one a point moves with the flow of the triangle it starts the step in, as if
+it did not leave it. Scaling and squaring samples the field at the pixels. `BoxWarp` is another
+map, there for its cost. One run (2026-12-09, the same machine, shared with other jobs; 512 x
+512 pixels, 16 x 16 cells, float32; "error" is the distance to the flow in float64, mean /
+largest, and times are forward / forward and gradient in milliseconds):
+
+| | error, pixels | round trip, pixels | CPU | Apple GPU |
+|---|---|---|---|---|
+| **largest velocity 0.1**: a pixel moves 14 pixels on average, 53 at most, through 2.6 triangles | | | | |
+| `TriangleWarp` | 0.00002 / 0.0002 | 0.0003 | 129 / 145 | 76 / 87 |
+| fixed steps, 10 | 0.010 / 0.37 | 0.42 | 16 / 37 | 4.4 / 8.1 |
+| fixed steps, 50 | 0.0006 / 0.015 | 0.019 | 86 / 185 | 19 / 35 |
+| fixed steps, 200 | 0.0014 / 0.008 | 0.009 | 349 / 823 | 73 / 136 |
+| scaling and squaring, 7 squarings | 0.027 / 0.25 | 0.48 | 9.9 / 38 | 0.5 / 1.2 |
+| `BoxWarp`, 2 steps | | | 43 / 82 | 9.0 / 19 |
+| **largest velocity 0.3**: 39 pixels on average, 129 at most, through 5.7 triangles | | | | |
+| `TriangleWarp` | 0.00003 / 0.0007 | 0.002 | 273 / 348 | 193 / 221 |
+| fixed steps, 10 | 0.18 / 12 | 26 | 17 / 35 | 4.4 / 8.0 |
+| fixed steps, 50 | 0.007 / 0.46 | 1.05 | 88 / 176 | 19 / 36 |
+| fixed steps, 200 | 0.0013 / 0.040 | 0.062 | 398 / 842 | 73 / 136 |
+| scaling and squaring, 7 squarings | 0.20 / 2.2 | 5.9 | 9.7 / 38 | 0.6 / 1.2 |
+| `BoxWarp`, 2 steps | | | 66 / 142 | 11 / 27 |
+
+In float64, where the rounding is out of the way (256 x 256 pixels), a round trip of
+`TriangleWarp` ends within 3e-13 and 1e-12 pixels of where it started and two stretches of time
+agree with the whole within 5e-13. Fixed steps are off by at most 0.17, 0.007, 0.0005 and
+0.00002 pixels with 10, 50, 200 and 1000 steps at velocity 0.1, and by 6.2, 0.25, 0.011 and
+0.0006 at velocity 0.3. With 32 x 32 cells and velocity 0.1 a point crosses 4.0 triangles and
+`TriangleWarp` takes 182 / 193 ms on the CPU and 130 / 148 on the Apple GPU.
+
+What it says: the flow with no steps is within reach. On the CPU it costs what 75 to 150 fixed
+steps cost forward and what 40 to 100 cost with the gradient: the search for the roots is not
+differentiated, so the gradient adds less than a third to its time, and it doubles that of the
+steps. It is right to the rounding where 50 steps are off by 0.015 to 0.5 pixels, and in
+float32 more steps stop helping: 200 are worse on average than 50 for the weak field, since
+each one rounds. Its inverse is as exact as the map, and the steps do not undo themselves: with
+50 of them a pixel comes back between two hundredths of a pixel and a pixel away.
+
+It is the slowest map here. On the CPU it takes 3 to 4 times what `BoxWarp` takes, which also
+has an exact inverse and determinant (of another map, which is not the flow), and 13 to 28
+times what scaling and squaring takes, 4 to 9 with the gradient. On the Apple GPU it gains
+less than a factor of two, and 50 fixed steps are 4 to 10 times faster there: the points are
+followed in rounds that each ask how many are left, the triangles are read by index, and the
+number of rounds is that of the point that crosses most. Its time grows with the triangles
+crossed, as the finer mesh and the stronger field show.
+
+What it does not say: nothing has been fitted with it, so whether the exactness changes a
+result is not known, and with `BoxWarp` it did not (see above). The fields are of one kind,
+smooth and drawn at random. The fixed steps are this library's tensors and not the code of
+libcpab or FG-CPAB (FG-CPAB runs on CUDA only), so their times are not those. The run shared
+the machine: an earlier one under a heavier load gave 176 / 195 ms for `TriangleWarp` and 166 /
+233 for 50 fixed steps in the first block, so the ratios between rows are good to a factor of
+one and a half, not better. No compiled version or kernel has been written, and nothing has run
+on an NVIDIA GPU.
+
 ## Install
 
 ```bash
@@ -450,6 +557,10 @@ PyTorch; `.github/workflows/tests.yml` is there for the last two and has not run
 
 Known limits:
 
+- `TriangleWarp` is for two dimensions, runs as plain tensor operations only and is the slowest
+  map of the library (see "The flow itself, on triangles"). In float32 its accuracy falls with
+  the strength of the field: a point that stays long in a triangle that contracts strongly
+  loses digits. It has been compared with other integrators, not used to fit anything.
 - `BoxWarp` is slower than scaling and squaring unless compiled, and on a GPU also compiled
   (see "Two and three dimensions"); it has been measured on synthetic images only, and
   `compiled=True` only on this machine.
