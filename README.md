@@ -118,6 +118,48 @@ end comes back through the other. The first parameter is a constant field, which
 circle (a shift of the signal); a field that never vanishes carries the points around as many
 times as the time allows, still in closed form.
 
+## Joint alignment
+
+`diffwarp.losses` has what is minimised to align the series of a class, one map per series, and
+what goes with it. They are functions of tensors and a warp, with no state:
+
+```python
+from diffwarp import losses
+
+warp = CPAWarp(8)
+series = torch.randn(12, 150)                                # [n, length], sampled on warp.grid(150)
+labels = torch.randint(0, 3, (12,))                          # the class of each series
+theta = torch.zeros(12, warp.n_params, requires_grad=True)   # or what a network predicts from the series
+
+together = warp.warp_signal(series, theta)
+loss = losses.within_class_variance(together, labels, 3) + losses.smoothness_prior(warp, theta, sigma=0.1, length=0.1)
+loss = losses.inverse_consistency(warp, series, theta, labels, 3)
+loss = losses.elastic_variance(warp, series, theta, labels, 3)
+
+apart = losses.centred(theta, labels, 3)                     # the fields of each class add up to zero
+moved = losses.displacement(warp, theta)                     # [12]: how far each map moves the points
+```
+
+| | what it is | to be set |
+|---|---|---|
+| `within_class_variance` | squared distance of the aligned series to the mean of their class (DTAN) | nothing; needs `smoothness_prior` or `centred` |
+| `smoothness_prior` | how unlikely the velocity field is under a Gaussian process | `sigma`, `length` |
+| `centred` | the parameters minus their mean in the class: the map that a class shares is taken out | nothing |
+| `inverse_consistency` | the class mean, read back through the inverse of each map, against each series (ICAE) | nothing |
+| `elastic_variance` | the variance of the square-root velocities of the aligned series (Fisher-Rao) | nothing |
+
+Why the variance needs company, as `tests/test_losses.py` measures it: four series that differ
+in the height of one bump, and one map for the four, found by gradient descent. The map squeezes
+the bump away and the variance goes below 1 % of what it was, with nothing aligned. `centred`
+takes that map out exactly, since it is the same for the whole class. The elastic variance keeps
+more than 70 %: in the continuum it does not change at all under a map that the series share,
+and on samples it changes as much as the samples fail to resolve the series and the maps (up to
+8 % with 128 samples and 0.1 % with 2,000, for maps that move the points 6 % of the domain;
+the plain variance changes by 10 % at either resolution).
+
+What this does not say: these are properties of the losses on synthetic series. How they compare
+on real data is measured outside the library.
+
 ## Install
 
 ```bash
