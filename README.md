@@ -154,13 +154,19 @@ moved = losses.displacement(warp, theta)                     # [12]: how far eac
 | `elastic_variance` | the variance of the square-root velocities of the aligned series (Fisher-Rao) | nothing |
 
 Why the variance needs company, as `tests/test_losses.py` measures it: four series that differ
-in the height of one bump, and one map for the four, found by gradient descent. The map squeezes
-the bump away and the variance goes below 1 % of what it was, with nothing aligned. `centred`
-takes that map out exactly, since it is the same for the whole class. The elastic variance keeps
-more than 70 %: in the continuum it does not change at all under a map that the series share,
-and on samples it changes as much as the samples fail to resolve the series and the maps (up to
-8 % with 128 samples and 0.1 % with 2,000, for maps that move the points 6 % of the domain;
-the plain variance changes by 10 % at either resolution).
+in the height of one bump, and one map for the four that reads the bump exp(s) times faster. The
+map squeezes the bump away and the variance falls by exp(-s) (to 14 % with s = 2), with nothing
+aligned. `centred` takes that map out exactly, since it is the same for the whole class. The
+elastic variance stays within 1 %: in the continuum it does not change at all under a map that
+the series share, and on samples it changes as much as the samples fail to resolve the series
+and the maps (up to 8 % with 128 samples and 0.1 % with 2,000, for maps that move the points
+6 % of the domain; the plain variance changes by 10 % at either resolution).
+
+The limit of that: a map that crosses the bump between two consecutive samples (s = 8, with 400
+samples or with 2,000) leaves no sample on it, and both variances go to zero, the elastic one
+included. Gradient descent on either variance, from the identity and with no prior, can end at
+such a map: with 400 samples and 300 steps of Adam, of 8 starts that differ by 1e-12, 4 ended
+there for the plain variance and 6 for the elastic one, so where it ends is decided by rounding.
 
 What this does not say: these are properties of the losses on synthetic series. How they compare
 on real data is measured outside the library.
