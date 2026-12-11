@@ -231,28 +231,47 @@ def test_the_elastic_variance_stays_bounded_where_the_derivative_at_the_samples_
     assert max(exact) > 1e3
 
 
-def test_a_squeeze_shared_by_the_class_empties_the_plain_variance_and_not_the_elastic_one():
-    """Four series that differ in the height of one bump, and one map for the four, found by
-    gradient descent. The plain variance goes to nothing: the map squeezes the bump away. The
-    elastic one loses a fraction, which is what 400 samples leave of an exact invariance."""
-    warp = CPAWarp(8)
-    x = warp.grid(400, dtype=torch.float64)
+def bumps_and_squeeze(n):
+    """Four series [4, n] that differ in the height of one bump at 0.5, and the map that the four
+    share, as a function of its strength s: the flow of the field s (y - 0.5) around the bump,
+    which reads the bump exp(s) times faster and so leaves it on exp(-s) of the samples."""
+    warp = CPAWarp(8, basis=nodal_basis(8))
+    x = warp.grid(n, dtype=torch.float64)
     bump = torch.exp(-0.5 * ((x - 0.5) / 0.05) ** 2)
     series = torch.stack([torch.sin(2 * math.pi * x) + height * bump for height in (-1.0, -0.3, 0.4, 1.0)])
-    labels = torch.zeros(4, dtype=torch.long)
 
-    def descend(loss):
-        theta = torch.zeros(1, warp.n_params, dtype=torch.float64, requires_grad=True)
-        optimiser = torch.optim.Adam([theta], lr=0.05)
-        start = float(loss(theta.detach().expand(4, -1)))
-        for _ in range(300):
-            optimiser.zero_grad()
-            loss(theta.expand(4, -1)).backward()
-            optimiser.step()
-        return float(loss(theta.detach().expand(4, -1))) / start
+    def squeeze(s):
+        theta = torch.zeros(1, warp.n_params, dtype=torch.float64)
+        theta[0, 2], theta[0, 4] = -0.125 * s, 0.125 * s  # the vertices at 0.375 and 0.625
+        return theta.expand(4, -1)
 
-    assert descend(lambda theta: losses.within_class_variance(warp.warp_signal(series, theta), labels, 1)) < 0.01
-    assert descend(lambda theta: losses.elastic_variance(warp, series, theta, labels, 1)) > 0.7
+    return warp, series, torch.zeros(4, dtype=torch.long), squeeze
+
+
+@pytest.mark.parametrize("s", [1.0, 2.0])
+def test_a_squeeze_shared_by_the_class_lowers_the_plain_variance_and_not_the_elastic_one(s):
+    """The plain variance falls by exp(-s), with nothing aligned. The elastic one does not move:
+    it weights what is left of the bump by how much the map stretches there. The maps are given,
+    not found by descent: where 300 steps of an optimiser end depends on the last digit of the
+    flow (the test that this one replaces passed or failed with a change of 1e-12 in the start)."""
+    warp, series, labels, squeeze = bumps_and_squeeze(400)
+    plain = float(losses.within_class_variance(warp.warp_signal(series, squeeze(s)), labels, 1))
+    assert plain == pytest.approx(math.exp(-s) * float(losses.within_class_variance(series, labels, 1)), rel=1e-2)
+    elastic = float(losses.elastic_variance(warp, series, squeeze(s), labels, 1))
+    assert elastic == pytest.approx(float(losses.elastic_variance(warp, series, squeeze(0.0), labels, 1)), rel=1e-2)
+
+
+@pytest.mark.parametrize("n", [400, 2000])
+def test_a_map_that_steps_over_what_differs_between_two_samples_empties_both_variances(n):
+    """The limit of the test above. With s = 8 the map crosses the whole bump between two
+    consecutive samples: no sample reads it, and a loss computed on samples has nothing left to
+    see, the elastic one included. Its invariance is that of the integral, and holds as far as
+    the samples resolve the map. Descending either variance from the identity can end here."""
+    warp, series, labels, squeeze = bumps_and_squeeze(n)
+    positions = warp(warp.grid(n, dtype=torch.float64), squeeze(8.0))[0]
+    assert not ((positions > 0.4) & (positions < 0.6)).any()
+    assert float(losses.within_class_variance(warp.warp_signal(series, squeeze(8.0)), labels, 1)) < 1e-6 * float(losses.within_class_variance(series, labels, 1))
+    assert float(losses.elastic_variance(warp, series, squeeze(8.0), labels, 1)) < 1e-6 * float(losses.elastic_variance(warp, series, squeeze(0.0), labels, 1))
 
 
 def test_the_elastic_variance_has_a_gradient():

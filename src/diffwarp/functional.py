@@ -200,7 +200,8 @@ def cpa_velocity(x, V, xmin=0.0, xmax=1.0, vertices=None, periodic=False):
 
 
 def cpa_flow(
-    x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=None, periodic=False, gradient="autograd", block_size=None
+    x, V, t=1.0, xmin=0.0, xmax=1.0, log_derivative=False, vertices=None, periodic=False, gradient="autograd", block_size=None,
+    method="clock",
 ):
     """phi^t(x): where the points x are after flowing for a time t along the field V.
 
@@ -225,6 +226,10 @@ def cpa_flow(
        what bounds the memory: smaller blocks take less, and are slower where the operations
        run on several threads. By default as many as make 262,144 values among all the maps;
        0 for all at once.
+    method: "clock" is the integrator described at the top of this file: the running sum of the
+       crossing times and one binary search per point. "stepwise" walks the cells one at a time
+       (`_flow_stepwise`), as the closed-form integrator of difw does. Both compute the same map;
+       "stepwise" is here to measure one against the other, and has gradient="autograd" only.
 
     Returns y [n_batch, n_points], or (y, log_derivative). Differentiable in x, V, t and vertices.
     """
@@ -233,7 +238,7 @@ def cpa_flow(
     V = torch.where(t < 0, -V, V)  # the flow of v for a time -t is the flow of -v for a time t
     t = t.abs()
     if not periodic:
-        return _integrate(x, V, t, _Cells(V, xmin, xmax, vertices), log_derivative, True, gradient, block_size)
+        return _integrate(x, V, t, _Cells(V, xmin, xmax, vertices), log_derivative, True, gradient, block_size, method)
 
     nc = V.shape[1] - 1
     cells = _Cells(V, xmin, xmax, vertices)
@@ -253,7 +258,7 @@ def cpa_flow(
         tiled = _Cells(three, xmin - (xmax - xmin), xmax + (xmax - xmin), None)
     else:
         tiled = _Cells(three, None, None, torch.cat([vertices[..., :-1] - length, vertices[..., :-1], vertices + length], -1))
-    out = _integrate(x, three, t, tiled, log_derivative, False, gradient, block_size)
+    out = _integrate(x, three, t, tiled, log_derivative, False, gradient, block_size, method)
     if log_derivative:
         return out[0] + away * length, out[1]  # a whole turn has derivative 1
     return out + away * length
@@ -262,8 +267,9 @@ def cpa_flow(
 def _route(x, V, t, cells):
     """Where the flow of V takes every point x in the time t: the first half of `_flow`.
 
-    Of every cell: `slope`, the time `T` to cross it (zero when it is not crossed) and whether it
-    is `crossable`. Of every point: its cell `c`, its velocity `v` and the slope `a` there,
+    Of every cell: `slope`, the time `T` to cross it (zero when it is not crossed), whether it
+    is `crossable`, and the velocity `v_ref` of its slower vertex (the left one if `ref_left`)
+    with `u_cell`, how much faster the other vertex is, relative to it. Of every point: its cell `c`, its velocity `v` and the slope `a` there,
     whether it moves to the `right`, the vertex `k_ahead` it is heading to, the time `tau` to
     reach it and whether it `leaves` its cell; and, where it ends, the cell `m`, the vertex
     `k_entry` it came in through and the time `since_entry`. `x0`, `v0`, `t0` and `a0` are the
@@ -277,14 +283,19 @@ def _route(x, V, t, cells):
     # ---- per cell: time to cross it, and whether it can be crossed within t
     v_left, v_right = V[:, :-1], V[:, 1:]
     crossable = v_left * v_right > 0  # no zero of v in the closed cell
-    vl = torch.where(crossable, v_left, torch.ones_like(v_left))
-    u = (v_right - v_left) / vl
-    crossable = crossable & (u > -1)
-    T = (h / vl).abs() * _lam(torch.where(crossable, u, torch.zeros_like(u)))
+    # The time is the same in both directions. It is measured from the slower vertex, where
+    # u >= 0: from the faster one u is close to -1 and, when one velocity is more than 1 / eps
+    # times the other, it rounds to -1 and the cell would be taken for one that cannot be crossed
+    ref_left = v_left.abs() <= v_right.abs()
+    v_ref = torch.where(crossable, torch.where(ref_left, v_left, v_right), torch.ones_like(v_left))
+    u_cell = torch.where(crossable, (torch.where(ref_left, v_right, v_left) - v_ref) / v_ref, torch.zeros_like(v_left))
+    crossable = crossable & torch.isfinite(u_cell)
+    T = (h / v_ref).abs() * _lam(torch.where(crossable, u_cell, torch.zeros_like(u_cell)))
     index = torch.arange(nc, device=V.device)
     interior = (index > 0) & (index < nc - 1)  # the two end cells have nothing behind them
     crossable = crossable & (T <= t) & interior
     T = torch.where(crossable, T, torch.zeros_like(T))
+    u_cell = torch.where(crossable, u_cell, torch.zeros_like(u_cell))
     Q = torch.cat([zero, T.cumsum(1)], 1)  # [n_batch, nc + 1], the clock at every vertex
     blocked_before = torch.cat([zero, (~crossable).to(V.dtype).cumsum(1)], 1)
     # For every vertex k: first cell >= k that cannot be crossed, and last cell <= k - 1 that cannot
@@ -322,7 +333,7 @@ def _route(x, V, t, cells):
     t0 = torch.where(leaves, since_entry, t.expand_as(x))
     a0 = slope.gather(1, m)
     return types.SimpleNamespace(
-        slope=slope, T=T, crossable=crossable, zero=zero, c=c, v=v, a=a, right=right, k_ahead=k_ahead, tau=tau,
+        slope=slope, T=T, crossable=crossable, ref_left=ref_left, v_ref=v_ref, u_cell=u_cell, zero=zero, c=c, v=v, a=a, right=right, k_ahead=k_ahead, tau=tau,
         leaves=leaves, m=m, k_entry=k_entry, since_entry=since_entry, x0=x0, v0=v0, t0=t0, a0=a0,
     )  # fmt: skip
 
@@ -432,11 +443,11 @@ def _flow_gradients(x, V, t, cells, contained, gy, gl, dV, dx, dt):
     ends.scatter_add_(1, torch.where(right, c + 1, m + 1), signed)
     ends.scatter_add_(1, torch.where(right, m, c), -signed)
     through = ends.cumsum(1)[:, :-1]  # of every cell, the weight of the points that cross it
-    v_left = torch.where(r.crossable, V[:, :-1], torch.ones_like(r.T))
-    u = torch.where(r.crossable, (V[:, 1:] - V[:, :-1]) / v_left, torch.zeros_like(r.T))
-    scale = torch.where(r.crossable, cells.width / (v_left * v_left), torch.zeros_like(r.T))
-    dV[:, :-1] += through * scale * _alpha(u)
-    dV[:, 1:] += through * scale * _beta(u)
+    # measured, like the crossing time, from the slower vertex of the cell (`v_ref`, with u >= 0)
+    scale = torch.where(r.crossable, through * cells.width / r.v_ref, torch.zeros_like(r.T)) / r.v_ref
+    to_ref, to_other = scale * _alpha(r.u_cell), scale * _beta(r.u_cell)
+    dV[:, :-1] += torch.where(r.ref_left, to_ref, to_other)
+    dV[:, 1:] += torch.where(r.ref_left, to_other, to_ref)
 
     if dx is not None:
         out = gy * torch.where(leaves, v_end / v_start, growth)
@@ -501,7 +512,56 @@ class _ClosedFormFlow(torch.autograd.Function):
         return dx, dV if need_V else None, dt if need_t else None, None, None, None, None
 
 
-def _integrate(x, V, t, cells, log_derivative, contained, gradient, block_size):
+def _flow_stepwise(x, V, t, cells, log_derivative, contained):
+    """The map of `_flow`, computed by walking the cells one at a time: in every pass each point
+    that can reach the vertex ahead of it within the time it has left is moved to that vertex, and
+    the time of that stretch is taken from what it has left; the closed form of the cell where it
+    is when no time is left to leave gives the end. There are as many passes as cells the
+    farthest-travelling point crosses, each one over all the points.
+
+    The conventions are those of `_route`: a point leaves its cell only through a vertex whose
+    velocity has the sign of its own, and never out of the first or the last cell.
+    """
+    nc = V.shape[1] - 1
+    slope = (V[:, 1:] - V[:, :-1]) / cells.width
+    c = cells.of(x)
+    v, a = _velocity_in_cell(x, c, V, slope, cells)
+    position, left = x, t.expand_as(x)
+    log_d = torch.zeros_like(v)
+    for _ in range(nc):
+        right = v > 0
+        k_ahead = c + right.long()
+        ahead = cells.vertex(k_ahead)
+        dx = ahead - position
+        can = (v != 0) & (V.gather(1, k_ahead) * v > 0) & torch.where(right, c < nc - 1, c > 0)
+        vs = torch.where(can, v, torch.ones_like(v))
+        u = a * dx / vs
+        can = can & (u > -1)
+        tau = dx / vs * _lam(torch.where(can, u, torch.zeros_like(u)))
+        leaves = can & (tau <= left)
+        if not bool(leaves.any()):
+            break
+        left = torch.where(leaves, left - tau, left)
+        if log_derivative:
+            log_d = log_d + torch.where(leaves, a * tau, torch.zeros_like(tau))
+        position = torch.where(leaves, ahead, position)
+        v = torch.where(leaves, V.gather(1, k_ahead), v)
+        c = torch.where(leaves, torch.where(right, c + 1, c - 1), c)
+        a = slope.gather(1, c)
+    y = position + v * left * _phi1((a * left).clamp(max=_MAX_EXPONENT[V.dtype]))
+    if contained:
+        y = torch.where((V[:, :1] >= 0) & (x >= cells.lo) & (y < cells.lo), cells.lo, y)
+        y = torch.where((V[:, -1:] <= 0) & (x <= cells.hi) & (y > cells.hi), cells.hi, y)
+    return (y, log_d + a * left) if log_derivative else y
+
+
+def _integrate(x, V, t, cells, log_derivative, contained, gradient, block_size, method="clock"):
+    if method == "stepwise":
+        if gradient != "autograd":
+            raise ValueError("method='stepwise' has gradient='autograd' only")
+        return _flow_stepwise(x, V, t, cells, log_derivative, contained)
+    if method != "clock":
+        raise ValueError("method must be 'clock' or 'stepwise', got %r" % (method,))
     if gradient == "autograd":
         return _flow(x, V, t, cells, log_derivative, contained)
     if gradient != "closed_form":

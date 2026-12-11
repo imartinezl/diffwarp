@@ -17,7 +17,8 @@ Three things to minimise:
   from the mean, so squeezing does not pay.
 - `elastic_variance`: the variance of the square-root velocities of the aligned series, in which
   the same map applied to two series leaves their distance as it was. Neither a squeeze of all
-  the series nor one of the parts that differ lowers it.
+  the series nor one of the parts that differ lowers it, as long as the samples resolve the
+  map: one that crosses the parts that differ between two samples empties every loss here.
 
 `centred` and `smoothness_prior` act on the parameters, and `displacement` says how far the maps
 move the points.
@@ -151,6 +152,12 @@ def elastic_variance(warp, series, params, labels, n_classes):
     and as far as the samples resolve the series and the maps: the shared map of the test changes
     the loss by 6 % with 128 samples and by 0.05 % with 2,000, and the root of a difference of
     noisy samples is noise.
+
+    Where the samples do not resolve the map the invariance is lost altogether: a map that crosses
+    the part in which the series differ between two consecutive samples leaves no sample on it,
+    and this loss goes to zero like the plain variance (measured: see tests/test_losses.py).
+    Descending it from the identity with no prior can end at such a map (README, "Joint
+    alignment").
     """
     grid = warp.grid(series.shape[-1], dtype=series.dtype, device=series.device)
     positions = warp(grid, params)
