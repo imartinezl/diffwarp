@@ -1,0 +1,463 @@
+"""Bijections of a box in two or three dimensions, built from the closed-form flow of one.
+
+The velocity field lives on a grid of boxes that covers the unit box. Its component k is linear
+along the axis k inside every box and interpolated linearly across the other axes, so on any line
+parallel to the axis k it is a continuous piecewise-affine field of one variable: the kind of field
+whose flow has a closed form. It vanishes on the two faces across its axis, so no point leaves.
+
+`box_flow` moves one coordinate at a time. Each sub-step is the exact flow of the field that has
+only that component: it is undone exactly by the same sub-step with the time negated, and the
+determinant of its Jacobian is the derivative of a flow of one variable, which is positive and
+known. The composition is therefore a bijection of the box onto itself with an exact, positive
+Jacobian determinant, for any number of steps and any strength of the field. It is the flow of a
+field that changes along the integration (one component at a time), and with more steps it
+converges, with order 2, to the flow of the whole field.
+
+Unlike `functional.cpa_flow`, where many points share one field and the route of all of them is
+found with a running sum over the cells, here every point has its own field (it depends on its
+other coordinates), so each one walks only through the cells it crosses: `axis_flow` loops as many
+times as cells the farthest-travelling point can enter. A sub-step is four stages of plain tensor
+operations (where the points are, their own cell, one more cell, the last stretch), which
+`compiled=True` runs through `torch.compile`.
+
+The map is continuous with a continuous inverse, and smooth inside the pieces cut by the grid
+lines and their images; across those its first derivatives jump (the determinant does not).
+"""
+import math
+import types
+
+import torch
+from torch import nn
+
+from .basis import nodal_basis, step_basis
+from .functional import _MAX_EXPONENT, _lam, _phi1
+
+__all__ = ["BoxWarp", "axis_flow", "box_flow", "box_velocity", "split_schedule"]
+
+
+class _Read(torch.autograd.Function):
+    """The flattened field at the indices `where` [..., n_points].
+
+    Its backward pass adds the gradient of every point into the few numbers of the field. On the
+    CPU that is slow when neighbouring points add into the same number, as the pixels of an
+    image do: each addition has to wait for the one before. The points are therefore dealt
+    into `_LANES` copies of the field, added up at the end.
+    """
+
+    @staticmethod
+    def forward(ctx, flat, where):
+        ctx.where, ctx.size = where, flat.shape[0]
+        return torch.gather(flat, 0, where.reshape(-1)).reshape(where.shape)
+
+    @staticmethod
+    def backward(ctx, grad):
+        where, size = ctx.where, ctx.size
+        if grad.device.type != "cpu":
+            return grad.new_zeros(size).scatter_add(0, where.reshape(-1), grad.reshape(-1)), None
+        lane = torch.arange(where.shape[-1], device=where.device).remainder_(_LANES).mul_(size)
+        added = grad.new_zeros(_LANES * size).scatter_add(0, (where + lane).reshape(-1), grad.reshape(-1))
+        return added.reshape(_LANES, size).sum(0), None
+
+
+_LANES = 16
+
+
+def _read(flat, where):
+    """Never inside a compiled stage: compiled, its backward pass is several times slower."""
+    return _Read.apply(flat, where)
+
+
+def _locate(x, others, sizes, n):
+    """Where each point is on the grid, for a flow along the axis with coordinate x.
+
+    others, sizes: the other coordinates of the points, each [n_batch, n_points], and the
+        vertices of the grid along them. The field is flattened with the axis of the flow last.
+    Returns
+      index [C, n_batch, n_points or 1]: where the C = 2^(d-1) grid lines around each point's
+          line start in the flattened field;
+      weight [C, n_batch, n_points] (ones [1, 1, 1] in one dimension): the field at the vertex k
+          of a point's line is the sum over C of weight * flat[index + k];
+      c [n_batch, n_points]: the cell of each point along the axis;
+      [2, C, n_batch, n_points]: the indices of the two vertices of that cell on every line.
+    """
+    stride, strides = n + 1, []
+    for m in reversed(sizes):
+        strides.insert(0, stride)
+        stride = stride * m
+    index = (torch.arange(x.shape[0], device=x.device) * stride)[None, :, None]
+    weight = torch.ones(1, 1, 1, dtype=x.dtype, device=x.device)
+    for coordinate, m, stride_j in zip(others, sizes, strides):
+        s = coordinate.clamp(0, 1) * (m - 1)
+        i0 = s.detach().floor().clamp(0, m - 2)
+        w = s - i0
+        low = index + i0.long() * stride_j
+        index = torch.cat([low, low + stride_j])
+        weight = (torch.stack([1 - w, w])[:, None] * weight[None]).flatten(0, 1)
+    c = (x.detach() * n).floor().clamp(0, n - 1).long()
+    low = index + c
+    return index, weight, c, torch.stack([low, low + 1])
+
+
+def _begin(x, time_left, values, weight, c, n):
+    """Inside its own cell: the velocity of each point, and the time to reach the vertex ahead.
+
+    values: the field at the two vertices of the cell on the C lines, [2, C, n_batch, n_points].
+    Returns the stretch each point is on (where it starts, its velocity there, the slope, the
+    cell), the vertex ahead and the direction, the log-derivative and the time left so far, the
+    points that leave their cell, and the vertex at the far end of the cell they enter.
+    """
+    dtype = x.dtype
+    h = 1.0 / n
+    v_lo, v_hi = (values * weight).sum(1).unbind(0)
+    a = (v_hi - v_lo) / h
+    from_lo, from_hi = x - c.to(dtype) / n, x - (c + 1).to(dtype) / n
+    # measured from the nearer vertex: a point on a vertex has exactly the velocity of that vertex
+    v = torch.where(from_lo <= -from_hi, v_lo + a * from_lo, v_hi + a * from_hi)
+    right = v > 0
+    ahead = right.long()
+    step = 2 * ahead - 1
+    k = c + ahead  # the vertex ahead
+    v_ahead = torch.where(right, v_hi, v_lo)
+    dx = torch.where(right, -from_hi, -from_lo)
+    can = (v_ahead * v > 0) & (k > 0) & (k < n)  # it has a velocity, the same way, and a cell beyond
+    vs = torch.where(can, v, 1.0)
+    u = a * dx / vs
+    can = can & (u > -1)
+    tau = dx / vs * _lam(torch.where(can, u, 0.0))
+    moving = can & (tau <= time_left)  # the points that leave their cell
+    x0 = torch.where(moving, k.to(dtype) / n, x)
+    v0 = torch.where(moving, v_ahead, v)
+    cell = torch.where(moving, c + step, c)
+    log_d = torch.where(moving, a * tau, 0.0)
+    time_left = torch.where(moving, time_left - tau, time_left)
+    return x0, v0, a, cell, k, step, log_d, time_left, moving, (k + step).clamp(0, n)
+
+
+def _cross(values, weight, n, k_far, x0, v0, a0, cell, k, step, log_d, time_left, moving):
+    """One more cell: a point that has just entered one crosses it if it has the time.
+
+    values: the field at the vertex `k_far`, the far end of that cell, on the C lines.
+    """
+    dtype = x0.dtype
+    h = 1.0 / n
+    v_far = (values * weight).sum(0)
+    a_in = (v_far - v0) / h * step  # the slope of the cell entered
+    a0 = torch.where(moving, a_in, a0)
+    ok = moving & (v0 * v_far > 0) & (k_far > 0) & (k_far < n)  # the end cells have nothing behind
+    vs = torch.where(ok, v0, 1.0)
+    T = (h / vs).abs() * _lam(torch.where(ok, (v_far - v0) / vs, 0.0))
+    crosses = ok & (T <= time_left)
+    log_d = log_d + torch.where(crosses, a_in * T, 0.0)
+    time_left = torch.where(crosses, time_left - T, time_left)
+    x0 = torch.where(crosses, k_far.to(dtype) / n, x0)
+    v0 = torch.where(crosses, v_far, v0)
+    k = torch.where(crosses, k_far, k)
+    cell = torch.where(crosses, cell + step, cell)
+    return x0, v0, a0, cell, k, log_d, time_left, crosses, (k + step).clamp(0, n)
+
+
+def _end(x, x0, v0, a0, cell, log_d, time_left, n):
+    """The last stretch, in closed form: (where each point ends, its log-derivative)."""
+    dtype = x.dtype
+    # exp() overflows when a point stays in an expanding cell longer than the precision can
+    # hold: it is then closer to a zero of the field than the precision resolves, and the bound
+    # leaves it there
+    y = x0 + v0 * time_left * _phi1((a0 * time_left).clamp(max=_MAX_EXPONENT[dtype]))
+    # a point does not leave the cell in which its time runs out; rounding can, after a strong
+    # contraction towards one of its vertices
+    inside = (x >= 0) & (x <= 1)
+    lo, hi = cell.to(dtype) / n, (cell + 1).to(dtype) / n
+    y = torch.where(inside & (y < lo), lo, y)
+    y = torch.where(inside & (y > hi), hi, y)
+    return y, log_d + a0 * time_left
+
+
+_STAGES = (_locate, _begin, _cross, _end)
+_COMPILED = {}
+
+
+def _stages(compiled, kind=None):
+    """The four stages of a sub-step, or their compiled versions for one kind of input."""
+    if not compiled:
+        return _STAGES
+    if kind not in _COMPILED:
+        # PyTorch compiles a function again for every kind of input it meets, up to a limit, and
+        # then stops compiling it: each kind gets a copy of the stages to itself
+        copies = [types.FunctionType(stage.__code__.replace(), globals(), stage.__name__) for stage in _STAGES]
+        _COMPILED[kind] = tuple(torch.compile(copy) for copy in copies)
+    return _COMPILED[kind]
+
+
+def _cells_ahead(fastest, longest, n):
+    """A bound on the cells a point can enter after its own along an axis with n cells: no
+    point is faster than the fastest vertex, and it takes a whole cell to enter the next one."""
+    cells = fastest * longest * n * (1 + 1e-6)
+    return int(cells) + 1 if cells < n - 1 else n  # the comparison fails for NaN: then all of them
+
+
+def _axis_flow(coords, U, axis, t, rounds, compiled=False):
+    """`axis_flow` on the coordinates as a list, with t [1, 1] or [n_batch, 1] and `rounds` a
+    bound on the cells a point can enter after its own."""
+    x = coords[axis]
+    n = U.shape[axis + 1] - 1
+    others = [coordinate for j, coordinate in enumerate(coords) if j != axis]
+    sizes = [m for j, m in enumerate(U.shape[1:]) if j != axis]
+    back = (t < 0).reshape(-1, *[1] * (U.dim() - 1))  # the flow of v for a time -t is the flow of -v for a time t
+    flat = torch.where(back, -U, U).movedim(axis + 1, -1).reshape(-1)
+    locate, begin, cross, end = _stages(compiled, (x.device.type, x.dtype, len(coords), torch.is_grad_enabled()))
+
+    index, weight, c, where = locate(x, others, sizes, n)
+    x0, v0, a0, cell, k, step, log_d, time_left, moving, k_far = begin(x, t.abs().expand_as(x), _read(flat, where), weight, c, n)
+    # Every round works on all the points. On the CPU it costs nothing to stop as soon as no
+    # point is left crossing cells; on a GPU asking would wait for it, so the bound is run
+    ask = x.device.type == "cpu" and not torch.compiler.is_compiling()
+    for _ in range(rounds):
+        if ask and not bool(moving.any()):
+            break
+        x0, v0, a0, cell, k, log_d, time_left, moving, k_far = cross(_read(flat, index + k_far), weight, n, k_far, x0, v0, a0, cell, k, step, log_d, time_left, moving)
+    return end(x, x0, v0, a0, cell, log_d, time_left, n)
+
+
+def _as_time(t, like, n_batch):
+    t = torch.as_tensor(t, dtype=like.dtype, device=like.device)
+    return t.reshape(-1, 1) if t.numel() in (1, n_batch) else t
+
+
+def axis_flow(points, U, axis, t=1.0, compiled=False):
+    """Exact flow, for a time t, of the field whose only component is U along `axis`.
+
+    points: [n_batch, n_points, d], in the unit box.
+    U: [n_batch, n_0 + 1, ..., n_{d-1} + 1], the component at the vertices of the grid, indexed
+        in the order of the coordinates. It must vanish on the two faces across `axis`.
+    t: a number, or one time per batch element; negative times give the inverse.
+    Returns (the coordinate `axis` of the image [n_batch, n_points], the logarithm of its
+    derivative with respect to that coordinate [n_batch, n_points]); the other coordinates do
+    not change. Differentiable in points, U and t. `compiled`: see `box_flow`.
+    """
+    t = _as_time(t, points, points.shape[0])
+    fastest, longest = torch.stack([U.detach().abs().amax(), t.detach().abs().amax()]).tolist()
+    rounds = _cells_ahead(fastest, longest, U.shape[axis + 1] - 1)
+    return _axis_flow(list(points.unbind(-1)), U, axis, t, rounds, compiled)
+
+
+def split_schedule(n_dims, n_steps):
+    """[(axis, fraction of the time), ...] of `n_steps` symmetric steps over `n_dims` axes: half a
+    step along every axis but the last, a whole one along the last, and the halves again in
+    reverse order. Neighbouring sub-steps along the same axis are merged, which is exact."""
+    half = [(k, 0.5 / n_steps) for k in range(n_dims - 1)]
+    merged = []
+    for k, fraction in (half + [(n_dims - 1, 1.0 / n_steps)] + half[::-1]) * n_steps:
+        if merged and merged[-1][0] == k:
+            merged[-1] = (k, merged[-1][1] + fraction)
+        else:
+            merged.append((k, fraction))
+    return merged
+
+
+def box_flow(points, fields, t=1.0, n_steps=1, compiled=False):
+    """The points after `n_steps` symmetric steps, one coordinate at a time, along the field.
+
+    points: [n_batch, n_points, d], in the unit box.
+    fields: the d components of the velocity at the vertices, each [n_batch, n_0 + 1, ...,
+        n_{d-1} + 1]; the component k must vanish on the two faces across the axis k.
+    t: a number, or one time per batch element. box_flow(., t=-s) is the exact inverse of
+        box_flow(., t=s) for the same n_steps.
+    compiled: run every stage of a sub-step through `torch.compile`, which fuses its operations:
+        several times faster after a first call that takes seconds (see `BoxWarp`).
+    Returns (image [n_batch, n_points, d], log of the determinant of its Jacobian [n_batch,
+    n_points]).
+    """
+    coords = list(points.unbind(-1))
+    t = _as_time(t, points, points.shape[0])
+    log_det = torch.zeros_like(coords[0])
+    *fastest, longest = torch.stack([U.detach().abs().amax() for U in fields] + [t.detach().abs().amax()]).tolist()
+    for axis, fraction in split_schedule(len(fields), n_steps):
+        rounds = _cells_ahead(fastest[axis], longest * fraction, fields[axis].shape[axis + 1] - 1)
+        coords[axis], log_d = _axis_flow(coords, fields[axis], axis, t * fraction, rounds, compiled)
+        log_det = log_det + log_d
+    return torch.stack(coords, -1), log_det
+
+
+def box_velocity(points, fields):
+    """The whole field at the points [n_batch, n_points, d]: [n_batch, n_points, d]."""
+    coords = list(points.unbind(-1))
+    out = []
+    for axis, U in enumerate(fields):
+        n = U.shape[axis + 1] - 1
+        x = coords[axis].clamp(0, 1)
+        others = [coordinate for j, coordinate in enumerate(coords) if j != axis]
+        _, weight, c, where = _locate(x, others, [m for j, m in enumerate(U.shape[1:]) if j != axis], n)
+        v_lo, v_hi = (_read(U.movedim(axis + 1, -1).reshape(-1), where) * weight).sum(1).unbind(0)
+        w = x * n - c
+        out.append((1 - w) * v_lo + w * v_hi)
+    return torch.stack(out, -1)
+
+
+class BoxWarp(nn.Module):
+    """Bijections of a box in d dimensions onto itself, with exact inverse and Jacobian
+    determinant: the flow of a velocity field given on a grid, integrated one coordinate at a
+    time, each one in closed form (see the module `diffwarp.box`).
+
+    n_cells: the cells of the grid along each axis, such as (16, 16) or (8, 8, 8). Each is at
+        least 2.
+    n_steps: symmetric steps of the splitting. Any number gives a bijection with an exact
+        inverse; more of them bring it closer to the flow of the whole field (the error falls by
+        4 when they double) and cost proportionally more. The calls can override it.
+    basis: what the parameters are along the axis of each component. "step" (the default, as in
+        `CPAWarp`): steps of the component at the interior vertices of its axis, each pushing
+        everything on one side of a vertex one way. "nodal": the values at the vertices.
+        Across the other axes the parameters are values at the vertices in both cases.
+    domain: ((lo, hi), ...) along each axis; the unit box by default. Velocities are in units of
+        the side of the box.
+    compiled: run the stages of the map through `torch.compile`. The same map to rounding,
+        several times faster, after a first call that takes seconds (and again when the kind of
+        input changes: device, precision, with or without gradients, number of dimensions).
+        Gradients of gradients are then not available.
+
+    theta is [..., n_params], one row per map; points are [..., n_points, d] with the same
+    leading dimensions, or [n_points, d], shared by all the maps. The coordinate k of a point
+    runs along the axis k: for an image [.., H, W] the first coordinate is the row.
+    """
+
+    def __init__(self, n_cells, n_steps=1, basis="step", domain=None, validate=True, compiled=False):
+        super().__init__()
+        n_cells = (n_cells,) if isinstance(n_cells, int) else tuple(int(n) for n in n_cells)
+        if not n_cells or any(n < 2 for n in n_cells):
+            raise ValueError("n_cells must be the cells along each axis, at least 2 each, got %s" % (n_cells,))
+        if basis not in ("step", "nodal"):
+            raise ValueError("basis must be 'step' or 'nodal', got %r" % (basis,))
+        if isinstance(n_steps, bool) or not isinstance(n_steps, int) or n_steps < 1:
+            raise ValueError("n_steps must be a number of steps, at least 1, got %r" % (n_steps,))
+        domain = tuple((0.0, 1.0) for _ in n_cells) if domain is None else tuple((float(lo), float(hi)) for lo, hi in domain)
+        if len(domain) != len(n_cells) or not all(hi > lo for lo, hi in domain):
+            raise ValueError("domain must be ((lo, hi), ...) with hi > lo along each of the %d axes, got %s" % (len(n_cells), domain))
+        self.n_cells, self.n_dims, self.n_steps, self.basis, self.domain = n_cells, len(n_cells), n_steps, basis, domain
+        self.validate, self.compiled = bool(validate), bool(compiled)
+        # the free numbers of the component k: the interior vertices of its axis, all those of the others
+        self._shapes = [tuple(n - 1 if j == k else n + 1 for j, n in enumerate(n_cells)) for k in range(self.n_dims)]
+        self.n_params = sum(math.prod(shape) for shape in self._shapes)
+
+    def extra_repr(self):
+        text = "n_cells=%s, n_params=%d, n_steps=%d, basis=%s, domain=%s" % (self.n_cells, self.n_params, self.n_steps, self.basis, self.domain)
+        return text + ", compiled=True" * self.compiled
+
+    def identity_params(self, n_batch=1, dtype=torch.float32, device=None):
+        """Parameters of the identity map: zeros. `n_batch` can be a tuple of leading dimensions."""
+        lead = (n_batch,) if isinstance(n_batch, int) else tuple(n_batch)
+        return torch.zeros(*lead, self.n_params, dtype=dtype, device=device)
+
+    def grid(self, size, dtype=torch.float32, device=None):
+        """The points of a regular grid with `size` points along each axis, ends included:
+        [prod(size), d], the first axis the slowest, as the pixels of an image are stored."""
+        if len(size) != self.n_dims:
+            raise ValueError("size must have %d numbers, got %s" % (self.n_dims, tuple(size)))
+        axes = [torch.linspace(lo, hi, n, dtype=dtype, device=device) for (lo, hi), n in zip(self.domain, size)]
+        return torch.stack(torch.meshgrid(*axes, indexing="ij"), -1).reshape(-1, self.n_dims)
+
+    def fields(self, theta):
+        """The field of each row of parameters: its d components at the vertices of the grid,
+        each [..., n_0 + 1, ..., n_{d-1} + 1]."""
+        lead = theta.shape[:-1]
+        make = step_basis if self.basis == "step" else nodal_basis
+        out = []
+        for k, (piece, shape) in enumerate(zip(theta.split([math.prod(s) for s in self._shapes], -1), self._shapes)):
+            along = make(self.n_cells[k], True, dtype=theta.dtype).to(theta.device)  # [n_k + 1, n_k - 1]
+            free = piece.reshape(*lead, *shape).movedim(len(lead) + k, -1)
+            out.append((free @ along.T).movedim(-1, len(lead) + k))
+        return out
+
+    def velocity(self, points, theta):
+        """The velocity at the points, [..., n_points, d]."""
+        unit, fields, lead = self._prepare(points, theta)
+        return box_velocity(unit, fields).reshape(*lead, -1, self.n_dims)
+
+    def forward(self, points, theta, t=1.0, n_steps=None):
+        """The images of the points. t is a number, or a tensor with one time per map."""
+        return self._call(points, theta, t, n_steps)[0]
+
+    def forward_with_log_determinant(self, points, theta, t=1.0, n_steps=None):
+        """(images, log of the determinant of the Jacobian at each point [..., n_points]),
+        the second one exact: the sum of the log-derivatives of the flows of one variable."""
+        return self._call(points, theta, t, n_steps)
+
+    def inverse(self, points, theta, t=1.0, n_steps=None):
+        """The points whose images are `points`: the same sub-steps backwards, each undone exactly."""
+        return self._call(points, theta, t.neg() if torch.is_tensor(t) else -t, n_steps)[0]
+
+    def inverse_with_log_determinant(self, points, theta, t=1.0, n_steps=None):
+        """(preimages, log of the determinant of the Jacobian of the inverse)."""
+        return self._call(points, theta, t.neg() if torch.is_tensor(t) else -t, n_steps)
+
+    def warp_image(self, image, theta, t=1.0, n_steps=None, size=None, mode="bilinear"):
+        """Images read at the warped positions: out(p) = image(w(p)).
+
+        image: [n_batch, channels, H, W] or [n_batch, channels, D, H, W], covering the domain
+            with its first and last samples on the faces.
+        theta: [n_batch, n_params], one map per image.
+        size: of the output; by default that of the input.
+        """
+        spatial = tuple(image.shape[2:])
+        if len(spatial) != self.n_dims or self.n_dims not in (2, 3):
+            raise ValueError("image must be [n_batch, channels] + %d sizes (2 or 3), got %s" % (self.n_dims, tuple(image.shape)))
+        size = spatial if size is None else tuple(size)
+        y = self.forward(self.grid(size, image.dtype, image.device), theta, t, n_steps)
+        lo = y.new_tensor([lo for lo, _ in self.domain])
+        side = y.new_tensor([hi - lo for lo, hi in self.domain])
+        where = (2 * (y - lo) / side - 1).flip(-1).reshape(image.shape[0], *size, self.n_dims)  # the last axis first
+        return torch.nn.functional.grid_sample(image, where, mode=mode, padding_mode="border", align_corners=True)
+
+    def _call(self, points, theta, t, n_steps):
+        unit, fields, lead = self._prepare(points, theta, t, n_steps)
+        if torch.is_tensor(t) and t.numel() > 1:
+            t = t.expand(*lead, 1).reshape(-1, 1) if t.dim() == len(lead) + 1 else t.expand(lead).reshape(-1, 1)
+        y, log_det = box_flow(unit, fields, t, self.n_steps if n_steps is None else n_steps, self.compiled)
+        lo = y.new_tensor([lo for lo, _ in self.domain])
+        side = y.new_tensor([hi - lo for lo, hi in self.domain])
+        return (lo + y * side).reshape(*lead, -1, self.n_dims), log_det.reshape(*lead, -1)
+
+    def _prepare(self, points, theta, t=1.0, n_steps=None):
+        """(points in the unit box [n, n_points, d], fields [n, ...], leading dimensions)."""
+        if self.validate:
+            self._check(points, theta, t, n_steps)
+        lead = theta.shape[:-1]
+        n = math.prod(lead)
+        lo = points.new_tensor([lo for lo, _ in self.domain])
+        side = points.new_tensor([hi - lo for lo, hi in self.domain])
+        unit = (points - lo) / side
+        unit = unit.expand(n, -1, -1) if unit.dim() == 2 else unit.expand(*lead, -1, -1).reshape(n, -1, self.n_dims)
+        fields = [U.reshape(n, *U.shape[len(lead) :]) for U in self.fields(theta)]
+        return unit, fields, lead
+
+    def _check(self, points, theta, t, n_steps):
+        if not (torch.is_tensor(points) and torch.is_tensor(theta)):
+            raise TypeError("points and theta must be tensors")
+        if theta.dtype not in (torch.float32, torch.float64) or points.dtype != theta.dtype:
+            raise TypeError("points and theta must both be float32 or both float64, got %s and %s" % (points.dtype, theta.dtype))
+        if points.device != theta.device:
+            raise ValueError("points (%s) and theta (%s) must be on the same device" % (points.device, theta.device))
+        if theta.dim() < 2 or theta.shape[-1] != self.n_params:
+            raise ValueError("theta must be [n_batch, ..., %d], got %s" % (self.n_params, tuple(theta.shape)))
+        lead = tuple(theta.shape[:-1])
+        fits = points.dim() == 2 or (points.dim() == theta.dim() + 1 and all(n in (1, m) for n, m in zip(points.shape[:-2], lead)))
+        if points.dim() < 2 or points.shape[-1] != self.n_dims or not fits:
+            raise ValueError("points must be [n_points, %d] or %s + [n_points, %d], got %s" % (self.n_dims, list(lead), self.n_dims, tuple(points.shape)))
+        if not (torch.isfinite(points).all() and torch.isfinite(theta).all()):
+            raise ValueError("points and theta must be finite")
+        lo = points.new_tensor([lo for lo, _ in self.domain])
+        hi = points.new_tensor([hi for _, hi in self.domain])
+        if not ((points >= lo) & (points <= hi)).all():
+            raise ValueError("points must be in the box %s" % (self.domain,))
+        if n_steps is not None and (isinstance(n_steps, bool) or not isinstance(n_steps, int) or n_steps < 1):
+            raise ValueError("n_steps must be a number of steps, at least 1, got %r" % (n_steps,))
+        if torch.is_tensor(t):
+            shape = t.shape[:-1] if t.dim() == len(lead) + 1 and t.shape[-1] == 1 else t.shape
+            try:
+                fits = t.numel() == 1 or torch.broadcast_shapes(shape, lead) == lead
+            except RuntimeError:
+                fits = False
+            if not fits:
+                raise ValueError("t must be a number or have one value per map, %s, got %s" % (list(lead), tuple(t.shape)))
+            if not torch.isfinite(t).all():
+                raise ValueError("t must be finite")
+        elif not math.isfinite(t):
+            raise ValueError("t must be finite")

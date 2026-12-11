@@ -1,0 +1,8 @@
+torch 2.15.0; forward, milliseconds, float32, 2 steps
+pixels       cells    velocity   Metal   BoxWarp  compiled scal. and sq.   Metal against BoxWarp, and its round trip, in pixels
+256x256      8x8          0.15    0.24      7.00      3.86          0.39   5e-05, 5e-05
+256x256      8x8          1.00    0.26     10.49      4.03          0.35   1e-04, 8e-04
+512x512      16x16        0.15    0.34     11.06      5.27          0.60   9e-05, 9e-05
+512x512      16x16        1.00    0.33     22.47      8.91          0.59   1e-03, 9e-03
+2048x2048    16x16        0.15    3.02    174.44     48.13         11.08   4e-04, 4e-04
+2048x2048    16x16        1.00    3.53    417.00    116.48         11.04   5e-03, 4e-02
