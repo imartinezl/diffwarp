@@ -108,8 +108,10 @@ def test_warp_signal_with_one_map_per_channel(family):
     signal = torch.sin(5 * warp.grid(80, torch.float64)) * t64([1.0, 2.0, 3.0])[:, None] * torch.ones(2, 1, 1, dtype=torch.float64)
     warped = warp.warp_signal(signal, params, n_points=40)
     assert warped.shape == (2, 3, 40)
+    # To rounding, not to the bit: on Linux the kernels that PyTorch picks for a batch of 6 maps
+    # and for one of 2 differ in the last digit of the spline (seen at 4e-15 relative).
     for c in range(3):
-        np.testing.assert_array_equal(warped[:, c].numpy(), warp.warp_signal(signal[:, c], params[:, c], n_points=40).numpy())
+        np.testing.assert_allclose(warped[:, c].numpy(), warp.warp_signal(signal[:, c], params[:, c], n_points=40).numpy(), rtol=1e-13, atol=1e-15)
 
 
 # ---------------------------------------------------------------- composition

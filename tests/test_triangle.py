@@ -102,11 +102,11 @@ def test_velocity_is_the_field(cells):
     # in between, the interpolation
     points = random_points(300)
     torch.testing.assert_close(warp.velocity(points, theta)[0], torch.tensor(field(warp, theta)(points[0].numpy())), rtol=0, atol=1e-13)
-    # nothing goes through the sides (to rounding: the flow itself keeps the points on them)
+    # nothing goes through the sides (to rounding, 1.1e-15 on Linux: the flow itself keeps the points on them)
     s = torch.linspace(0, 1, 41, dtype=D)
     for side in (0.0, 1.0):
-        assert warp.velocity(torch.stack([torch.full_like(s, side), s], -1), theta)[..., 0].abs().max() < 1e-15
-        assert warp.velocity(torch.stack([s, torch.full_like(s, side)], -1), theta)[..., 1].abs().max() < 1e-15
+        assert warp.velocity(torch.stack([torch.full_like(s, side), s], -1), theta)[..., 0].abs().max() < 1e-14
+        assert warp.velocity(torch.stack([s, torch.full_like(s, side)], -1), theta)[..., 1].abs().max() < 1e-14
 
 
 def test_the_parameters_are_the_free_velocities():
