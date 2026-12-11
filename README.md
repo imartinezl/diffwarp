@@ -300,6 +300,25 @@ stronger, where its round trip is up to 0.04 pixels (it uses `log(1 + u)` and `e
 where the library uses `log1p` and `expm1`). With a kernel of its own, and the gradients
 written by hand that it would need, the map would be faster than scaling and squaring.
 
+The backward kernel was not written (the author declined it on 9 December 2026). How it would
+go, derived and neither implemented nor checked: the adjoint of a sub-step needs only the
+number of cells that each point crossed and the vertex velocities again, and the sum into the
+field can be left to PyTorch, from a window of vertex gradients per point.
+
+What was tried to make `BoxWarp` faster and did not work, so that nobody tries it again:
+
+- Compiling the whole flow as one graph. On the Apple GPU it fails, because Metal allows 31
+  buffers per kernel; on the CPU it compiles again whenever the number of rounds changes.
+- `flat[idx]` and a gather inside a compiled stage. Their backward pass is slow, which is why
+  `torch.gather` stays outside the compiled stages and the sum into the field is dealt into 16
+  lanes on the CPU.
+- One compiled function for every kind of input. It reaches PyTorch's limit of 8 recompilations
+  across devices, precisions and dimensions, which is why there is a copy of the stages per
+  kind of input.
+- Compacting the points that are still moving. It is 3 times slower on the Apple GPU.
+
+Not tried: an NVIDIA GPU (`torch.compile` there, or a kernel), real images, fitting in 3D.
+
 What it does not say: one kind of image and of deformation, three images, one image size, plain
 Adam with a learning rate per method chosen on a fourth image, no multiresolution and no
 comparison with a registration library. It is not a registration benchmark.
@@ -491,6 +510,14 @@ from diffwarp import CPAWarp, nodal_basis
 
 warp = CPAWarp(n_cells=17, basis=nodal_basis(17))   # the same warps as CPAWarp(17), other parameters
 ```
+
+The saved output (`benchmarks/results/recovery_study.txt`) has two more sets of parameters for
+the flow, both of sines, which act everywhere: plain sines are recovered in 44 % of the mild
+targets and 6 % of the medium ones, and sines divided by their frequency in 84 % and 50 %. That
+is between the vertex velocities (56 % and 16 %) and the steps (100 % and 81 %). Two things
+come from the working notes of 8 December 2026 and have no saved output: the ordering of the
+table held on a second seed, and in the first comparison of families (16 targets) a sine basis
+took the flow from 56 % to 75 % on the mild targets, with the spline at 94 %.
 
 The study has the same limits as the recovery test above; in particular, it says nothing about
 parameters that a network predicts.
