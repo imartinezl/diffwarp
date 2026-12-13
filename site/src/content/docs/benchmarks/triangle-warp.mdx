@@ -1,0 +1,52 @@
+---
+title: "TriangleWarp against fixed steps"
+description: "The flow with no steps against the same field integrated in steps: error, round trip and time."
+---
+
+import Chart from '../../../components/Chart.astro';
+
+`TriangleWarp` is the flow of its velocity field, to the rounding of the computer, with no number of steps to choose: it follows each point from triangle to triangle ([Two dimensions](../../learn/two-dimensions/) shows it). This page compares it with two ways of integrating the same field in steps:
+
+- **Fixed steps.** The time is cut in equal steps, and in each one a point moves with the flow of the triangle that it starts the step in, as if it did not leave it. This is the scheme of libcpab and FG-CPAB, written here with the tensors of this library.
+- **Scaling and squaring**, which samples the field at the pixels.
+
+`BoxWarp` is also timed. It is another map, there for its cost.
+
+```bash
+python benchmarks/bench_triangle.py mps
+```
+
+One run, of 9 December 2026, on an Apple Silicon laptop with 6 CPU threads and PyTorch 2.15. A pixel moves 14 pixels on average with the weaker field (largest velocity 0.1) and 39 with the stronger (0.3), in an image of 512 × 512.
+
+## The error of the steps
+
+<Chart name="triangle-steps" />
+
+In float64 the rounding is out of the way, and what is left is the error of the method. The error of the fixed steps falls by about four when the steps double: with 10, 50, 200 and 1,000 steps a pixel is off by at most 0.17, 0.007, 0.0005 and 0.00002 pixels with the weaker field, and by 6.2, 0.25, 0.011 and 0.0006 with the stronger.
+
+`TriangleWarp` has no such error. A round trip ends within 10⁻¹² pixels of where it started, and two stretches of time agree with the whole within 5 × 10⁻¹³.
+
+<Chart name="triangle-float32" />
+
+In float32, more steps stop helping. Every step rounds, so 200 steps are worse on average than 50 with the weaker field. And the steps do not undo themselves: with 50 of them, a pixel comes back between two hundredths of a pixel and a pixel away from where it started.
+
+## Time
+
+<Chart name="triangle-times" />
+
+- On the CPU, `TriangleWarp` costs what 75 to 150 fixed steps cost forward, and what 40 to 100 cost with the gradient. The search for the times at which a point crosses an edge is not differentiated, so the gradient adds less than a third to its time, and it doubles that of the steps.
+- It is the slowest map here. On the CPU it takes 3 to 4 times what `BoxWarp` takes, and 13 to 28 times what scaling and squaring takes.
+- On the Apple GPU it gains less than a factor of two, and 50 fixed steps are 4 to 10 times faster there. The points are followed in rounds, and the number of rounds is that of the point that crosses the most triangles.
+- Its time grows with the triangles crossed: a point crosses 2.6 of them with the weaker field, 5.7 with the stronger and 4.0 with the finer mesh.
+
+## What it says and what it does not
+
+**What it says.** The flow with no steps is within reach: it costs what 75 to 150 fixed steps cost on the CPU, and it is right to the rounding where 50 steps are off by 0.015 to 0.5 pixels. Its inverse is as exact as the map.
+
+**What it does not say.**
+
+- Nothing has been fitted with it, so whether the exactness changes a result is not known. With `BoxWarp` [it did not](../box-warp/).
+- The fields are of one kind, smooth and drawn at random.
+- The fixed steps are the tensors of this library and not the code of libcpab or FG-CPAB, so their times are not those.
+- The run shared the machine with other jobs. An earlier run under a heavier load gave other times, so the ratios between rows are good to a factor of one and a half, and not better.
+- `TriangleWarp` has no compiled version, and it has not been timed on an NVIDIA GPU.

@@ -1,0 +1,63 @@
+---
+title: "BoxWarp against scaling and squaring"
+description: "Speed, round-trip error and the recovery of a known deformation of an image."
+---
+
+import Chart from '../../../components/Chart.astro';
+
+`BoxWarp` moves the points of a square or a box one coordinate at a time, each with the closed-form flow of one dimension ([Two dimensions](../../learn/two-dimensions/) shows how). This page compares it with the usual way of integrating a velocity field on the pixels of an image, scaling and squaring: the field is divided by 2⁷, which gives a map that moves every pixel very little, and that map is composed with itself 7 times, each time doubling the time that it covers. Its inverse is scaling and squaring of the opposite field.
+
+```bash
+python benchmarks/bench_box.py mps large compile
+python benchmarks/fit_box.py
+python benchmarks/metal_box.py
+```
+
+The runs are of 8 December 2026, on an Apple Silicon laptop with 6 CPU threads and PyTorch 2.15, in float32 and with `n_steps=2`.
+
+## Time
+
+<Chart name="box-times" />
+
+As plain tensor operations, `BoxWarp` is 2 to 13 times slower than scaling and squaring on the CPU, and 14 to 19 times on the Apple GPU. A sub-step is a few hundred tensor operations, each a pass over all the points, and that is where the time goes.
+
+`compiled=True` fuses those operations into a few loops with `torch.compile`. Compiled, `BoxWarp` is between twice as slow (256 × 256) and on a par (the volumes) on the CPU, and 7 to 16 times slower on the Apple GPU. The first calls compile, 5 to 30 seconds for each kind of input.
+
+## Round trip
+
+<Chart name="box-round-trip" />
+
+After the map and its inverse, a pixel of the 256 × 256 image is back within 0.0001 pixels with `BoxWarp`. That is the rounding of float32: in float64 it is 10⁻¹³. It hardly changes with the strength of the field.
+
+Scaling and squaring comes back within 0.02, 0.14 and 1.2 pixels when the largest velocity is 0.05, 0.15 and 0.4 sides of the box per unit of time, and float64 does not change that: it is the error of the method and not of the rounding.
+
+## Recovering a known deformation
+
+`fit_box.py` takes an image of 128 × 128 and a deformed copy, and recovers the deformation by Adam from the identity. The deformation is the flow of a few sines, which none of the methods can represent exactly. The distance to the true map is a mean over the pixels, and before fitting it is 1.7 and 4.3 pixels.
+
+<Chart name="box-fit" />
+
+Three kinds of method are fitted: `BoxWarp`; the same field of few parameters, integrated by scaling and squaring; and a velocity for every pixel, also by scaling and squaring, with a penalty on its differences.
+
+- The map is recovered as well with `BoxWarp` as with scaling and squaring of the same field, and both do better than a velocity per pixel. So the accuracy comes from the field with few parameters, and not from how it is integrated.
+- What `BoxWarp` adds is the inverse, exact instead of to a tenth of a pixel (the second view of the chart), and a determinant that is known and positive. Without a penalty, the velocity per pixel folds 3 to 6 % of the pixels.
+- The two bases, steps and vertex velocities, do about as well as each other.
+- It pays for them in time: 18 ms per iteration on the CPU, against 5.7 for the same field with scaling and squaring.
+
+## A kernel written by hand
+
+The map itself is not what is slow. `benchmarks/metal_box.py` is a prototype of a sub-step in two dimensions as one kernel written by hand for the Apple GPU, in which every point walks through its cells in a loop of its own.
+
+<Chart name="box-kernel" />
+
+Forward, the kernel is faster than scaling and squaring: 0.24 against 0.39 ms for 256 × 256 pixels, and it agrees with the library to 0.0004 pixels on that field. But the prototype has no backward pass, so nothing can be trained with it, and it is not part of the library.
+
+## What it says and what it does not
+
+**What it says.** `BoxWarp` recovers a deformation as well as scaling and squaring of the same field. It adds an exact inverse and a positive determinant, and it pays for them in time: several times slower as tensor operations, and between twice as slow and on a par when compiled on the CPU.
+
+**What it does not say.**
+
+- The fit uses one kind of image and of deformation, three images, one image size, plain Adam with a learning rate per method chosen on a fourth image, no multiresolution and no comparison with a registration library. It is not a registration benchmark.
+- The timing run shared the CPU with other jobs. On the idle machine, scaling and squaring took a fifth less for 512 × 512, so the rows are to be compared with each other, and not with other pages.
+- Not tried: an NVIDIA GPU, real images, fitting in three dimensions.

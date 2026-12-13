@@ -1,0 +1,2206 @@
+{
+ "charts": {
+  "families-cost": {
+   "form": "rows",
+   "title": "Time of one evaluation",
+   "series": [
+    {
+     "name": "forward",
+     "color": "o1"
+    },
+    {
+     "name": "forward and backward",
+     "color": "o3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Maps × points",
+     "options": [
+      "32 × 1,000",
+      "1,024 × 500",
+      "16 × 20,000"
+     ]
+    }
+   ],
+   "rows": [
+    "CPA flow, closed form",
+    "piecewise linear",
+    "rational-quadratic spline",
+    "CPA flow, Runge-Kutta 4, 50 steps",
+    "CPA flow, Euler, 50 steps"
+   ],
+   "unit": "ms",
+   "scale": "log",
+   "source": [
+    "benchmarks/results/compare_families.json"
+   ],
+   "subtitle": "16 parameters in every family, float32, on the CPU. The axis is logarithmic.",
+   "views": [
+    {
+     "key": [
+      0
+     ],
+     "values": [
+      [
+       1.12177,
+       0.319101,
+       0.518528,
+       39.0903,
+       9.30599
+      ],
+      [
+       2.35271,
+       0.52886,
+       1.08348,
+       75.1247,
+       16.4773
+      ]
+     ]
+    },
+    {
+     "key": [
+      1
+     ],
+     "values": [
+      [
+       8.41866,
+       1.94738,
+       3.40802,
+       224.19,
+       53.6895
+      ],
+      [
+       15.725,
+       2.67727,
+       7.65866,
+       602.657,
+       111.513
+      ]
+     ]
+    },
+    {
+     "key": [
+      2
+     ],
+     "values": [
+      [
+       6.34223,
+       1.41955,
+       2.20016,
+       176.151,
+       44.5059
+      ],
+      [
+       12.2443,
+       2.32605,
+       6.12355,
+       445.652,
+       84.381
+      ]
+     ]
+    }
+   ]
+  },
+  "families-inverse": {
+   "form": "rows",
+   "title": "How far the inverse is from undoing the map",
+   "series": [
+    {
+     "name": "warps that stretch up to e",
+     "color": "o1"
+    },
+    {
+     "name": "up to e³",
+     "color": "o2"
+    },
+    {
+     "name": "up to e⁶",
+     "color": "o3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Numbers",
+     "options": [
+      "float64",
+      "float32"
+     ]
+    }
+   ],
+   "rows": [
+    "CPA flow, closed form",
+    "piecewise linear",
+    "rational-quadratic spline",
+    "CPA flow, Runge-Kutta 4, 50 steps",
+    "CPA flow, Euler, 50 steps"
+   ],
+   "unit": "",
+   "scale": "log",
+   "source": [
+    "benchmarks/results/compare_families.json"
+   ],
+   "subtitle": "The largest distance between a point and where the map and its inverse leave it, in lengths of the interval. The axis is logarithmic.",
+   "views": [
+    {
+     "key": [
+      0
+     ],
+     "values": [
+      [
+       3.33067e-16,
+       2.22045e-16,
+       3.88578e-16,
+       6.4309e-08,
+       0.00277937
+      ],
+      [
+       4.88498e-15,
+       4.44089e-15,
+       1.06581e-14,
+       3.46597e-06,
+       0.0227644
+      ],
+      [
+       3.64886e-12,
+       1.85074e-13,
+       9.12787e-12,
+       7.04538e-05,
+       0.132277
+      ]
+     ]
+    },
+    {
+     "key": [
+      1
+     ],
+     "values": [
+      [
+       1.19209e-07,
+       1.19209e-07,
+       2.08616e-07,
+       9.53674e-07,
+       0.00277933
+      ],
+      [
+       1.72853e-06,
+       2.38419e-06,
+       5.75185e-06,
+       6.3777e-06,
+       0.0227671
+      ],
+      [
+       0.00158302,
+       8.65459e-05,
+       0.0050931,
+       0.00600037,
+       0.132294
+      ]
+     ]
+    }
+   ]
+  },
+  "families-fit": {
+   "form": "lines",
+   "title": "How close each family gets to a warp that belongs to none",
+   "series": [
+    {
+     "name": "CPA flow, closed form",
+     "color": "c1"
+    },
+    {
+     "name": "piecewise linear",
+     "color": "c2"
+    },
+    {
+     "name": "rational-quadratic spline",
+     "color": "c3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Targets",
+     "options": [
+      "smooth, mild",
+      "smooth, medium",
+      "smooth, strong",
+      "with corners"
+     ]
+    }
+   ],
+   "x": {
+    "name": "parameters",
+    "values": [
+     7,
+     16,
+     31
+    ],
+    "scale": "log"
+   },
+   "unit": "",
+   "scale": "log",
+   "source": [
+    "benchmarks/results/compare_families.json"
+   ],
+   "subtitle": "The largest error of the best fit, median of 16 targets, in lengths of the interval. Both axes are logarithmic.",
+   "views": [
+    {
+     "key": [
+      0
+     ],
+     "values": [
+      [
+       0.00545174,
+       0.00101696,
+       0.000276386
+      ],
+      [
+       0.0069015,
+       0.00186719,
+       0.000453683
+      ],
+      [
+       0.00936283,
+       0.000883648,
+       0.000102148
+      ]
+     ]
+    },
+    {
+     "key": [
+      1
+     ],
+     "values": [
+      [
+       0.00943953,
+       0.00200439,
+       0.000544753
+      ],
+      [
+       0.0156392,
+       0.00409367,
+       0.000949838
+      ],
+      [
+       0.0197186,
+       0.00144404,
+       0.000215816
+      ]
+     ]
+    },
+    {
+     "key": [
+      2
+     ],
+     "values": [
+      [
+       0.0161862,
+       0.00413828,
+       0.00281214
+      ],
+      [
+       0.0308789,
+       0.00955768,
+       0.00223502
+      ],
+      [
+       0.0374312,
+       0.00237976,
+       0.000762544
+      ]
+     ]
+    },
+    {
+     "key": [
+      3
+     ],
+     "values": [
+      [
+       0.0207516,
+       0.00870312,
+       0.00480465
+      ],
+      [
+       0.0432731,
+       0.0167778,
+       0.00700147
+      ],
+      [
+       0.0305882,
+       0.00824646,
+       0.00319148
+      ]
+     ]
+    }
+   ]
+  },
+  "families-recovery": {
+   "form": "rows",
+   "title": "Warps recovered by gradient descent",
+   "series": [
+    {
+     "name": "CPA flow, steps (the default)",
+     "color": "c1"
+    },
+    {
+     "name": "piecewise linear",
+     "color": "c2"
+    },
+    {
+     "name": "rational-quadratic spline",
+     "color": "c3"
+    },
+    {
+     "name": "CPA flow, vertex velocities",
+     "color": "c4"
+    }
+   ],
+   "switches": [],
+   "rows": [
+    "smooth, mild targets",
+    "smooth, medium targets",
+    "smooth, strong targets",
+    "targets with corners"
+   ],
+   "unit": "%",
+   "scale": "linear",
+   "max": 100,
+   "source": [
+    "benchmarks/results/compare_families.json"
+   ],
+   "subtitle": "Share of 16 targets found from a signal and its warped copy, by Adam from the identity, with 16 parameters. One target is 6 %.",
+   "views": [
+    {
+     "key": [],
+     "values": [
+      [
+       100.0,
+       75.0,
+       18.75,
+       43.75
+      ],
+      [
+       93.75,
+       62.5,
+       12.5,
+       12.5
+      ],
+      [
+       93.75,
+       75.0,
+       31.25,
+       31.25
+      ],
+      [
+       56.25,
+       18.75,
+       6.25,
+       6.25
+      ]
+     ]
+    }
+   ]
+  },
+  "recovery-parameters": {
+   "form": "rows",
+   "title": "The same maps, optimised in other coordinates",
+   "series": [
+    {
+     "name": "mild targets",
+     "color": "o1"
+    },
+    {
+     "name": "medium targets",
+     "color": "o3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Measure",
+     "options": [
+      "recovered",
+      "first step: cosine with the true displacement"
+     ]
+    }
+   ],
+   "rows": [
+    "flow, vertex velocities · each acts locally",
+    "piecewise linear, values at the knots · locally",
+    "flow, sines · everywhere",
+    "flow, sines divided by their frequency · everywhere",
+    "flow, steps (the default) · to one side",
+    "piecewise linear, logits · to one side",
+    "spline, logits · to one side"
+   ],
+   "scale": "linear",
+   "source": [
+    "benchmarks/results/recovery_study.json"
+   ],
+   "subtitle": "32 targets per set, Adam for 600 steps from the identity, the best of six learning rates.",
+   "views": [
+    {
+     "key": [
+      0
+     ],
+     "values": [
+      [
+       56.25,
+       62.5,
+       43.75,
+       84.375,
+       100.0,
+       96.875,
+       96.875
+      ],
+      [
+       15.625,
+       12.5,
+       6.25,
+       50.0,
+       81.25,
+       71.875,
+       78.125
+      ]
+     ],
+     "unit": "%",
+     "max": 100
+    },
+    {
+     "key": [
+      1
+     ],
+     "values": [
+      [
+       0.74534,
+       0.805995,
+       0.402284,
+       0.803288,
+       0.855297,
+       0.877253,
+       0.853216
+      ],
+      [
+       0.407724,
+       0.462503,
+       0.329218,
+       0.716755,
+       0.786252,
+       0.800206,
+       0.754058
+      ]
+     ],
+     "unit": "",
+     "max": 1
+    }
+   ]
+  },
+  "recovery-signal": {
+   "form": "lines",
+   "title": "Recovered, against how fast the signal varies",
+   "series": [
+    {
+     "name": "flow, steps (the default)",
+     "color": "c1"
+    },
+    {
+     "name": "piecewise linear, logits",
+     "color": "c2"
+    },
+    {
+     "name": "spline, logits",
+     "color": "c3"
+    },
+    {
+     "name": "flow, vertex velocities",
+     "color": "c4"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Targets",
+     "options": [
+      "mild",
+      "medium"
+     ]
+    }
+   ],
+   "x": {
+    "name": "components of the signal, from the slowest",
+    "values": [
+     1,
+     2,
+     3
+    ],
+    "scale": "linear"
+   },
+   "unit": "%",
+   "scale": "linear",
+   "max": 100,
+   "source": [
+    "benchmarks/results/recovery_study.json"
+   ],
+   "subtitle": "The signal has periods 0.5, 0.2 and 0.11: only the slowest, the two slowest, all three.",
+   "views": [
+    {
+     "key": [
+      0
+     ],
+     "values": [
+      [
+       100.0,
+       100.0,
+       100.0
+      ],
+      [
+       100.0,
+       100.0,
+       96.875
+      ],
+      [
+       100.0,
+       100.0,
+       96.875
+      ],
+      [
+       90.625,
+       75.0,
+       56.25
+      ]
+     ]
+    },
+    {
+     "key": [
+      1
+     ],
+     "values": [
+      [
+       96.875,
+       84.375,
+       81.25
+      ],
+      [
+       87.5,
+       68.75,
+       71.875
+      ],
+      [
+       93.75,
+       87.5,
+       78.125
+      ],
+      [
+       56.25,
+       31.25,
+       15.625
+      ]
+     ]
+    }
+   ]
+  },
+  "recovery-remedies": {
+   "form": "rows",
+   "title": "What helps the parameters that get trapped",
+   "series": [
+    {
+     "name": "flow, steps (the default)",
+     "color": "c1"
+    },
+    {
+     "name": "piecewise linear, logits",
+     "color": "c2"
+    },
+    {
+     "name": "spline, logits",
+     "color": "c3"
+    },
+    {
+     "name": "flow, vertex velocities",
+     "color": "c4"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Targets",
+     "options": [
+      "mild",
+      "medium"
+     ]
+    }
+   ],
+   "rows": [
+    "plain Adam, as above",
+    "the slow components of the signal first",
+    "a penalty that fades, 0.03",
+    "a penalty that fades, 0.3",
+    "both: slow components first, penalty 0.3"
+   ],
+   "unit": "%",
+   "scale": "linear",
+   "max": 100,
+   "source": [
+    "benchmarks/results/recovery_study.json"
+   ],
+   "subtitle": "Recovered out of 32 targets. The penalty is on the mean squared log-derivative of the map, and fades to zero.",
+   "views": [
+    {
+     "key": [
+      0
+     ],
+     "values": [
+      [
+       100.0,
+       100.0,
+       100.0,
+       100.0,
+       100.0
+      ],
+      [
+       96.875,
+       100.0,
+       96.875,
+       96.875,
+       100.0
+      ],
+      [
+       96.875,
+       100.0,
+       96.875,
+       96.875,
+       100.0
+      ],
+      [
+       56.25,
+       90.625,
+       65.625,
+       87.5,
+       100.0
+      ]
+     ]
+    },
+    {
+     "key": [
+      1
+     ],
+     "values": [
+      [
+       81.25,
+       96.875,
+       84.375,
+       81.25,
+       93.75
+      ],
+      [
+       71.875,
+       87.5,
+       75.0,
+       71.875,
+       87.5
+      ],
+      [
+       78.125,
+       96.875,
+       87.5,
+       84.375,
+       96.875
+      ],
+      [
+       15.625,
+       62.5,
+       34.375,
+       65.625,
+       90.625
+      ]
+     ]
+    }
+   ]
+  },
+  "memory-peak": {
+   "form": "rows",
+   "title": "Peak memory of one evaluation",
+   "series": [
+    {
+     "name": "inference",
+     "color": "o1"
+    },
+    {
+     "name": "forward and backward",
+     "color": "o3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Machine",
+     "options": [
+      "CPU of an Apple laptop",
+      "NVIDIA T4"
+     ]
+    }
+   ],
+   "rows": [
+    "CPA flow, gradients of autograd",
+    "the same, periodic",
+    "two CPA flows composed",
+    "CPA flow, gradient=\"closed_form\"",
+    "the same, block_size=1024",
+    "CPA flow, gradient=\"kernel\"",
+    "the same, periodic",
+    "piecewise linear",
+    "rational-quadratic spline"
+   ],
+   "unit": "MiB",
+   "scale": "linear",
+   "source": [
+    "benchmarks/results/measure_resources.json",
+    "benchmarks/results/measure_resources_low_power.json",
+    "benchmarks/results/measure_resources_cuda.json"
+   ],
+   "subtitle": "16 maps of 125,000 points, float32, 16 cells, each figure measured in a process of its own.",
+   "note": "On the CPU the two rows of gradient=\"kernel\" are of a later run, of 13 December 2026, with the laptop on battery in low power mode; its memory figures for the other rows are those of the chart to about 2 MiB.",
+   "views": [
+    {
+     "key": [
+      0
+     ],
+     "values": [
+      [
+       230.625,
+       245.859,
+       238.219,
+       38.9531,
+       8.54688,
+       7.625,
+       38.7188,
+       106.297,
+       173.25
+      ],
+      [
+       433.469,
+       441.062,
+       802.766,
+       56.0625,
+       8.54688,
+       8.07812,
+       39.1562,
+       113.938,
+       288.078
+      ]
+     ],
+     "reference": {
+      "name": "the result alone",
+      "value": 7.62939453125
+     }
+    },
+    {
+     "key": [
+      1
+     ],
+     "values": [
+      [
+       219.063,
+       234.779,
+       225.456,
+       37.1162,
+       9.91748,
+       8.11768,
+       38.6343,
+       88.5347,
+       149.568
+      ],
+      [
+       397.145,
+       412.466,
+       745.145,
+       42.4888,
+       9.91846,
+       8.6709,
+       38.6504,
+       105.702,
+       280.752
+      ]
+     ],
+     "reference": {
+      "name": "the result alone",
+      "value": 7.62939453125
+     }
+    }
+   ]
+  },
+  "protocol": {
+   "form": "lines",
+   "title": "The one-dimensional measurement of FG-CPAB",
+   "series": [
+    {
+     "name": "diffwarp, gradients of autograd",
+     "color": "c1"
+    },
+    {
+     "name": "diffwarp, gradient=\"closed_form\"",
+     "color": "c2"
+    },
+    {
+     "name": "diffwarp, gradient=\"kernel\"",
+     "color": "c3"
+    },
+    {
+     "name": "diffwarp with torch.compile",
+     "color": "c4"
+    },
+    {
+     "name": "difw",
+     "color": "c5"
+    },
+    {
+     "name": "libcpab",
+     "color": "c6"
+    },
+    {
+     "name": "FG-CPAB",
+     "color": "c7"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Measure",
+     "options": [
+      "forward",
+      "backward()",
+      "memory"
+     ]
+    },
+    {
+     "name": "Machine",
+     "options": [
+      "CPU of an Apple laptop",
+      "NVIDIA T4"
+     ]
+    }
+   ],
+   "x": {
+    "name": "cells",
+    "values": [
+     2,
+     5,
+     10,
+     20,
+     30,
+     40,
+     50
+    ],
+    "scale": "linear"
+   },
+   "scale": "log",
+   "source": [
+    "benchmarks/results/fgcpab_protocol_cpu.json",
+    "benchmarks/results/fgcpab_protocol_cuda.json"
+   ],
+   "subtitle": "16 maps of 125,000 points, float32. The vertical axis is logarithmic.",
+   "note": "FG-CPAB runs on NVIDIA GPUs only. The memory of torch.compile was not measured, and libcpab was not run with 30 and 40 cells on the CPU. The saved results have three more rows: the closed-form gradient with all the points in one block, the kernel without the checks of the inputs, and FG-CPAB with the defaults of its script.",
+   "views": [
+    {
+     "key": [
+      0,
+      0
+     ],
+     "values": [
+      [
+       21.4036,
+       22.9742,
+       20.9004,
+       23.2709,
+       22.9689,
+       23.2763,
+       22.5216
+      ],
+      [
+       44.52,
+       43.7503,
+       42.6118,
+       45.1834,
+       44.0962,
+       45.9365,
+       43.6437
+      ],
+      [
+       3.80157,
+       5.26682,
+       5.5702,
+       5.87671,
+       5.58865,
+       5.74428,
+       5.72066
+      ],
+      [
+       6.52902,
+       6.56966,
+       6.61813,
+       6.81145,
+       6.78532,
+       7.02896,
+       7.98362
+      ],
+      [
+       20.8612,
+       29.8754,
+       36.9753,
+       38.8887,
+       47.6019,
+       51.5481,
+       50.9935
+      ],
+      [
+       1195.34,
+       1243.96,
+       1271.39,
+       1325.32,
+       null,
+       null,
+       1392.89
+      ],
+      [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     ],
+     "unit": "ms",
+     "axis": "forward_ms"
+    },
+    {
+     "key": [
+      0,
+      1
+     ],
+     "values": [
+      [
+       13.8797,
+       13.8998,
+       13.8842,
+       14.0151,
+       13.9178,
+       13.9215,
+       14.4787
+      ],
+      [
+       25.1739,
+       24.682,
+       25.3224,
+       24.9743,
+       25.1471,
+       25.2894,
+       25.658
+      ],
+      [
+       0.969353,
+       0.839195,
+       0.987076,
+       1.13438,
+       0.919553,
+       1.25034,
+       1.06814
+      ],
+      [
+       1.83872,
+       1.65906,
+       1.69193,
+       1.71655,
+       1.68798,
+       1.96463,
+       1.92974
+      ],
+      [
+       0.864372,
+       0.81295,
+       0.77856,
+       0.900705,
+       0.756999,
+       0.800468,
+       0.715331
+      ],
+      [
+       2.49023,
+       2.39728,
+       2.2374,
+       2.19186,
+       2.80628,
+       2.19945,
+       2.13368
+      ],
+      [
+       0.408085,
+       0.386687,
+       0.48182,
+       0.440347,
+       0.479774,
+       0.432622,
+       0.411359
+      ]
+     ],
+     "unit": "ms",
+     "axis": "forward_ms"
+    },
+    {
+     "key": [
+      1,
+      0
+     ],
+     "values": [
+      [
+       23.4399,
+       25.1044,
+       22.5545,
+       23.8142,
+       23.7205,
+       24.6357,
+       22.5722
+      ],
+      [
+       92.1492,
+       91.2838,
+       90.0782,
+       92.3182,
+       97.6505,
+       97.2641,
+       97.3285
+      ],
+      [
+       11.3062,
+       11.235,
+       11.5432,
+       12.4737,
+       12.9137,
+       13.8926,
+       13.2585
+      ],
+      [
+       14.3233,
+       14.3221,
+       14.4479,
+       14.5625,
+       14.163,
+       14.3583,
+       14.3412
+      ],
+      [
+       25.8918,
+       36.6868,
+       47.4382,
+       58.0016,
+       85.1238,
+       107.874,
+       115.985
+      ],
+      [
+       3264.01,
+       13122.1,
+       29809.9,
+       65365.1,
+       null,
+       null,
+       176685.0
+      ],
+      [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     ],
+     "unit": "ms",
+     "axis": "gradient_ms"
+    },
+    {
+     "key": [
+      1,
+      1
+     ],
+     "values": [
+      [
+       35.6159,
+       30.7578,
+       26.7269,
+       23.6245,
+       21.9477,
+       20.2458,
+       19.6079
+      ],
+      [
+       53.8086,
+       49.6066,
+       49.4479,
+       46.7892,
+       46.4664,
+       46.0763,
+       46.9431
+      ],
+      [
+       1.24032,
+       1.15485,
+       2.27876,
+       1.65494,
+       1.41376,
+       1.64398,
+       2.08792
+      ],
+      [
+       10.5818,
+       10.2834,
+       8.92111,
+       8.21856,
+       8.78665,
+       7.28678,
+       7.42554
+      ],
+      [
+       4.46973,
+       6.32826,
+       7.42761,
+       82.5195,
+       165.611,
+       266.48,
+       363.58
+      ],
+      [
+       14.7729,
+       58.2532,
+       130.95,
+       276.141,
+       420.917,
+       565.377,
+       710.685
+      ],
+      [
+       3.73789,
+       3.51409,
+       4.29724,
+       4.17944,
+       5.14074,
+       3.966,
+       3.78155
+      ]
+     ],
+     "unit": "ms",
+     "axis": "gradient_ms"
+    },
+    {
+     "key": [
+      2,
+      0
+     ],
+     "values": [
+      [
+       436.453,
+       433.5,
+       433.469,
+       432.484,
+       434.422,
+       433.469,
+       433.469
+      ],
+      [
+       48.9531,
+       50.8125,
+       53.9844,
+       48.0156,
+       51.5469,
+       51.0312,
+       48.9844
+      ],
+      [
+       7.8125,
+       7.82812,
+       7.875,
+       7.85938,
+       7.84375,
+       7.85938,
+       7.875
+      ],
+      [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      [
+       107.016,
+       175.625,
+       290.062,
+       518.922,
+       747.797,
+       976.656,
+       1205.55
+      ],
+      [
+       7.65625,
+       38.2188,
+       76.3594,
+       152.703,
+       null,
+       null,
+       381.516
+      ],
+      [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     ],
+     "unit": "MiB",
+     "axis": "memory_mib",
+     "reference": {
+      "name": "the result alone",
+      "value": 7.62939453125
+     }
+    },
+    {
+     "key": [
+      2,
+      1
+     ],
+     "values": [
+      [
+       396.657,
+       396.657,
+       396.667,
+       396.679,
+       396.691,
+       396.708,
+       396.73
+      ],
+      [
+       42.0078,
+       42.0078,
+       42.0112,
+       42.0161,
+       42.0215,
+       42.0293,
+       42.0386
+      ],
+      [
+       8.51172,
+       8.45068,
+       8.36133,
+       8.32324,
+       8.64355,
+       8.31934,
+       8.48584
+      ],
+      [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      [
+       54.1489,
+       100.149,
+       176.15,
+       328.152,
+       480.659,
+       634.155,
+       786.158
+      ],
+      [
+       7.63428,
+       30.522,
+       68.6709,
+       144.969,
+       222.017,
+       298.024,
+       374.034
+      ],
+      [
+       7.63184,
+       7.63281,
+       7.63428,
+       7.63672,
+       7.64014,
+       7.64258,
+       7.64648
+      ]
+     ],
+     "unit": "MiB",
+     "axis": "memory_mib",
+     "reference": {
+      "name": "the result alone",
+      "value": 7.62939453125
+     }
+    }
+   ]
+  },
+  "box-times": {
+   "form": "rows",
+   "title": "Time of the map at every pixel",
+   "series": [
+    {
+     "name": "BoxWarp",
+     "color": "c1"
+    },
+    {
+     "name": "BoxWarp, compiled",
+     "color": "c2"
+    },
+    {
+     "name": "scaling and squaring",
+     "color": "c3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Device",
+     "options": [
+      "CPU",
+      "Apple GPU"
+     ]
+    },
+    {
+     "name": "Measure",
+     "options": [
+      "forward",
+      "forward and gradient"
+     ]
+    }
+   ],
+   "rows": [
+    "256 × 256 pixels, 8 × 8 cells",
+    "512 × 512, 16 × 16",
+    "64 × 64 × 64, 8 × 8 × 8",
+    "128 × 128 × 128, 16 × 16 × 16"
+   ],
+   "unit": "ms",
+   "scale": "log",
+   "source": [
+    "benchmarks/results/bench_box.txt"
+   ],
+   "subtitle": "BoxWarp with 2 steps against scaling and squaring with 7 squarings, float32. The axis is logarithmic.",
+   "views": [
+    {
+     "key": [
+      0,
+      0
+     ],
+     "values": [
+      [
+       63.7,
+       102.3,
+       164.3,
+       572.5
+      ],
+      [
+       9.7,
+       22.6,
+       45.5,
+       331.5
+      ],
+      [
+       5.0,
+       13.7,
+       42.6,
+       323.5
+      ]
+     ]
+    },
+    {
+     "key": [
+      0,
+      1
+     ],
+     "values": [
+      [
+       125.0,
+       200.0,
+       332.8,
+       1907.2
+      ],
+      [
+       23.6,
+       56.5,
+       112.6,
+       848.8
+      ],
+      [
+       14.7,
+       40.8,
+       132.4,
+       1104.3
+      ]
+     ]
+    },
+    {
+     "key": [
+      1,
+      0
+     ],
+     "values": [
+      [
+       7.1,
+       10.6,
+       18.4,
+       171.5
+      ],
+      [
+       3.7,
+       5.4,
+       15.6,
+       123.6
+      ],
+      [
+       0.5,
+       0.6,
+       1.0,
+       9.0
+      ]
+     ]
+    },
+    {
+     "key": [
+      1,
+      1
+     ],
+     "values": [
+      [
+       13.5,
+       23.3,
+       39.0,
+       348.5
+      ],
+      [
+       7.0,
+       12.4,
+       29.8,
+       265.0
+      ],
+      [
+       0.9,
+       1.7,
+       2.4,
+       24.4
+      ]
+     ]
+    }
+   ]
+  },
+  "box-round-trip": {
+   "form": "rows",
+   "title": "Where a pixel is after the map and its inverse",
+   "series": [
+    {
+     "name": "BoxWarp",
+     "color": "c1"
+    },
+    {
+     "name": "scaling and squaring",
+     "color": "c3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Image",
+     "options": [
+      "256 × 256",
+      "64 × 64 × 64"
+     ]
+    },
+    {
+     "name": "Numbers",
+     "options": [
+      "float32",
+      "float64"
+     ]
+    }
+   ],
+   "rows": [
+    "largest velocity 0.05",
+    "largest velocity 0.15",
+    "largest velocity 0.4"
+   ],
+   "unit": "px",
+   "scale": "log",
+   "source": [
+    "benchmarks/results/bench_box.txt"
+   ],
+   "subtitle": "The largest distance to where it started, in pixels. Velocities are in sides of the box per unit of time. The axis is logarithmic.",
+   "views": [
+    {
+     "key": [
+      0,
+      0
+     ],
+     "values": [
+      [
+       4.6e-05,
+       4.6e-05,
+       0.00011
+      ],
+      [
+       0.021,
+       0.14,
+       1.2
+      ]
+     ]
+    },
+    {
+     "key": [
+      0,
+      1
+     ],
+     "values": [
+      [
+       8.5e-14,
+       9e-14,
+       1.4e-13
+      ],
+      [
+       0.021,
+       0.14,
+       1.2
+      ]
+     ]
+    },
+    {
+     "key": [
+      1,
+      0
+     ],
+     "values": [
+      [
+       1.2e-05,
+       1.5e-05,
+       1.9e-05
+      ],
+      [
+       0.017,
+       0.07,
+       0.46
+      ]
+     ]
+    },
+    {
+     "key": [
+      1,
+      1
+     ],
+     "values": [
+      [
+       2.1e-14,
+       2.9e-14,
+       3.6e-14
+      ],
+      [
+       0.017,
+       0.07,
+       0.46
+      ]
+     ]
+    }
+   ]
+  },
+  "box-fit": {
+   "form": "rows",
+   "title": "Recovering a known deformation of an image",
+   "series": [
+    {
+     "name": "pixels",
+     "color": "c1"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Measure",
+     "options": [
+      "distance to the true map",
+      "round trip"
+     ]
+    },
+    {
+     "name": "Largest displacement",
+     "options": [
+      "4 pixels",
+      "10 pixels"
+     ]
+    }
+   ],
+   "rows": [
+    "BoxWarp, 8 × 8 cells, steps",
+    "BoxWarp, 8 × 8, vertex velocities",
+    "BoxWarp, 16 × 16, steps",
+    "BoxWarp, 16 × 16, vertex velocities",
+    "the same field, scaling and squaring, 8 × 8",
+    "the same field, scaling and squaring, 16 × 16",
+    "a velocity per pixel, the best penalty",
+    "a velocity per pixel, no penalty"
+   ],
+   "unit": "px",
+   "source": [
+    "benchmarks/results/fit_box.json",
+    "benchmarks/results/fit_box.txt"
+   ],
+   "subtitle": "Images of 128 × 128, 400 iterations of Adam from the identity, mean of three images. The round trip is on a logarithmic axis.",
+   "views": [
+    {
+     "key": [
+      0,
+      0
+     ],
+     "values": [
+      [
+       0.168608,
+       0.15554,
+       0.182591,
+       0.120039,
+       0.153928,
+       0.117789,
+       0.306874,
+       1.47631
+      ]
+     ],
+     "scale": "linear",
+     "axis": "0",
+     "reference": {
+      "name": "before fitting",
+      "value": 1.71
+     }
+    },
+    {
+     "key": [
+      0,
+      1
+     ],
+     "values": [
+      [
+       0.442578,
+       0.363437,
+       0.491832,
+       0.52017,
+       0.359278,
+       0.581991,
+       0.825539,
+       3.28864
+      ]
+     ],
+     "scale": "linear",
+     "axis": "1",
+     "reference": {
+      "name": "before fitting",
+      "value": 4.25
+     }
+    },
+    {
+     "key": [
+      1,
+      0
+     ],
+     "values": [
+      [
+       1.76628e-05,
+       1.57745e-05,
+       1.78182e-05,
+       1.57352e-05,
+       0.0394482,
+       0.0360692,
+       0.0368726,
+       4.77495
+      ]
+     ],
+     "scale": "log"
+    },
+    {
+     "key": [
+      1,
+      1
+     ],
+     "values": [
+      [
+       2.29182e-05,
+       2.29182e-05,
+       2.11912e-05,
+       2.09124e-05,
+       0.0907597,
+       0.158187,
+       0.50107,
+       11.1647
+      ]
+     ],
+     "scale": "log"
+    }
+   ]
+  },
+  "box-kernel": {
+   "form": "rows",
+   "title": "A sub-step as one kernel written by hand",
+   "series": [
+    {
+     "name": "BoxWarp",
+     "color": "c1"
+    },
+    {
+     "name": "BoxWarp, compiled",
+     "color": "c2"
+    },
+    {
+     "name": "scaling and squaring",
+     "color": "c3"
+    },
+    {
+     "name": "the kernel by hand",
+     "color": "c4"
+    }
+   ],
+   "switches": [],
+   "rows": [
+    "256 × 256 pixels",
+    "512 × 512 pixels",
+    "2048 × 2048 pixels"
+   ],
+   "unit": "ms",
+   "scale": "log",
+   "source": [
+    "benchmarks/results/metal_box.txt"
+   ],
+   "subtitle": "Forward only, at every pixel, on the Apple GPU, float32, largest velocity 0.15. The axis is logarithmic.",
+   "views": [
+    {
+     "key": [],
+     "values": [
+      [
+       7.0,
+       11.06,
+       174.44
+      ],
+      [
+       3.86,
+       5.27,
+       48.13
+      ],
+      [
+       0.39,
+       0.6,
+       11.08
+      ],
+      [
+       0.24,
+       0.34,
+       3.02
+      ]
+     ]
+    }
+   ]
+  },
+  "triangle-steps": {
+   "form": "lines",
+   "title": "Fixed steps against the flow, with the rounding out of the way",
+   "series": [
+    {
+     "name": "fixed steps, largest velocity 0.1",
+     "color": "o1"
+    },
+    {
+     "name": "fixed steps, largest velocity 0.3",
+     "color": "o3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Measure",
+     "options": [
+      "largest error",
+      "mean error",
+      "round trip"
+     ]
+    }
+   ],
+   "x": {
+    "name": "steps",
+    "values": [
+     10,
+     50,
+     200,
+     1000
+    ],
+    "scale": "log"
+   },
+   "unit": "px",
+   "scale": "log",
+   "source": [
+    "benchmarks/results/bench_triangle.txt"
+   ],
+   "subtitle": "float64, 256 × 256 pixels, 16 × 16 cells; the error is the distance to TriangleWarp. Both axes are logarithmic.",
+   "views": [
+    {
+     "key": [
+      0
+     ],
+     "values": [
+      [
+       0.169,
+       0.00731,
+       0.00051,
+       1.85e-05
+      ],
+      [
+       6.22,
+       0.248,
+       0.011,
+       0.000598
+      ]
+     ],
+     "reference": {
+      "name": "TriangleWarp, in two stretches of time, velocity 0.3",
+      "value": 4.68e-13
+     }
+    },
+    {
+     "key": [
+      1
+     ],
+     "values": [
+      [
+       0.00496,
+       0.000198,
+       1.26e-05,
+       5.02e-07
+      ],
+      [
+       0.0889,
+       0.00356,
+       0.000224,
+       9.02e-06
+      ]
+     ],
+     "reference": {
+      "name": "TriangleWarp, in two stretches of time, velocity 0.3",
+      "value": 2.29e-14
+     }
+    },
+    {
+     "key": [
+      2
+     ],
+     "values": [
+      [
+       0.218,
+       0.00766,
+       0.000579,
+       2.15e-05
+      ],
+      [
+       12.5,
+       0.541,
+       0.0254,
+       0.00127
+      ]
+     ],
+     "reference": {
+      "name": "TriangleWarp, round trip, velocity 0.3",
+      "value": 1.22e-12
+     }
+    }
+   ]
+  },
+  "triangle-float32": {
+   "form": "rows",
+   "title": "The same in float32, where every step rounds",
+   "series": [
+    {
+     "name": "mean error",
+     "color": "o1"
+    },
+    {
+     "name": "largest error",
+     "color": "o2"
+    },
+    {
+     "name": "round trip",
+     "color": "o3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Field",
+     "options": [
+      "largest velocity 0.1",
+      "largest velocity 0.3"
+     ]
+    }
+   ],
+   "rows": [
+    "TriangleWarp",
+    "fixed steps, 10",
+    "fixed steps, 50",
+    "fixed steps, 200",
+    "scaling and squaring, 7 squarings"
+   ],
+   "unit": "px",
+   "scale": "log",
+   "source": [
+    "benchmarks/results/bench_triangle.txt"
+   ],
+   "subtitle": "512 × 512 pixels, 16 × 16 cells; the error is the distance to the flow in float64. The axis is logarithmic.",
+   "views": [
+    {
+     "key": [
+      0
+     ],
+     "values": [
+      [
+       1.85e-05,
+       0.01,
+       0.000642,
+       0.00136,
+       0.0267
+      ],
+      [
+       0.000174,
+       0.368,
+       0.0152,
+       0.00812,
+       0.245
+      ],
+      [
+       0.000302,
+       0.421,
+       0.0194,
+       0.00872,
+       0.476
+      ]
+     ]
+    },
+    {
+     "key": [
+      1
+     ],
+     "values": [
+      [
+       2.86e-05,
+       0.179,
+       0.00723,
+       0.00132,
+       0.201
+      ],
+      [
+       0.000712,
+       12.4,
+       0.463,
+       0.0399,
+       2.2
+      ],
+      [
+       0.0018,
+       25.7,
+       1.05,
+       0.0616,
+       5.91
+      ]
+     ]
+    }
+   ]
+  },
+  "triangle-times": {
+   "form": "rows",
+   "title": "Time of the map at every pixel",
+   "series": [
+    {
+     "name": "forward",
+     "color": "o1"
+    },
+    {
+     "name": "forward and gradient",
+     "color": "o3"
+    }
+   ],
+   "switches": [
+    {
+     "name": "Case",
+     "options": [
+      "velocity 0.1",
+      "velocity 0.3",
+      "velocity 0.1, 32 × 32 cells"
+     ]
+    },
+    {
+     "name": "Device",
+     "options": [
+      "CPU",
+      "Apple GPU"
+     ]
+    }
+   ],
+   "rows": [
+    "TriangleWarp",
+    "fixed steps, 10",
+    "fixed steps, 50",
+    "fixed steps, 200",
+    "scaling and squaring, 7 squarings",
+    "BoxWarp, 2 steps (another map)"
+   ],
+   "unit": "ms",
+   "scale": "log",
+   "source": [
+    "benchmarks/results/bench_triangle.txt"
+   ],
+   "subtitle": "512 × 512 pixels, 16 × 16 cells unless said, float32. The axis is logarithmic.",
+   "views": [
+    {
+     "key": [
+      0,
+      0
+     ],
+     "values": [
+      [
+       128.8,
+       15.7,
+       86.4,
+       349.2,
+       9.9,
+       42.9
+      ],
+      [
+       145.2,
+       36.9,
+       184.8,
+       822.9,
+       38.1,
+       81.8
+      ]
+     ]
+    },
+    {
+     "key": [
+      0,
+      1
+     ],
+     "values": [
+      [
+       76.0,
+       4.4,
+       19.0,
+       72.7,
+       0.5,
+       9.0
+      ],
+      [
+       86.6,
+       8.1,
+       34.7,
+       135.6,
+       1.2,
+       19.1
+      ]
+     ]
+    },
+    {
+     "key": [
+      1,
+      0
+     ],
+     "values": [
+      [
+       272.6,
+       17.0,
+       87.6,
+       397.5,
+       9.7,
+       65.6
+      ],
+      [
+       347.6,
+       35.3,
+       176.2,
+       842.0,
+       38.4,
+       141.8
+      ]
+     ]
+    },
+    {
+     "key": [
+      1,
+      1
+     ],
+     "values": [
+      [
+       193.4,
+       4.4,
+       18.9,
+       72.9,
+       0.6,
+       11.3
+      ],
+      [
+       221.2,
+       8.0,
+       35.6,
+       135.7,
+       1.2,
+       26.8
+      ]
+     ]
+    },
+    {
+     "key": [
+      2,
+      0
+     ],
+     "values": [
+      [
+       181.8,
+       19.3,
+       93.9,
+       373.3,
+       9.9,
+       50.0
+      ],
+      [
+       193.2,
+       39.7,
+       185.1,
+       818.8,
+       37.9,
+       100.3
+      ]
+     ]
+    },
+    {
+     "key": [
+      2,
+      1
+     ],
+     "values": [
+      [
+       130.3,
+       4.4,
+       18.9,
+       72.7,
+       0.6,
+       10.2
+      ],
+      [
+       147.8,
+       8.1,
+       34.5,
+       136.7,
+       1.3,
+       21.3
+      ]
+     ]
+    }
+   ]
+  }
+ }
+}

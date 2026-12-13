@@ -1,0 +1,66 @@
+---
+// A chart of a Benchmarks page: <Chart name="families-cost" /> draws the chart of that name of
+// `src/data/benchmarks.json`, which `scripts/build_benchmarks.py` writes from the saved results
+// of the library. The title, what was measured and the numbers are set here, when the site is
+// built, so they are there without JavaScript, for a screen reader and for the search:
+// <dw-chart> (lib/figures/chart.js) adds the drawing and shows the table of the view it draws.
+import data from '../data/benchmarks.json';
+import { tableOf, viewName } from '../lib/chart-scale.js';
+
+interface Props {
+  name: string;
+}
+const spec = (data.charts as Record<string, any>)[Astro.props.name];
+if (!spec) throw new Error(`No chart named "${Astro.props.name}" in src/data/benchmarks.json`);
+const tables = spec.views.map((view: any) => ({ key: view.key.join('-'), name: viewName(spec, view), ...tableOf(spec, view) }));
+---
+
+<figure class="dw-figure dw-chart-block not-content">
+  <figcaption class="dw-chart-head">
+    <span class="dw-chart-title">{spec.title}</span>
+    {spec.subtitle && <span class="dw-chart-sub">{spec.subtitle}</span>}
+  </figcaption>
+  <dw-chart data-spec={JSON.stringify(spec)}>This chart needs JavaScript. Its numbers are in the table below.</dw-chart>
+  {spec.note && <p class="dw-chart-note">{spec.note}</p>}
+  <details class="dw-chart-numbers">
+    <summary>The numbers</summary>
+    {
+      tables.map((table: any) => (
+        <div class="dw-chart-table" data-view={table.key}>
+          <table>
+            {table.name && <caption>{table.name}</caption>}
+            <thead>
+              <tr>
+                {table.head.map((cell: string) => (
+                  <th scope="col">{cell}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {table.rows.map((row: string[]) => (
+                <tr>
+                  {row.map((cell, i) => (i === 0 ? <th scope="row">{cell}</th> : <td>{cell}</td>))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {table.reference && <p class="dw-chart-source">{table.reference}</p>}
+        </div>
+      ))
+    }
+    <p class="dw-chart-source">
+      Read from{' '}
+      {spec.source.map((path: string, i: number) => (
+        <>
+          {i > 0 && (i === spec.source.length - 1 ? ' and ' : ', ')}
+          <code>{path}</code>
+        </>
+      ))}
+      , the saved output of one run.
+    </p>
+  </details>
+</figure>
+
+<script>
+  import '../lib/figures/index.js';
+</script>

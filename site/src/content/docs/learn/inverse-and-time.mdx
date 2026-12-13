@@ -1,0 +1,90 @@
+---
+title: "The inverse, and time"
+description: "Run the flow backwards to undo a warp exactly, run it for half the time to get half a warp, and read how much it stretches."
+sidebar:
+  label: "4 · The inverse, and time"
+---
+
+import Figure from '../../../components/Figure.astro';
+
+So far every point has moved for a time of 1. Nothing forces that number. The time of a flow is a dial, and turning it gives three things for free: the inverse of the warp, a part of the warp, and a measure of how much the warp stretches.
+
+## Time is a dial
+
+Move the slider. At 1 the signal is fully warped, at 0 it has not moved, and in between it is on its way.
+
+<Figure name="time-dial" />
+
+Now take the slider below zero. A **negative time** runs the field backwards: every point moves against the arrows. Nothing new is needed for that. It is the same field, the same formula of [the last lesson](../closed-form/) and the same amount of work, with the sign of the time changed.
+
+## Backwards is the inverse
+
+Carry a point forwards for a time and then backwards for the same time, and it retraces its own path to where it began. So the flow for a time of −1 **undoes** the flow for a time of 1: it is its inverse.
+
+This is not the usual situation. For most ways of building a warp, undoing it means solving an equation for every point, with a search that stops when it is close enough. Here the inverse is another evaluation of the same closed form: exact up to rounding, and no more expensive than the warp itself.
+
+## Two times add up
+
+Run the field for a time *s*, and then, from where the points are, for a time *r*. The result is the same as running it once for *s* + *r*.
+
+<Figure name="two-times" />
+
+The dots at the bottom are the points after the two runs. The rings are the same points carried once for the sum. Each dot sits inside its ring, whatever the two times and whatever the field.
+
+Two cases are worth a button:
+
+- **There and back**: *r* = −*s*. The sum is zero and every point returns. This is the inverse again.
+- **Two halves**: *s* = *r* = 0.5. Half the time, twice, is the whole warp. So a time of 0.5 is a true "half warp", and a time of 2 is the warp applied twice.
+
+That makes the time a strength knob with a clear meaning. A warp found for a time of 1 can be applied in part, to go a fraction of the way between two signals, or animated from nothing to the full warp, as the figures of this site do.
+
+## How much it stretches
+
+A warp stretches some parts of the axis and squeezes others. The amount, at each point, is the slope of the curve there: its **derivative**. A value of 2 means that a small piece around the point comes out twice as long, and 0.5 that it comes out half as long.
+
+<Figure name="stretch" />
+
+Drag the dot on the horizontal axis to choose a point. Three things to see:
+
+- **The stretch is always above zero.** A stretch of zero would squash a piece of the axis into a single point, and below zero the map would turn back. A flow does neither.
+- **The inverse is the mirror image** of the map in the diagonal, and where the map stretches by some amount, the inverse squeezes by exactly that amount.
+- **It has a formula too.** While a point is in a cell, the gap to its neighbour grows or shrinks at the rate of the slope of the field there. The library adds up *slope × time spent* over the cells of the trip, and that sum is the **logarithm** of the stretch. The same loop that moves the point gives it.
+
+The library returns that logarithm, the *log-derivative*, because that is what is needed when a warp is used to change a probability density, and because sums of logarithms do not overflow where products of stretches would.
+
+## In code
+
+```python
+import torch
+from diffwarp import CPAWarp, nodal_basis
+
+warp = CPAWarp(8, basis=nodal_basis(8))
+theta = torch.tensor([[0.09, 0.14, 0.06, -0.05, -0.12, -0.06, 0.07]], dtype=torch.float64)
+x = warp.grid(1000, dtype=torch.float64)
+
+y = warp(x, theta)                              # a time of 1 unless you say otherwise
+back = warp(y, theta, t=-1.0)                   # the same field, backwards
+(back - x).abs().max()                          # 1e-16
+warp.inverse(y, theta)                          # the same as t=-1.0, by its name
+
+half = warp(x, theta, t=0.5)
+(warp(half, theta, t=0.5) - y).abs().max()      # 1e-16: two halves make the whole
+
+y, log_dydx = warp.forward_with_log_derivative(x, theta)
+log_dydx.exp().min(), log_dydx.exp().max()      # the stretch: from 0.41 to 2.83
+
+_, log_dxdy = warp.inverse_with_log_derivative(y, theta)
+(log_dxdy + log_dydx).abs().max()               # 2e-15: the inverse stretches by one over that
+```
+
+This is the field that the figures of this page start with.
+
+## Try it
+
+1. In the first figure, press **t = −1** and compare with **t = 1**. A bump that the warp made narrower, what does the inverse do to it?
+2. In the second figure, set *s* to 1 and *r* to −0.5. Which single time gives the same result? Check it in the first figure.
+3. In the third figure, find the point where the map stretches the most. What does the field look like there? And where it squeezes the most?
+
+## Next
+
+`CPAWarp` is one of four families of warps in the library, all behind the same calls. [Four families of warps](../four-families/) compares them.

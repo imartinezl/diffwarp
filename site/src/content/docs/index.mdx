@@ -1,0 +1,80 @@
+---
+title: diffwarp
+description: Differentiable warps in PyTorch. Increasing maps of an interval, and maps of a square or a box, with an exact inverse and nothing to compile.
+template: splash
+hero:
+  title: Stretch and squeeze signals, and undo it exactly
+  tagline: 'diffwarp is a PyTorch library of differentiable warps: maps that move the points of an axis without changing their order. For time series, images and volumes.'
+  actions:
+    - text: Start learning
+      link: /learn/what-is-a-warp/
+    - text: Quickstart
+      link: /guide/quickstart/
+      variant: secondary
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { withBase } from '../../sections';
+
+<CardGrid>
+  <Card title="An inverse that is exact">
+    The inverse of a warp is not an approximation. For a flow it is the same closed form run backwards, at the cost of the map itself.
+  </Card>
+  <Card title="Nothing to compile">
+    Plain PyTorch operations. It installs without a compiler and runs where PyTorch runs, on a CPU or a GPU, in `float32` or `float64`.
+  </Card>
+  <Card title="Gradients all the way">
+    Differentiable in the points and in the parameters, so a warp can be found by gradient descent or predicted by a network.
+  </Card>
+  <Card title="From signals to volumes">
+    Four families of warps of an interval behind one interface, and maps of a square or a box for images and volumes.
+  </Card>
+</CardGrid>
+
+## In a few lines
+
+```python
+import torch
+from diffwarp import CPAWarp
+
+warp = CPAWarp(n_cells=16)                      # a family of warps of the interval [0, 1]
+theta = 0.05 * torch.randn(8, warp.n_params)    # 8 warps: one row of parameters each
+x = warp.grid(100)                              # 100 points from 0 to 1
+
+y = warp(x, theta)                              # [8, 100]: where each warp takes each point
+x_back = warp.inverse(y, theta)                 # the points again
+
+signals = torch.randn(8, 3, 100)                # [batch, channels, length]
+aligned = warp.warp_signal(signals, theta)      # the signals, read at the warped positions
+```
+
+The [Quickstart](guide/quickstart/) goes through these lines one at a time.
+
+## Where to start
+
+<CardGrid>
+  <LinkCard
+    title="Learn"
+    description="New to warps? Eight short lessons, each with a figure to play with."
+    href={withBase('/learn/what-is-a-warp/')}
+  />
+  <LinkCard
+    title="Guide"
+    description="Install the library and use it: one task per page."
+    href={withBase('/guide/install/')}
+  />
+  <LinkCard
+    title="Playground"
+    description="Drag the parameters of a warp and copy the Python that makes it."
+    href={withBase('/playground/')}
+  />
+  <LinkCard
+    title="Benchmarks"
+    description="What has been measured, what it says and what it does not say."
+    href={withBase('/benchmarks/')}
+  />
+</CardGrid>
+
+:::note[An early version]
+diffwarp is at version 0.0.1 and is not on PyPI yet. [Status and known limits](about/status/) says what it has been tested on.
+:::

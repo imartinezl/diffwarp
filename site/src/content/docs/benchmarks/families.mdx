@@ -1,0 +1,54 @@
+---
+title: "Comparing the families"
+description: "Cost, inverse error, accuracy per parameter and recovery by gradient descent, with the same number of parameters in every family."
+---
+
+import Chart from '../../../components/Chart.astro';
+
+The library has four ways of making an increasing map: the flow in closed form, straight pieces, a spline, and the flow in steps ([Four families](../../learn/four-families/) tells them apart). This page gives each of them the same number of parameters and asks four questions: what a map costs, how well its inverse undoes it, how close it gets to a warp that belongs to none of them, and how often gradient descent finds a warp.
+
+```bash
+python benchmarks/compare_families.py
+```
+
+The charts are drawn from the output of one run, which the repository keeps in `benchmarks/results/`: 8 December 2026, an Apple Silicon laptop, 6 CPU threads, PyTorch 2.15.
+
+## Cost
+
+<Chart name="families-cost" />
+
+With 32 maps of 1,000 points, the closed form takes 1.1 ms forward. Fifty steps of Runge-Kutta 4 on the same fields take 39 ms: about 30 times more. Among the three families with no steps, the piecewise-linear map is the cheapest, and the spline costs half as much as the flow.
+
+## Inverse error
+
+<Chart name="families-inverse" />
+
+Take a point, apply the map, apply its inverse, and measure how far the point is from where it started. In float64, the three families with an exact inverse bring it back to the rounding of the computer: 5 × 10⁻¹⁵, 4 × 10⁻¹⁵ and 10⁻¹⁴ of the interval for warps that stretch up to e³, about 20 times. The flow in steps undoes itself only up to the error of its steps: 4 × 10⁻⁶ with Runge-Kutta 4 and 2 × 10⁻² with Euler.
+
+In float32 every family loses digits as the warps get stronger. With warps that stretch up to e⁶, about 400 times, the exact families are off by between 10⁻⁴ and 5 × 10⁻³.
+
+## Accuracy per parameter
+
+<Chart name="families-fit" />
+
+Each target is a warp that none of the families contains. Each family is fitted to it by least squares, and the chart shows how far the best fit stays from the target, as the median of 16 targets.
+
+- With 7 parameters, the flow is the closest on the four sets of targets.
+- With 16 and 31, the spline is the closest on all of them.
+- The piecewise-linear map is the furthest in 8 of the 12 cases. The spline is the furthest with 7 parameters on the three smooth sets, and the flow with 31 on the strong targets.
+
+## Recovery by gradient descent
+
+<Chart name="families-recovery" />
+
+Here nothing is fitted to a known map. A signal and its warped copy are given, and Adam looks for the warp, starting from the identity. A target counts as recovered when the warp that is found is within 0.01 of the true one everywhere.
+
+The flow and the spline are recovered about as often, and the piecewise-linear map less. Each set has 16 targets, so one target is 6 %: differences of that size mean nothing.
+
+The fourth series is the same flow with other parameters: the velocities at the vertices instead of the steps. It is recovered much less often. [Which parameters are recovered](../parameters/) looks into why.
+
+## What it says and what it does not
+
+**What it says.** The closed form is about 30 times cheaper than 50 steps of Runge-Kutta 4 on the same fields, and it inverts to rounding instead of to the error of the steps. Among the exact families, the piecewise-linear map is the cheapest and, in most cases, the least accurate per parameter. The closed-form flow is the most accurate with few parameters. The spline is the most accurate with many, and costs half as much as the flow.
+
+**What it does not say.** The recovery test uses one synthetic signal, 16 targets per set, Adam, no regularisation and no network that predicts the parameters. The fits are what L-BFGS finds from the identity, not a global optimum. And everything was measured once, on one machine.

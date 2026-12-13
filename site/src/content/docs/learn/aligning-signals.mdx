@@ -1,0 +1,121 @@
+---
+title: "Aligning signals"
+description: "Several recordings of the same event, each with its own timing: find the warp of each one that brings them together, and do not let the loss cheat."
+sidebar:
+  label: "7 · Aligning signals"
+---
+
+import Figure from '../../../components/Figure.astro';
+
+Record the same thing several times, a heartbeat, a spoken word, one cycle of a machine, and the recordings never line up. The same features are there, a little earlier in one and a little later in another. Average them as they are and the features blur into each other.
+
+**Aligning** them means finding one warp for each recording so that, once warped, they agree. This is what the library was made for, and this page shows how it is done and the one trap on the way.
+
+## Read, not carried
+
+First a detail that is easy to get backwards. "Warping a signal" can mean two things.
+
+- **Carried**: every feature of the recording moves to where the warp sends its position. This is how the first lessons drew a warped signal.
+- **Read**: the output, at each position, is what the recording has at the place where the warp sends that position. In symbols, *out*(*x*) = *signal*(*w*(*x*)).
+
+The library does the second, in `warp_signal`, as every library that resamples signals or images does: for each sample of the output it looks up where to read, and nothing is left without a value.
+
+<Figure name="read-or-carry" />
+
+Drag the dot on the axis and switch between the two. With the same warp they go in **opposite directions**: where the field pushes right, a carried feature appears later and a read one earlier.
+
+Neither is more right than the other, and each is the other with the inverse warp: reading through a warp gives the same output as carrying by its inverse. Since the inverse of a flow is exact and costs the same, you can have either. What matters is to know which one you have when you look at a field and wonder which way a bump will go.
+
+## One warp for each recording
+
+Here are five recordings of the same three bumps. Each has its own timing, and also its own height, as real recordings do.
+
+To align them, start with five warps that do nothing. Measure how much the warped recordings disagree: the **variance**, the average squared distance of each one to their mean. Then let gradient descent change all five warps at once to make that number smaller.
+
+<Figure name="align" />
+
+Press play. The middle panel is each recording read through its warp, and the thick line is their mean. As the bumps come together the mean stops being a blur and becomes the three bumps. The bottom panel shows what each warp does: how far it moves each point of the axis.
+
+The variance does not reach zero. What is left is mostly the difference in height, and a warp cannot change that: it moves a bump along the axis and cannot make it taller.
+
+## The variance can cheat
+
+A warp cannot make a bump taller. It can make it **narrower**, though, and that is a problem.
+
+Take four series that are already aligned and differ only in the height of one bump. No warp is needed. Now read all four through the same map, one that rushes through the bump.
+
+<Figure name="squeeze" />
+
+Move the slider. The bump gets narrower in the four series at once, so the stretch of the axis where they disagree gets shorter, and the variance falls: to 37 % at a strength of 1 and to 14 % at 2. **Nothing has been aligned.** The series are exactly as far out of step as before, which is not at all.
+
+An optimiser that is asked only to lower the variance is free to do this as well as to align. The map of this figure is one that all the series **share**, and a shared map aligns nothing by itself: it moves every series in the same way. The alignment above shows how much of that there is: its second note says how far the five warps move a point on average, which is the part that they share.
+
+## Three defences
+
+The library has three answers, in `diffwarp.losses`. Two of them are in the figures: choose what to minimise in the alignment, and tick the box in the last figure.
+
+| | The idea | To be set |
+|---|---|---|
+| `smoothness_prior` | Add a penalty for velocity fields that are large or that change quickly along the axis. A strong squeeze needs such a field. | How large and how quick is too much, and the weight of the penalty |
+| `centred` | Subtract from the parameters of each warp their average over the class. A map that all the recordings share is then impossible, and the squeeze of the last figure is exactly such a map. | Nothing |
+| `elastic_variance` | Measure the disagreement in a way that a shared map does not change: when a stretch is squeezed, what happens in it counts for more, by exactly as much. | Nothing |
+
+In the last figure, the elastic variance stays within 1 % of its value up to a strength of 2, and with centred parameters the map is gone altogether, since all of it was shared. Past 2 the elastic variance starts to wobble by a few per cent: the bump is by then on so few samples that they no longer describe it.
+
+A fourth loss, `inverse_consistency`, takes another road: it warps the mean back through the inverse of each warp and compares it with each recording as it was recorded. It uses the exact inverse of the flow, and has nothing to set either.
+
+:::caution[What this does not say]
+These are properties of the losses, measured on synthetic series. The library does not say which one aligns real data best.
+
+And none of them is a guarantee. The elastic variance resists the squeeze only as far as the samples resolve it: a map that crosses the bump between two samples leaves no sample on it, and then both variances fall to zero. [The guide](../../guide/joint-alignment/) has the details.
+:::
+
+## In code
+
+```python
+import torch
+from diffwarp import CPAWarp, losses
+
+warp = CPAWarp(8)
+x = warp.grid(120, dtype=torch.float64)
+
+
+def template(u):                                    # one event: three bumps
+    bump = lambda centre, width: torch.exp(-0.5 * ((u - centre) / width) ** 2)
+    return 0.95 * bump(0.2, 0.05) + 0.5 * bump(0.48, 0.035) + 0.72 * bump(0.77, 0.06)
+
+
+torch.manual_seed(0)
+timing = 0.03 * torch.randn(5, warp.n_params, dtype=torch.float64)    # each recording has its own
+heights = torch.tensor([1, 0.9, 1.1, 0.95, 1.05], dtype=torch.float64)[:, None]
+series = heights * template(warp(x, timing))        # [5, 120]: five recordings
+labels = torch.zeros(5, dtype=torch.long)           # all of one class
+
+theta = torch.zeros(5, warp.n_params, dtype=torch.float64, requires_grad=True)   # one warp each
+optimiser = torch.optim.Adam([theta], lr=0.01)
+for _ in range(300):
+    optimiser.zero_grad()
+    aligned = warp.warp_signal(series, theta)       # each recording read through its warp
+    loss = losses.within_class_variance(aligned, labels, 1)
+    loss = loss + 1e-3 * losses.smoothness_prior(warp, theta, sigma=0.1, length=0.1)
+    loss.backward()
+    optimiser.step()
+
+losses.within_class_variance(series, labels, 1)                            # 0.0209, as recorded
+losses.within_class_variance(warp.warp_signal(series, theta), labels, 1)   # 0.00038: 1.8 % of that
+losses.displacement(warp, theta)        # how far each warp moves the points: 0.015 to 0.033 of the axis
+```
+
+With several classes, `labels` says which class each series belongs to, and each class is aligned to its own mean. The other defences are one line each: `losses.centred(theta, labels, 1)` in place of `theta`, or `losses.elastic_variance(warp, series, theta, labels, 1)` as the loss.
+
+In a real model the parameters are not optimised one recording at a time: a network looks at each series and predicts its `theta`, and what is learned is the network. Nothing else changes, since the parameters are an input like any other.
+
+## Try it
+
+1. In the first figure, make a field that pushes right everywhere and choose **read**. Which way do the bumps of the output move? Check with the dot.
+2. Run the alignment with each of the three choices, and compare two numbers in the notes: how much of the variance is left, and how far the five warps move a point on average. Which choice lets the warps drift together the most?
+3. In the last figure, set the strength to 3. How narrow is the bump? Now tick **Centre the parameters**, and say why the field goes flat.
+
+## Next
+
+Signals have one dimension. Images have two, and volumes three: [Two and three dimensions](../two-dimensions/).

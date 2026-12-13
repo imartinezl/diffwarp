@@ -1,0 +1,27 @@
+---
+/*
+ * The text of a page: Starlight's own. On the pages of Learn, Guide and Benchmarks it also
+ * carries the entries of the glossary, for the script that shows the definition of a word
+ * next to it (src/lib/glossary-tips.js). The entries are read from the page of the glossary
+ * when the site is built: there is one text of each definition.
+ */
+import Default from '@astrojs/starlight/components/MarkdownContent.astro';
+import glossary from '../content/docs/about/glossary.md?raw';
+import { entries } from '../lib/glossary.js';
+import { withBase, withoutBase } from '../sections';
+
+const here = withoutBase(Astro.url.pathname);
+const explained = ['/learn/', '/guide/', '/benchmarks/'].some((under) => here.startsWith(under));
+// `<` written as an escape: no text of an entry can close the script element
+const data = explained ? JSON.stringify({ href: withBase('/about/glossary/'), entries: entries(glossary) }).replace(/</g, '\\u003c') : '';
+---
+
+<Default><slot /></Default>
+{explained && <script type="application/json" id="dw-glossary" is:inline set:html={data} />}
+{
+  explained && (
+    <script>
+      import '../lib/glossary-tips.js';
+    </script>
+  )
+}

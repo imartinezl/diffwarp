@@ -1,0 +1,68 @@
+---
+title: "Memory, and the measurement of FG-CPAB"
+description: "Peak memory and latency against the number of cells, with the gradients of autograd, those written by hand, and other libraries."
+---
+
+import Chart from '../../../components/Chart.astro';
+
+How much memory one evaluation takes, and how long, with each way of computing the gradients. The second half repeats the one-dimensional measurement of the FG-CPAB paper, on the CPU of a laptop and on an NVIDIA GPU, with three other libraries that integrate the same fields.
+
+[Memory and compilation](../../guide/memory-and-compilation/) is the practical side of this page: what each option is and when to use it.
+
+## Peak memory
+
+```bash
+python benchmarks/measure_resources.py cpu compile
+```
+
+<Chart name="memory-peak" />
+
+The result of this evaluation, 16 maps of 125,000 points in float32, takes 7.6 MiB. With the gradients of autograd, the flow takes about 30 times that for inference and about 57 times when training: every step of the closed form keeps a tensor of the size of the result for the backward pass. That memory does not depend on the number of cells: it is the same from 2 to 200.
+
+The other rows are the ways out:
+
+- `gradient="closed_form"` computes the gradients from formulas written by hand, which keep nothing from the forward pass. The points are then computed in blocks, and with `block_size=1024` the memory is little more than the result.
+- `gradient="kernel"` computes the same with compiled functions, and its memory is that of the result. A periodic flow is the exception: bringing the points to the circle takes 5 times the result.
+
+## The measurement of FG-CPAB
+
+```bash
+python benchmarks/fgcpab_protocol.py cpu --compile --difw ../difw --libcpab ../terceros/libcpab
+```
+
+The FG-CPAB paper (arXiv 2610.34766, appendix A) measures 16 maps of 125,000 points in float32: the latency of the forward pass, the latency of `backward()` alone and the peak memory, against the number of cells. Here it is repeated on two machines: the CPU of an Apple laptop with six threads, and a Tesla T4 in a Google Colab session ([On an NVIDIA GPU](../../guide/nvidia/) says how).
+
+<Chart name="protocol" />
+
+### On the CPU
+
+- The time and the memory of diffwarp **do not depend on the number of cells**. Those of difw grow with it: its gradient keeps one value per point and per parameter.
+- With the gradients of autograd, diffwarp is as fast as the C++ extension of difw with 2 cells. With 50 it is 2 times faster forward and 5 times faster backward. It takes more memory than difw below about 17 cells, and less above.
+- `gradient="closed_form"` divides the memory by 9 and multiplies the time of the backward pass by 4.
+- `gradient="kernel"` has the memory of the result, 55 times less than autograd, and the shortest times: 3.8 to 5.6 times faster than the tensor operations forward and 1.7 to 2.2 times backward. Against difw it is 5.5 to 9.0 times faster forward and 2.3 to 8.7 times backward.
+- `torch.compile` is 3 times faster forward than without it and 1.6 times faster backward.
+- libcpab is 55 to 60 times slower forward than diffwarp, and the time of its gradient grows with the number of cells: 140 times that of diffwarp with 2 cells, and 7,800 times with 50, which is three minutes for one `backward()`.
+
+On the maps of this measurement, diffwarp agrees with difw to 3 × 10⁻⁷.
+
+### On an NVIDIA T4
+
+- **FG-CPAB has the fastest forward pass**, 0.4 ms, and its memory is that of the result. As plain tensor operations, diffwarp is 29 to 36 times slower forward and 4 to 10 times slower backward.
+- `gradient="kernel"` brings the forward pass of diffwarp to 1.9 to 2.9 times that of FG-CPAB.
+- Its backward pass is the fastest of the chart: 1.1 to 2.3 ms with any number of cells, against 3.5 to 5.1 ms for FG-CPAB. The two do not do the same work: FG-CPAB integrates again with 50 midpoint steps, as in its paper, and the kernel evaluates the closed form of the gradient. FG-CPAB with fewer steps was not measured.
+- Forward and backward together take 2.0 to 3.3 ms, against 3.9 to 5.6 ms for FG-CPAB.
+- The memory of the kernel is 8.3 to 8.6 MiB, against 7.6: the result, and up to 1 MiB of partial sums in the backward pass.
+- The gradients of difw and of libcpab grow with the number of cells here too: with 50 cells their `backward()` takes 19 and 36 times that of the tensor operations of diffwarp, and 170 and 340 times that of the kernel.
+
+On the maps of this measurement, diffwarp agrees with difw to 9 × 10⁻⁷.
+
+## What it says and what it does not
+
+**What it says.** The cost of diffwarp does not grow with the number of cells, and that of difw and of libcpab does. Without compiling anything, diffwarp pays for it in memory. `gradient="kernel"` brings the memory to that of the result and is the fastest way that the library has. On an NVIDIA GPU, FG-CPAB is still faster forward, and the kernel is faster backward, where it does less work.
+
+**What it does not say.**
+
+- Everything was measured on two machines, and each figure is of one run. On the CPU the rows are not all of the same day: that of `gradient="kernel"` is of 13 December 2026 and the others are older, all with the laptop on mains. Measured together in one session, with the laptop on battery in low power mode, the kernel was 2.8 to 4.6 times faster forward than the tensor operations and 1.4 to 1.8 times backward.
+- The figures of libcpab on the CPU are of 3 runs each, and those of 20 and 50 cells were taken while the machine did other light work.
+- difw is that of its commit `b59a449`. At the commit that the FG-CPAB paper used, it could not be measured on the T4: its extensions do not compile with GCC 13 and CUDA 13.
+- It is one size of problem, in one dimension and in float32.

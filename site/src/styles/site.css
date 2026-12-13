@@ -1,0 +1,91 @@
+/* What the site changes in Starlight's layout. The colours are in theme.css. */
+
+/*
+ * Below 50rem the bar at the top has two rows: the title and the search, and under them the
+ * sections of the site (src/components/Header.astro). Starlight places everything else from
+ * the height of the bar, except two things that it sizes from it: the menu button, which it
+ * centres in the bar, and the logo, which it makes as tall as the bar. Both stay in the first
+ * row, as in a bar of one row.
+ */
+@media (max-width: 49.99rem) {
+  :root {
+    --sl-nav-height: 6rem;
+  }
+
+  button.sl-menu-button {
+    top: calc((3.5rem - var(--sl-menu-button-size)) / 2);
+  }
+
+  .site-title img {
+    height: 2rem;
+  }
+}
+
+/* A figure inside the text of a page keeps its distance from the paragraphs around it */
+.sl-markdown-content .dw-figure {
+  margin-block: 1.75rem;
+}
+
+/*
+ * A word of the glossary in the text of a page (src/lib/glossary-tips.js): the colour of the
+ * text around it and dots under it. It is a link to its entry of the glossary.
+ */
+.sl-markdown-content a.dw-term {
+  color: inherit;
+  text-decoration: underline dotted var(--sl-color-gray-3);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.22em;
+  cursor: help;
+}
+
+.sl-markdown-content a.dw-term:hover,
+.sl-markdown-content a.dw-term[aria-describedby] {
+  color: inherit;
+  text-decoration-color: var(--sl-color-text-accent);
+}
+
+/* Its definition, in a box next to the word */
+.dw-term-tip {
+  position: absolute;
+  z-index: 3; /* over the text, under the bar at the top */
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 1rem));
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--dw-border);
+  border-radius: 0.5rem;
+  background: var(--dw-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
+  font-size: var(--sl-text-sm);
+  line-height: 1.5;
+  color: var(--dw-muted);
+}
+
+.dw-term-tip[hidden],
+.dw-term-hint[hidden] {
+  display: none;
+}
+
+.dw-term-tip strong,
+.dw-term-hint {
+  display: block;
+}
+
+.dw-term-tip strong {
+  margin-bottom: 0.15rem;
+  color: var(--dw-ink);
+}
+
+.dw-term-hint {
+  margin-top: 0.4rem;
+  font-size: var(--sl-text-xs);
+}
+
+@media print {
+  .sl-markdown-content a.dw-term {
+    text-decoration: none;
+  }
+
+  .dw-term-tip {
+    display: none;
+  }
+}

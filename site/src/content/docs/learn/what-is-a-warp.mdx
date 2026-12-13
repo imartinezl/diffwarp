@@ -1,0 +1,85 @@
+---
+title: "What is a warp?"
+description: "A warp moves every point of an axis without changing their order. Start here if the word is new to you."
+sidebar:
+  label: "1 · What is a warp?"
+---
+
+import Figure from '../../../components/Figure.astro';
+
+A **warp** is a rule that moves every point of an axis to a new place, without ever letting two points swap. When the axis is time, a warp makes some parts of a signal play slower and others faster. The signal keeps its shape: nothing is added, nothing is removed and nothing changes order.
+
+This page lets you make a warp by hand, shows the two ways of drawing one, and explains the words that come with it.
+
+## Stretch a signal by hand
+
+The signal below has three bumps. Under it there are two copies of its axis: the upper one shows where seven of its points start, the lower one where they end. Drag a dot on the lower one.
+
+<Figure name="warp-by-hand" />
+
+Three things to notice:
+
+- A bump moves sideways and gets wider or narrower, but it never changes height. A warp acts on the axis only.
+- The two ends do not move. So when you stretch one part, some other part has to be squeezed to make room.
+- **Move nothing** puts every dot under the place where it started. That warp is called the **identity**, and every family of warps contains it.
+
+## Why the order matters
+
+While you drag, a dot stops just before it reaches its neighbour. Tick **Let points overtake each other** and pull one dot past the next.
+
+The lines cross, and between them the signal runs backwards and lands on top of itself. Two different moments of the old signal now sit at the same place of the new one, and afterwards there is no way to tell which was which. A map that folds **cannot be undone**.
+
+That is why a warp is not allowed to fold. A map that keeps the order of the points is called **increasing**, or monotonic, and it can always be undone: follow each line back up.
+
+## The same thing, as a curve
+
+There is a second way of drawing a warp, and it is the one you will find in the rest of this site and in every paper. Put where a point *starts* on the horizontal axis and where it *ends* on the vertical one. The whole warp is then one curve.
+
+<Figure name="warp-as-curve" />
+
+It is the same warp as in the first figure: move a dot in either and the other follows. To read the curve:
+
+- The dashed diagonal is the identity: every point ends where it started.
+- Where the curve is **above** the diagonal, points have moved to the right; **below**, to the left.
+- Where the curve is **steeper** than the diagonal, the signal is stretched; where it is **flatter**, it is squeezed. The slope is the amount of stretch: 2 means twice as wide, 0.5 means half.
+- Keeping the order means that the curve **never goes down**.
+
+## Three words
+
+**Increasing.** The map keeps the order of the points, so it can be undone. Everything on this page is about that.
+
+**Diffeomorphic.** An increasing map that is also smooth, with no corners, and whose inverse is smooth too. The map you made by hand is increasing but it is not smooth: at each dot the stretch jumps from one value to another. The warps of the next lessons do not have that jump.
+
+**Differentiable.** This is about something else: how a warp is *chosen*. A program does not drag dots. It describes the warp with a few numbers, its **parameters**, and changes them little by little until the warp does its job, for example until two recordings of the same word line up. To know which way to change each number, it needs the answer to a question: *if this parameter grows a little, does the result get better or worse, and by how much?* A warp is differentiable when that answer, the gradient, can be computed. Then the warp can be found by gradient descent, and it can be one more layer of a neural network.
+
+## In code
+
+The map of the figures, six straight pieces between seven points, is one of the families of the library:
+
+```python
+import torch
+from diffwarp import PiecewiseLinearWarp
+
+warp = PiecewiseLinearWarp(n_segments=6)        # six straight pieces, as in the figures
+params = torch.zeros(1, warp.n_params)          # all zeros: the warp that moves nothing
+params[0, 2] = 1.0                              # make the third piece taller than the rest
+
+x = warp.grid(7)                                # the seven points of the figures
+y = warp(x, params)                             # where each one goes
+# tensor([[0.0000, 0.1296, 0.2591, 0.6113, 0.7409, 0.8704, 1.0000]])
+
+warp.inverse(y, params)                         # back where they started
+# tensor([[0.0000, 0.1667, 0.3333, 0.5000, 0.6667, 0.8333, 1.0000]])
+```
+
+The parameters are not the positions of the dots. They are six numbers without any restriction, and the library turns them into six positive heights that add up to 1. That is how the map stays increasing whatever the numbers are, which is what gradient descent needs: it can change any parameter in any direction and never produce a fold.
+
+## Try it
+
+1. Make the middle bump about twice as wide without moving the first bump. Which parts of the signal had to be squeezed?
+2. In the second figure, give one piece a slope of 3. Look at the other slopes: the six of them always average 1. Why? (The ends do not move.)
+3. Let the points overtake, fold the map, and find the fold in the second figure. What does the curve do there?
+
+## Next
+
+Placing dots by hand is fine for six pieces. The main family of the library takes another road: it does not say where each point ends, it says how fast each point moves. That is [Velocity fields and flows](../fields-and-flows/).

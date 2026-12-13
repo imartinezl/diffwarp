@@ -1,0 +1,82 @@
+---
+title: "Velocity fields and flows"
+description: "Give every place of the axis a velocity and let the points move: the map that comes out keeps the order by itself."
+sidebar:
+  label: "2 · Velocity fields and flows"
+---
+
+import Figure from '../../../components/Figure.astro';
+
+In [the first lesson](../what-is-a-warp/) a warp was made by saying where each point **ends**. That needed a rule on top, that no dot may pass its neighbour.
+
+There is another way. Do not say where a point ends: say how fast it **moves**. Give every place of the axis a velocity, let all the points move for a while, and look at where they are. The map that comes out keeps the order by itself, with no rule to enforce.
+
+## A velocity at every place
+
+Think of the axis as a canal with a current that is not the same everywhere. The lower drawing is that current, the **velocity field**: above the dashed line it pushes to the right, below it to the left, and the further from the line, the faster. The upper drawing is a row of points left to drift in it.
+
+<Figure name="field-particles" />
+
+Drag the dots of the field and watch what the points do:
+
+- The arrow over a point is the velocity of the field at the place where the point is **now**. As the point moves, its velocity changes with it.
+- Points bunch up where the field goes from pushing right to pushing left, and spread out where it goes from left to right.
+- The field is zero at the two ends, so the ends stay put. A point that sits exactly where the field crosses zero does not move either.
+
+This field is described by nine numbers: its value at nine places, the **vertices**, with a straight line between each two. The eight stretches between vertices are the **cells**. A field like this is called *continuous piecewise-affine*, CPA for short: continuous because it has no jumps, piecewise-affine because it is a straight line in each cell. That is the CPA in `CPAWarp`.
+
+## Paths never cross
+
+Here are the same points with time drawn downwards. Each line is the path of one point, from where it starts, at the top, to where it is after a time of 1, at the bottom.
+
+<Figure name="space-time" />
+
+However you shape the field, **two paths never meet**. The reason is short. At each place there is one velocity and only one. If two points were ever at the same place at the same moment, they would move in exactly the same way from then on, and also before: they would be the same point.
+
+So a point that starts to the left of another stays to its left for ever. The order is kept, and nobody had to ask for it.
+
+## The flow is the warp
+
+Let every point move for a time of 1 and draw where it ends against where it started, as in the first lesson. That map is called the **flow** of the field, and it is the warp.
+
+<Figure name="field-to-map" />
+
+Two things make this a good way of building warps:
+
+- **Any field gives a warp.** The curve goes up whatever you do to the dots. A program that looks for a warp can change the nine numbers freely, in any direction, and what it gets is always a valid warp.
+- **The warp is smooth.** The field has corners at the vertices, but the curve has none: its slope changes without jumps. In the words of the first lesson, it is a diffeomorphism.
+
+A field that is zero everywhere moves nothing: it gives the identity. A weak field gives a warp that is close to it.
+
+:::note[In exact arithmetic]
+A computer keeps a limited number of digits. A very strong field squeezes points closer than those digits can tell apart, and then two of them can come out equal. Keep the parameters small at first: the [Quickstart](../../guide/quickstart/) says how small.
+:::
+
+## In code
+
+```python
+import torch
+from diffwarp import CPAWarp, nodal_basis
+
+warp = CPAWarp(8, basis=nodal_basis(8))         # the parameters are the velocities at the 7 inner vertices
+theta = torch.tensor([[0.09, 0.14, 0.06, -0.05, -0.12, -0.06, 0.07]])
+
+x = warp.grid(9)                                # the 9 vertices
+warp.velocity(x, theta)                         # the field there: zero at both ends, theta in between
+# tensor([[ 0.00,  0.09,  0.14,  0.06, -0.05, -0.12, -0.06,  0.07,  0.00]])
+
+warp(x, theta)                                  # where each vertex is after a time of 1
+# tensor([[0.0000, 0.2357, 0.3534, 0.4149, 0.4667, 0.5331, 0.6730, 0.9286, 1.0000]])
+```
+
+These are the numbers that the figures start with. `nodal_basis` makes the parameters the velocities at the vertices, which is what you drag here. Without it, `CPAWarp` describes the same fields with other numbers that are easier to find by gradient descent: that is the subject of [Which parameters to optimise](../parameters/).
+
+## Try it
+
+1. Make a field that pushes right everywhere except at the ends. Where do the points pile up?
+2. Make a point stand still in the middle of the interval. What does the field do there, and what do the paths around it look like?
+3. Find a field that squeezes the middle bump of the signal and leaves the other two almost alone.
+
+## Next
+
+To use a flow, a program has to compute where each point ends. The obvious way is to take many small steps. For fields like these there is a formula that gives the answer in one go: [The closed form](../closed-form/).

@@ -1,0 +1,148 @@
+---
+/*
+ * The bar at the top: Starlight's own (title, search, theme), with the sections of the site
+ * between the title and the search. Below 50rem the sections are a second row of the bar,
+ * which scrolls sideways (the heights are in src/styles/site.css).
+ *
+ * Below 50rem Starlight keeps the choice of theme in the menu of the sidebar. A page with
+ * no sidebar (the home page, the playground) has no such menu: there the choice stays in
+ * the bar. The link to the repository, if the site has one, does not fit next to it: on
+ * those pages and at that width it is left out of the bar (the home page has it in its text).
+ */
+import Search from 'virtual:starlight/components/Search';
+import SiteTitle from 'virtual:starlight/components/SiteTitle';
+import SocialIcons from 'virtual:starlight/components/SocialIcons';
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+import { sections, withBase, withoutBase } from '../sections';
+
+const here = withoutBase(Astro.url.pathname);
+const { hasSidebar } = Astro.locals.starlightRoute;
+---
+
+<div class="header">
+  <div class="title-wrapper sl-flex"><SiteTitle /></div>
+  <nav class="sections print:hidden" aria-label="Sections">
+    {
+      sections.map(({ label, href, under }) => (
+        <a href={withBase(href)} class:list={{ current: here.startsWith(under) }} aria-current={here.startsWith(under) ? 'true' : undefined}>
+          {label}
+        </a>
+      ))
+    }
+  </nav>
+  <div class="search sl-flex print:hidden"><Search /></div>
+  <div class:list={['print:hidden right-group', hasSidebar ? 'sl-hidden md:sl-flex' : 'sl-flex']}>
+    <div class="sl-flex social-icons"><SocialIcons /></div>
+    <ThemeSelect />
+  </div>
+</div>
+
+<style>
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--sl-nav-gap);
+    justify-content: space-between;
+    align-items: center;
+    align-content: space-between;
+    height: 100%;
+  }
+
+  .title-wrapper {
+    /* A long title must not cover the search and the menu button on a narrow screen */
+    overflow: clip;
+    padding: 0.25rem;
+    margin: -0.25rem;
+    min-width: 0;
+  }
+
+  .search {
+    margin-inline-start: auto; /* below 50rem: at the end of the row, with the theme if it is there */
+  }
+
+  .sections {
+    order: 9; /* below 50rem: a row of its own, under the title and the search */
+    flex: 0 0 calc(100% + 1rem); /* the row and the padding of its first and last links */
+    display: flex;
+    gap: 0.25rem;
+    min-width: 0;
+    margin-inline: -0.5rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    /* The links that do not fit fade out at the end: the row scrolls. The last one scrolls clear of the fade */
+    padding-inline-end: 2rem;
+    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+  }
+
+  /* On a page with a sidebar the bar leaves room for the menu button: the row runs under it */
+  :global([data-has-sidebar]) .sections {
+    flex-basis: calc(100% + 1rem + var(--sl-nav-gap) + var(--sl-menu-button-size));
+  }
+
+  .sections a {
+    flex: none;
+    padding: 0.3rem 0.6rem;
+    border-radius: 0.5rem;
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+    font-weight: 500;
+    line-height: 1.5;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .sections a:hover {
+    color: var(--sl-color-white);
+    background-color: var(--sl-color-gray-5);
+  }
+
+  .sections a.current {
+    color: var(--sl-color-text-accent);
+    background-color: var(--sl-color-accent-low);
+  }
+
+  .right-group,
+  .social-icons {
+    gap: 1rem;
+    align-items: center;
+  }
+
+  @media (max-width: 49.99rem) {
+    .social-icons {
+      display: none;
+    }
+  }
+
+  .social-icons:not(:empty)::after {
+    content: '';
+    height: 2rem;
+    border-inline-end: 1px solid var(--sl-color-gray-5);
+  }
+
+  @media (min-width: 50rem) {
+    .header {
+      display: grid;
+      /*
+       * Title, sections, search (what is left, up to 14rem), theme. The sections keep their
+       * width while there is room: the search gives way first, down to 8rem, and only then
+       * does the row of the sections scroll.
+       */
+      grid-template-columns: auto minmax(0, auto) minmax(8rem, 1fr) auto;
+      gap: var(--sl-nav-gap);
+      align-content: center;
+    }
+
+    .search {
+      justify-self: end;
+      width: 100%;
+      max-width: 14rem;
+      margin-inline-start: 0;
+    }
+
+    .sections,
+    :global([data-has-sidebar]) .sections {
+      order: 0;
+      margin-inline: 0.5rem 0;
+    }
+  }
+</style>

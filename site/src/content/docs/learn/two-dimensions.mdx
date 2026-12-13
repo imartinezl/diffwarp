@@ -1,0 +1,132 @@
+---
+title: "Two and three dimensions"
+description: "Images and volumes need maps of a square or a box. One is built from the one-dimensional flow, a coordinate at a time, and another follows the flow itself across triangles."
+sidebar:
+  label: "8 · Two and three dimensions"
+---
+
+import Figure from '../../../components/Figure.astro';
+
+A signal lives on a line, and a warp of it moves points along the line. An image lives on a square, and to deform it the points must move in the plane: a little to the right here, up and to the left there. A volume, such as a medical scan, needs the same in three dimensions.
+
+The ideas of the first lessons carry over: a velocity at each vertex of a grid, and a flow that carries the points. The properties that mattered carry over too, with new names. A map of the plane should not **fold**, which is what "increasing" becomes: no two points may end in the same place. And its inverse should be exact.
+
+The formula does not carry over so easily. This page shows the two ways in which the library gets around that.
+
+## Why it is harder
+
+In one dimension a point crossed its cell from one end to the other, and both the motion and the moment of leaving had a formula.
+
+In the plane the cell is a square or a triangle, and a point can leave it through any side, along a curved path. Inside the cell the motion can still be written down. The moment at which the path meets a side cannot: it is the solution of an equation with no formula.
+
+So there are two ways to go on. One is to build a different map, out of pieces that do have a formula. The other is to keep the flow and solve that equation with care.
+
+## One coordinate at a time
+
+`BoxWarp` takes the first way. It moves the points **along one coordinate at a time**.
+
+Freeze the height of every point and let them move only left and right. Each horizontal line is then on its own, and along it the horizontal velocity is a field of one variable, straight between the lines of the grid: exactly the field of [lesson 2](../fields-and-flows/). Its flow is the closed form of [lesson 3](../closed-form/). Then freeze the horizontal position and do the same up and down.
+
+A step of the map is three such moves in a row: left and right for half of the time, up and down for all of it, and left and right again for the other half. Going out and back in this way makes the result more accurate than doing each coordinate once.
+
+<Figure name="box-warp" />
+
+Drag a dot to change the velocity at a vertex of the grid. The velocity is zero on the sides of the square, so no point leaves it. The slider is the time, as in [lesson 4](../inverse-and-time/): at −1 the map is undone.
+
+Everything good about this map comes from its pieces, each of which is a one-dimensional flow:
+
+- **The inverse is exact.** It is the same moves, backwards and in the reverse order. It costs what the map costs, whatever the strength of the field.
+- **It cannot fold.** Each move stretches or squeezes along one coordinate, by an amount that is known and positive. The change of area of the whole map is the product of those amounts: also known, also positive. This is the **Jacobian determinant**, the stretch of lesson 4 in more dimensions.
+
+## The map and the flow
+
+The map of `BoxWarp` is not the flow of its field. Carrying a point left and right and then up and down is not the same as carrying it along the arrows: the path is a staircase.
+
+<Figure name="box-stages" />
+
+The figure follows nine points through the moves of the map, next to the paths that the flow of the whole field would give them. It uses the field of the figure above, so change it there. The points travel for a time of 3, three times what a map uses, so that the paths are long enough to see.
+
+With one step the staircase is coarse and ends near the end of the curve, but not on it. Choose more steps: each one is shorter, the staircase hugs the curve, and the ends come together. Once the steps are short, the distance falls by about four each time their number doubles.
+
+Two things to keep in mind:
+
+- **The map is exact with any number of steps.** Its inverse and its change of area are exact for the map that it is. The steps only decide how close that map is to the flow, and for most uses that does not matter: what is wanted is a rich family of maps that can be inverted.
+- **The time is not quite the time of a flow.** Two halves of the time are the whole time done with twice the steps, and not with the same ones.
+
+## The flow itself, on triangles
+
+`TriangleWarp` takes the second way. It is the flow of its field, with no steps.
+
+Every cell of the grid is cut into four triangles around its centre, and the field has a velocity at every corner and every centre. Inside a triangle the field is as simple as a field of the plane can be, and the path of a point has a formula. The moment of leaving the triangle does not, but it is the root of a function of one variable that is known exactly, and the library finds that root to the last digit. The point is then followed from triangle to triangle until its time is used up.
+
+<Figure name="triangle-flow" />
+
+Drag the large dot to choose where a point starts. Its path is drawn with a mark at each edge that it crosses.
+
+Because it is the flow, everything from lesson 4 holds again: two stretches of time add up, a negative time is the inverse, and the change of area comes from adding up, along the path, how much each triangle expands or contracts.
+
+It has a price. A point costs what the triangles that it crosses cost, so the map is slower for a strong field and for a fine mesh, and it is the slowest map of the library. It is also for the plane only: in three dimensions the search for the moment of leaving has no such handle.
+
+## Which one
+
+| | `BoxWarp` | `TriangleWarp` |
+|---|---|---|
+| What it is | moves along one coordinate at a time | the flow of the field |
+| Dimensions | 2 and 3 | 2 |
+| Inverse | exact | exact |
+| Change of area | exact, positive | exact, positive |
+| Two halves of the time | the whole, with twice the steps | the whole |
+| Cost | lower; can be compiled | the highest of the library |
+
+Both deform an image as `warp_signal` deforms a signal, by **reading** it at the warped positions ([the last lesson](../aligning-signals/) explains the word): that is `warp_image`.
+
+How fast they are, and how they compare with the usual way of deforming images, is in [Benchmarks](../../benchmarks/box-warp/). In short: `BoxWarp` recovers a deformation as well as the usual method, with an inverse that is exact where the usual one is off by a tenth of a pixel, and it is slower unless it is compiled. `TriangleWarp` has been compared with other ways of integrating a field, and has not yet been used to fit anything.
+
+## In code
+
+```python
+import torch
+from diffwarp import BoxWarp, TriangleWarp
+
+torch.manual_seed(0)
+box = BoxWarp(n_cells=(8, 8), n_steps=2)             # 8 x 8 cells on the unit square; 126 parameters
+weights = 0.03 * torch.randn(4, box.n_params, dtype=torch.float64)   # one map per row
+points = box.grid((64, 48), dtype=torch.float64)     # [3072, 2]: the pixels of a 64 x 48 image
+
+moved = box(points, weights)                         # [4, 3072, 2]
+(box.inverse(moved, weights) - points).abs().max()   # 3e-16: the same moves, backwards
+moved, log_det = box.forward_with_log_determinant(points, weights)
+log_det.exp().min(), log_det.exp().max()             # areas change by 0.45 to 2.58 times: never zero
+
+images = torch.randn(4, 3, 64, 48, dtype=torch.float64)   # [batch, channels, height, width]
+warped = box.warp_image(images, weights)             # each image read at the warped positions
+
+flow = box(points, weights, n_steps=256)             # very close to the flow of the whole field
+for n in (1, 2, 4, 8):
+    print(n, (box(points, weights, n_steps=n) - flow).abs().max())
+# 1: 0.015 · 2: 0.0038 · 4: 0.0010 · 8: 0.0002
+
+mesh = TriangleWarp(n_cells=(8, 8))                  # 8 x 8 squares of four triangles; 254 parameters
+speeds = 0.03 * torch.randn(4, mesh.n_params, dtype=torch.float64)   # the velocities at the vertices
+carried = mesh(points, speeds)                       # where each point is after a time of 1
+(mesh.inverse(carried, speeds) - points).abs().max() # 7e-16: the flow, backwards
+halfway = mesh(points, speeds, t=0.5)
+(mesh(halfway, speeds, t=0.5) - carried).abs().max() # 3e-16: two halves are the whole
+```
+
+For a volume, give three numbers: `BoxWarp(n_cells=(8, 8, 8))` maps the unit cube onto itself, and `warp_image` then takes volumes `[batch, channels, depth, height, width]`.
+
+## Try it
+
+1. In the first figure, drag the dots so that the arrows turn around the centre. Take the time to −1. Does the grid turn the other way by the same amount?
+2. Make the strongest field that you can and look at the first note. How small does the area of a square get? Can you make it zero?
+3. In the second figure, compare `n_steps = 1` and `n_steps = 8` on the same field. Then weaken the field in the first figure: how many steps does a weak field need?
+4. In the third figure, start the point near a corner of the square, where the field is slow, and then near the middle. How many triangles does it cross in each case?
+
+## Where to go from here
+
+That is the last lesson. From here:
+
+- [The Playground](../../playground/) has every control of the one-dimensional warp in one place.
+- [The Guide](../../guide/quickstart/) goes through the library task by task, with code to copy.
+- [The API reference](../../api/) lists every class and function.

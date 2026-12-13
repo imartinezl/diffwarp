@@ -1,0 +1,129 @@
+---
+title: "Which parameters to optimise"
+description: "The same maps can be described by different numbers, and gradient descent finds some of them far more easily than others."
+sidebar:
+  label: "6 · Which parameters to optimise"
+---
+
+import Figure from '../../../components/Figure.astro';
+
+In practice nobody sets a warp by hand. It is **found**: you say what a good warp would do, for example make one signal look like another, and an optimiser changes the parameters little by little until it does. That is gradient descent, the method behind all of deep learning.
+
+Gradient descent does not see maps. It sees a list of numbers, and it moves each one a little in the direction that helps. So it matters which numbers describe the map, even when they describe exactly the same maps. This page shows two ways of describing the fields of a flow, and why the library uses the less obvious one.
+
+## Two ways to describe one field
+
+The obvious parameters of a field are the ones you have been dragging since [lesson 2](../fields-and-flows/): the **velocity at each vertex**. One number per dot.
+
+The other way is to say how the field **changes** at each vertex. A parameter is then a *step*: just before its vertex the field climbs by that amount, and to keep the two ends of the axis still, the whole field is tilted back down by a ramp. The result is a field that pushes everything on the left of the vertex one way and everything on the right the other way.
+
+<Figure name="one-parameter" />
+
+The figure changes **one** parameter of each kind and draws the field that it gives. Choose the vertex and the value.
+
+- **The velocity at a vertex** moves the points of the two cells next to it, and no others. It acts *locally*.
+- **A step** moves almost the whole axis: the points on each side of the vertex in opposite directions. It acts *to one side*.
+
+These are two languages for the same fields. Any field can be written with seven velocities or with seven steps (for eight cells), and the maps are identical. What changes is what happens when an optimiser nudges the numbers one at a time.
+
+## A race
+
+Here is a concrete problem. There is a signal and a copy of it that some unknown warp has deformed. Find the warp, starting from the one that moves nothing and following the gradient for 600 steps. The two columns solve the same problem with the same fields. Only the parameters differ.
+
+<Figure name="descent-race" />
+
+In each column, the top panel is the signal read through the warp found so far, over the copy that it should match. The bottom panel is how far the warp moves each point, over the truth.
+
+Press play. With the target that the figure starts with:
+
+- **With the steps**, the displacement grows into the shape of the true one and settles on it.
+- **With the velocities at the vertices**, it goes wrong early. Some stretch of the axis moves the wrong way, the signal there matches a *different* wave of the copy, and the fit stays there. Its signal agrees with the copy in places, which is why the optimiser is content.
+
+Try **New target** a few times, and the **mild** targets, which are closer to the identity. The velocities do find some of them.
+
+### Why it happens
+
+A signal with waves looks the same one wave further on. If a piece of the signal has to move right by a third of a wave, moving it left by two thirds matches almost as well, and from the starting point nothing says which is right except the neighbouring pieces.
+
+A parameter that acts locally decides for its own piece alone. If a few of them choose the wrong direction, the map ends with a stretch that goes one way next to a stretch that goes the other, and between them a point that does not move and should have. Getting out would mean first making the match worse, and following the gradient does not do that.
+
+A step moves everything to one side at once, so the first move is already a broad shift in roughly the right direction, and the pieces are not left to decide alone.
+
+The waves are what sets the trap. With only the slowest wave of the signal, the study below recovers 91 % of its mild targets with the vertex velocities, and with all three waves 56 %.
+
+## What the study measured
+
+The study of the library (`benchmarks/recovery_study.py`) runs this race on 32 targets of each kind and counts how often the warp is **recovered**, meaning closer than 0.01 to the truth everywhere. The mild targets move the points by 0.06 of the axis at most, in the median, and the medium ones by 0.12.
+
+| Parameters | Each one acts | Recovered, mild | Recovered, medium |
+|---|---|---|---|
+| Flow, velocities at the vertices | locally | 56 % | 16 % |
+| **Flow, steps** | to one side | **100 %** | **81 %** |
+| Straight pieces, heights at the knots | locally | 62 % | 12 % |
+| Straight pieces, as the library has them | to one side | 97 % | 72 % |
+| Spline, as the library has it | to one side | 97 % | 78 % |
+
+Three things that it found:
+
+- **It is the parameters and not the family.** The straight pieces fail in the same way when their parameters are the heights at the knots, and work when they are rises that add up, which also move everything to one side.
+- **The failures are of one kind.** In 98 % of the failed fits with local parameters, the fit has points that stay still where the target has none: a stretch of the axis went the wrong way and got squeezed.
+- **The first step tells.** With the steps, the very first move of the optimiser already points along the true displacement: the cosine between the two is 0.86 on the mild targets and 0.79 on the medium ones. With the vertex velocities it is 0.75 and 0.41.
+
+This is why the steps are the default of `CPAWarp`. The vertex velocities are one argument away, and the figures of the first lessons use them because they are the ones you can see and drag.
+
+:::caution[What this does not say]
+The study is about one synthetic signal, plain gradient descent from the identity, and parameters that are optimised directly. It is not a result about real data.
+
+In particular, the advantage **was not there** when a neural network predicted the parameters. In an experiment that aligned 20 data sets of real time series for classification, the vertex velocities were 0.006 ahead in mean accuracy with one loss, well inside the noise, and 0.012 behind with another, a difference that could still be chance given how many comparisons were made. Why a network does not need the steps has not been looked into.
+:::
+
+## In code
+
+```python
+import math
+import torch
+from diffwarp import CPAWarp, nodal_basis
+
+steps = CPAWarp(8)                                  # the default: steps of the field
+nodal = CPAWarp(8, basis=nodal_basis(8))            # the velocities at the vertices
+
+theta = torch.zeros(1, 7, dtype=torch.float64)
+theta[0, 3] = 0.1                                   # one parameter: that of the vertex at 0.5
+nodal.vertex_velocities(theta)   # [0, 0, 0, 0, 0.1, 0, 0, 0, 0]
+steps.vertex_velocities(theta)   # [0, -0.0125, -0.025, -0.0375, 0.05, 0.0375, 0.025, 0.0125, 0]
+
+
+def signal(u):
+    return torch.sin(4 * math.pi * u) + 0.6 * torch.sin(10 * math.pi * u + 0.7) + 0.3 * torch.cos(18 * math.pi * u)
+
+
+x = torch.linspace(0, 1, 201, dtype=torch.float64)
+target = x + 0.08 * torch.sin(2 * math.pi * x)      # the warp to be found
+
+
+def recover(warp):
+    theta = torch.zeros(1, warp.n_params, dtype=torch.float64, requires_grad=True)
+    optimiser = torch.optim.Adam([theta], lr=0.003)
+    for _ in range(600):
+        optimiser.zero_grad()
+        loss = (signal(warp(x, theta)) - signal(target)).square().mean()
+        loss.backward()
+        optimiser.step()
+    return (warp(x, theta) - target).abs().max()
+
+
+recover(CPAWarp(17))                                                    # 0.0005: recovered
+recover(CPAWarp(17, basis=nodal_basis(17, dtype=torch.float64)))        # 0.13: not recovered
+```
+
+`basis` takes any matrix whose columns are fields, so other parameters are possible: see [Bases](../../api/bases/) in the reference.
+
+## Try it
+
+1. In the first figure, set the value to its largest and move the vertex from one end to the other. Where does a step squeeze the axis, and where does it stretch it?
+2. In the race, press **New target** until the velocities at the vertices win or draw. Is the target that they recover a mild-looking one?
+3. Watch a failed run again from the start. At which step can you first tell that it has gone wrong? Look at the bottom panel, not at the signal.
+
+## Next
+
+Finding the warp between a signal and its copy is a toy problem. The real one has many signals and no copy to compare with: [Aligning signals](../aligning-signals/).

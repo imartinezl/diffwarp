@@ -1,0 +1,100 @@
+---
+title: "The closed form"
+description: "Inside a cell the motion has a formula. Chaining cells gives the whole flow with no steps and no step size to choose."
+sidebar:
+  label: "3 · The closed form"
+---
+
+import Figure from '../../../components/Figure.astro';
+
+[The last lesson](../fields-and-flows/) ended with a job to do: given a velocity field, find where each point is after a time of 1. This page shows the two ways of doing it, and why `CPAWarp` uses the second.
+
+## The obvious way: small steps
+
+Look at the velocity where the point is, move in a straight line at that velocity for a short time, look again, and repeat. This is the method of Euler, and with refinements it is what every general solver of differential equations does. It works for any field. It also has a price:
+
+- Each step is a little wrong, because the velocity changes during the step and the step ignores it.
+- To be less wrong you take more steps, and each one costs time and memory.
+- How many are enough depends on the field, which you do not know in advance when the field is being learned.
+
+## Inside one cell there is a formula
+
+The fields of this library are straight lines inside each cell. So inside a cell the velocity of a point changes in proportion to how far it has moved, and a quantity whose rate of change is proportional to itself is an exponential, as in compound interest or a cup of coffee cooling down.
+
+If a point starts where the velocity is *u*, in a cell where the velocity changes by *a* per unit of length, then after a time *t* it has moved
+
+> *u* · (e<sup>*a t*</sup> − 1) / *a*
+
+and when *a* is zero, so the velocity is the same everywhere in the cell, simply *u* · *t*. There is nothing to approximate.
+
+<Figure name="one-cell" />
+
+The violet curve is that formula. The orange line is Euler with a few straight steps over the same time.
+
+- With one step, the point keeps the velocity it started with all the way, and misses by a lot.
+- More steps come closer, but the error only shrinks: it does not vanish.
+- The formula costs the same whether the time is 1 or 100.
+
+## From cell to cell
+
+A whole field has several cells, and each has its own formula. A point uses the formula of its cell until it reaches the border, and then switches.
+
+The moment of the switch has a formula as well. Solving the one above for the time it takes to cover the distance *d* to the border gives
+
+> log(1 + *a d* / *u*) / *a*
+
+So the whole trip is a short loop: work out the time to the border; if it is more than the time that is left, apply the formula and stop; if not, jump to the border, take that time off, and go on in the next cell.
+
+<Figure name="cell-hops" />
+
+Drag the dot at the top to change where the point starts, and the dots of the field to change the trip. The point travels here for a time of 3, three times what a warp uses, so that it crosses more cells.
+
+A point moves in one direction only, so it enters each cell at most once: with eight cells the loop runs eight times at most, however strong the field and however long the time.
+
+## What it buys
+
+This figure draws the map twice: once with the closed form and once with a fixed number of steps. The band on the right is the difference between the two.
+
+<Figure name="closed-vs-steps" />
+
+- **No number of steps to choose.** The closed form is exact up to the rounding of the computer. With steps, accuracy is bought with time.
+- **Always a warp.** With steps that are too long for the field, the stepped map goes down in places: it folds. Set Euler to two steps to see it. The closed form cannot fold.
+- **An inverse that is exact.** Going there and coming back with the closed form returns to the start. With steps it does not, because the steps back do not retrace the steps there.
+
+Even 50 steps of Runge-Kutta 4, a far better method than Euler, stay about a hundred-thousandth away for the field this figure starts with. The corners of the field at the vertices are the reason: the method assumes a field without them.
+
+## In code
+
+`NumericCPAWarp` is the same family of fields integrated in steps, kept in the library to compare against:
+
+```python
+import torch
+from diffwarp import CPAWarp, NumericCPAWarp, nodal_basis
+
+basis = nodal_basis(8)                                      # parameters: velocities at the vertices
+exact = CPAWarp(8, basis=basis)                             # the closed form
+steps = NumericCPAWarp(8, n_steps=2, method="euler", basis=basis)
+
+theta = torch.tensor([[0.26, 0.30, 0.10, -0.28, -0.30, -0.05, 0.20]], dtype=torch.float64)
+x = exact.grid(1000, dtype=torch.float64)
+
+y = exact(x, theta)
+y_steps = steps(x, theta)
+
+(y_steps - y).abs().max()                                   # 0.09: two steps are far off
+(y_steps[:, 1:] > y_steps[:, :-1]).all()                    # False: the stepped map folds
+(exact.inverse(y, theta) - x).abs().max()                   # 1e-15: the inverse is exact
+(steps.inverse(y_steps, theta) - x).abs().max()             # 0.45: this one is not
+```
+
+This is the field that the last figure starts with. With 50 steps of `"rk4"` the first number drops to 0.00001 and the last to 0.0000007: good enough for many uses, at fifty times the work per point.
+
+## Try it
+
+1. In the first figure, make the field go from positive to negative. The point slows down and never reaches the dashed line. Why not? (Look at what the velocity is there.)
+2. In the second figure, find a starting point that crosses four cells. Then make the field so that no point crosses any.
+3. In the third figure, how many Euler steps does it take for the map to stop folding? And to be within 0.001 of the closed form? Try the same with Runge-Kutta 4.
+
+## Next
+
+The formula also runs backwards, and for any length of time. That is what [The inverse, and time](../inverse-and-time/) is about.

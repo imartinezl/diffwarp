@@ -1,0 +1,32 @@
+---
+title: "Playground"
+description: "Choose a family, drag its parameters, and copy the Python that makes the same warp."
+template: splash
+---
+
+import Figure from '../../components/Figure.astro';
+
+Choose a family of warps and drag its parameters. The figure draws the warp three ways, and under it is the Python that makes the same warp with the library.
+
+<Figure name="playground" />
+
+## What you are looking at
+
+- **The square** is the warp as a curve: where each point of the interval starts, across, against where it ends, up. The dashed diagonal is the warp that moves nothing. [What is a warp?](../learn/what-is-a-warp/) explains how to read it.
+- **The signal** is three bumps, before the warp and carried by it.
+- **The stretch** is the slope of the curve at each point: above 1 the warp stretches the interval there, below 1 it squeezes it.
+- **The velocity field**, for the first two families, is what the parameters describe. The warp is where that field takes each point in a time of 1, or in the time of the slider. See [Velocity fields and flows](../learn/fields-and-flows/).
+- **The parameters** are the numbers that a program would learn. Zeros give the identity in every family.
+
+## The families
+
+| Family | In the library | Its parameters |
+| --- | --- | --- |
+| Flow of a velocity field, closed form | `CPAWarp` | The field, as steps at the vertices or as the velocities there |
+| Flow of a velocity field, in steps | `NumericCPAWarp` | The same field, followed with a fixed number of steps |
+| Piecewise linear | `PiecewiseLinearWarp` | The height of each straight piece |
+| Rational-quadratic spline | `RationalQuadraticWarp` | The width and height of each bin, and the slope at each knot |
+
+The second family is in the library to compare against. Give it Euler and two or three steps and a strong field, and the map folds and no longer comes back to where it started: [The closed form](../learn/closed-form/) is about that.
+
+The numbers of the playground are computed in the page, in JavaScript, with the formulas of the library. Run the Python and you get the same map.

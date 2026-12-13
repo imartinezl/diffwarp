@@ -1,0 +1,15 @@
+---
+// An interactive figure of a page: <Figure name="warp-by-hand" /> puts the element
+// <dw-warp-by-hand>, which builds its own content (see `lib/figures/`). What is written inside
+// the tag is only seen without JavaScript. `not-content` keeps the styles of the prose out.
+interface Props {
+  name: string;
+}
+const Tag = `dw-${Astro.props.name}`;
+---
+
+<Tag class="dw-figure not-content">This figure needs JavaScript.</Tag>
+
+<script>
+  import '../lib/figures/index.js';
+</script>

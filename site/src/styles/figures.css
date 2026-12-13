@@ -1,0 +1,953 @@
+/* The interactive figures: a frame, a drawing in SVG and a row of controls under it. */
+.dw-figure {
+  display: block;
+  border: 1px solid var(--dw-border);
+  border-radius: 14px;
+  background: var(--dw-surface);
+  color: var(--dw-ink);
+  padding: 14px 14px 12px;
+  font-family: var(--sl-font, ui-sans-serif, system-ui, sans-serif);
+  line-height: 1.4;
+}
+
+.dw-figure .dw-stage {
+  margin: 0;
+}
+
+.dw-figure svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* The key to the two curves */
+.dw-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  color: var(--dw-muted);
+}
+
+.dw-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dw-key::before {
+  content: '';
+  width: 22px;
+  border-top: 2.5px solid var(--dw-warped);
+}
+
+.dw-key-orig::before {
+  border-top: 1.5px dashed var(--dw-orig);
+}
+
+.dw-key-steps::before,
+.dw-key-fold::before {
+  border-top-color: var(--dw-neg);
+}
+
+.dw-key-inverse::before {
+  border-top: 2px dashed var(--dw-warped);
+}
+
+.dw-key-thin::before {
+  border-top: 1px dashed var(--dw-muted);
+}
+
+/* Drawing */
+.dw-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  fill: var(--dw-muted);
+}
+
+.dw-label-pos {
+  fill: var(--dw-pos);
+}
+
+.dw-label-neg {
+  fill: var(--dw-neg);
+}
+
+.dw-rule,
+.dw-cell {
+  stroke: var(--dw-rule);
+  stroke-width: 1;
+  fill: none;
+}
+
+.dw-zero {
+  stroke: var(--dw-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+  opacity: 0.7;
+}
+
+.dw-orig {
+  fill: none;
+  stroke: var(--dw-orig);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.dw-warped {
+  fill: none;
+  stroke: var(--dw-warped);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.dw-warped-area {
+  fill: var(--dw-warped);
+  opacity: 0.13;
+}
+
+.dw-comb {
+  fill: none;
+  stroke: var(--dw-muted);
+  stroke-width: 1;
+  opacity: 0.5;
+}
+
+.dw-comb-major {
+  stroke: var(--dw-warped);
+  stroke-width: 1.5;
+  opacity: 0.95;
+}
+
+.dw-field {
+  fill: none;
+  stroke: var(--dw-ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.dw-area-pos {
+  fill: var(--dw-pos);
+  opacity: 0.3;
+}
+
+.dw-area-neg {
+  fill: var(--dw-neg);
+  opacity: 0.3;
+}
+
+.dw-pin {
+  fill: var(--dw-muted);
+}
+
+.dw-frame {
+  fill: none;
+  stroke: var(--dw-rule);
+  stroke-width: 1;
+}
+
+.dw-tick-label {
+  font-size: 11px;
+  fill: var(--dw-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A piece of a map that goes backwards, and a map computed in steps */
+.dw-fold,
+.dw-steps {
+  fill: none;
+  stroke: var(--dw-neg);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.dw-steps {
+  stroke-width: 2;
+}
+
+.dw-step-dots {
+  stroke-width: 7;
+}
+
+.dw-inverse {
+  fill: none;
+  stroke: var(--dw-warped);
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+}
+
+.dw-comb-fold {
+  stroke: var(--dw-neg);
+  stroke-width: 1.5;
+  opacity: 0.95;
+}
+
+/* Points that a field carries, and their paths */
+.dw-particle {
+  fill: var(--dw-warped);
+  stroke: var(--dw-surface);
+  stroke-width: 1.5;
+}
+
+.dw-ghost {
+  fill: none;
+  stroke: var(--dw-orig);
+  stroke-width: 1.5;
+}
+
+.dw-arrow {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dw-arrow-pos {
+  stroke: var(--dw-pos);
+}
+
+.dw-arrow-neg {
+  stroke: var(--dw-neg);
+}
+
+.dw-path {
+  fill: none;
+  stroke: var(--dw-muted);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+.dw-path-major {
+  stroke: var(--dw-warped);
+  stroke-width: 1.5;
+  opacity: 0.95;
+}
+
+.dw-now {
+  stroke: var(--dw-ink);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+
+.dw-band {
+  fill: var(--dw-rule);
+  opacity: 0.35;
+}
+
+.dw-mark {
+  fill: var(--dw-surface);
+  stroke: var(--dw-warped);
+  stroke-width: 2;
+}
+
+.dw-guide {
+  fill: none;
+  stroke: var(--dw-warped);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.8;
+}
+
+/* The dots that are dragged */
+.dw-handle {
+  cursor: ns-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.dw-hit {
+  fill: transparent;
+}
+
+.dw-dot {
+  fill: var(--dw-surface);
+  stroke: var(--dw-ink);
+  stroke-width: 2;
+  transition: stroke-width 0.12s;
+}
+
+.dw-handle.dw-pos .dw-dot {
+  fill: var(--dw-pos);
+}
+
+.dw-handle.dw-neg .dw-dot {
+  fill: var(--dw-neg);
+}
+
+.dw-handle:hover .dw-dot,
+.dw-handle:focus-visible .dw-dot {
+  stroke: var(--dw-warped);
+  stroke-width: 3.5;
+}
+
+/* A ring that invites to drag, until the figure is used */
+.dw-hint {
+  fill: none;
+  stroke: var(--dw-warped);
+  stroke-width: 2;
+  opacity: 0.8;
+}
+
+.dw-touched .dw-hint {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dw-hint {
+    animation: dw-ring 1.8s ease-out infinite;
+  }
+}
+
+@keyframes dw-ring {
+  from {
+    r: 7px;
+    opacity: 0.9;
+  }
+  to {
+    r: 22px;
+    opacity: 0;
+  }
+}
+
+/* Controls */
+.dw-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 12px 0 0;
+  font-size: 13.5px;
+}
+
+.dw-controls-top {
+  margin: 0 0 12px;
+}
+
+.dw-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--dw-muted);
+}
+
+.dw-time input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--dw-warped);
+}
+
+.dw-readout {
+  min-width: 4.6em;
+  font-family: var(--sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dw-ink);
+}
+
+.dw-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--dw-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dw-ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.12s, background-color 0.12s;
+}
+
+.dw-button:hover {
+  border-color: var(--dw-warped);
+}
+
+.dw-button:focus-visible {
+  outline: 2px solid var(--dw-warped);
+  outline-offset: 2px;
+}
+
+.dw-icon-button {
+  width: 32px;
+  padding: 0;
+  border-color: var(--dw-warped);
+  color: var(--dw-warped);
+}
+
+.dw-icon-button:hover {
+  background: color-mix(in srgb, var(--dw-warped) 16%, transparent);
+}
+
+.dw-time.dw-narrow {
+  flex: 0 1 210px;
+}
+
+.dw-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--dw-ink);
+  cursor: pointer;
+}
+
+.dw-check input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--dw-warped);
+}
+
+.dw-choice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  max-width: 100%;
+  color: var(--dw-muted);
+}
+
+.dw-choice select {
+  height: 32px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--dw-border);
+  border-radius: 8px;
+  background: var(--dw-surface);
+  color: var(--dw-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.dw-choice select:focus-visible {
+  outline: 2px solid var(--dw-warped);
+  outline-offset: 2px;
+}
+
+/* What a figure measures, in words, under its controls */
+.dw-notes {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  color: var(--dw-muted);
+}
+
+.dw-notes p {
+  margin: 0;
+  padding: 2px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.dw-notes p.good {
+  color: var(--dw-pos);
+}
+
+.dw-notes p.bad {
+  color: var(--dw-neg);
+}
+
+.dw-notes p:empty {
+  display: none;
+}
+
+/* The playground: bars of parameters, knots of a map and the code that makes it */
+.dw-bar {
+  fill: none;
+  stroke: var(--dw-warped);
+  stroke-width: 5;
+  opacity: 0.45;
+}
+
+.dw-knots {
+  fill: none;
+  stroke: var(--dw-ink);
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+.dw-code {
+  margin: 14px 0 0;
+  border: 1px solid var(--dw-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.dw-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--dw-border);
+  font-size: 12.5px;
+  color: var(--dw-muted);
+}
+
+.dw-code-head .dw-button {
+  height: 26px;
+  font-size: 12.5px;
+}
+
+.dw-code pre {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  background: color-mix(in srgb, var(--dw-rule) 35%, transparent);
+  color: var(--dw-ink);
+  font-family: var(--sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.55;
+  tab-size: 4;
+}
+
+/* Lessons 5 to 8 */
+.dw-caption {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--dw-muted);
+}
+
+.dw-title {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--dw-ink);
+}
+
+.dw-thin {
+  stroke-width: 1.5;
+}
+
+/* Three series in one drawing: the families of lesson 5 */
+.dw-series-a {
+  --dw-series: var(--dw-warped);
+}
+
+.dw-series-b {
+  --dw-series: var(--dw-neg);
+}
+
+.dw-series-c {
+  --dw-series: var(--dw-pos);
+}
+
+.dw-series {
+  fill: none;
+  stroke: var(--dw-series);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.dw-key-series::before {
+  border-top-color: var(--dw-series);
+}
+
+/* Several recordings at once */
+.dw-bundle {
+  fill: none;
+  stroke: var(--dw-muted);
+  stroke-width: 1;
+  opacity: 0.8;
+}
+
+.dw-key-bundle::before {
+  border-top: 1px solid var(--dw-muted);
+}
+
+.dw-arrow-read {
+  stroke: var(--dw-warped);
+}
+
+/* Maps of a square */
+.dw-mesh {
+  fill: none;
+  stroke: var(--dw-warped);
+  stroke-width: 1;
+  opacity: 0.85;
+}
+
+.dw-flow-arrow {
+  fill: none;
+  stroke: var(--dw-neg);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dw-faint {
+  stroke-width: 1.25;
+  opacity: 0.55;
+}
+
+.dw-key-arrow::before {
+  border-top-color: var(--dw-neg);
+}
+
+.dw-crossing {
+  fill: none;
+  stroke: var(--dw-ink);
+  stroke-width: 1.5;
+}
+
+.dw-particle.dw-small {
+  stroke-width: 1;
+  opacity: 0.8;
+}
+
+/*
+ * The charts of the Benchmarks pages (components/Chart.astro, lib/figures/chart.js): a frame
+ * with the title, the switches and the key, the drawing, and the numbers as a table.
+ */
+.dw-chart-block {
+  margin: 1.75rem 0;
+  padding: 16px 16px 12px;
+}
+
+.dw-chart-block > dw-chart,
+.sl-markdown-content .dw-chart-block > dw-chart.dw-figure {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 12.5px;
+  color: var(--dw-muted);
+}
+
+.dw-chart-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 0 12px;
+}
+
+.dw-chart-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dw-ink);
+}
+
+.dw-chart-sub,
+.dw-chart-note {
+  font-size: 12.5px;
+  color: var(--dw-muted);
+}
+
+.dw-chart-note {
+  margin: 10px 0 0;
+}
+
+.dw-chart .dw-stage {
+  position: relative;
+}
+
+/* The switches: one row of choices above the drawing */
+.dw-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0 0 12px;
+}
+
+.dw-switch,
+.dw-switch-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+
+.dw-switch-options {
+  gap: 5px;
+}
+
+.dw-switch-name {
+  color: var(--dw-muted);
+}
+
+.dw-switch-option {
+  appearance: none;
+  min-height: 28px;
+  padding: 2px 11px;
+  border: 1px solid var(--dw-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dw-muted);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s, background-color 0.12s, color 0.12s;
+}
+
+.dw-switch-option:hover {
+  border-color: var(--dw-warped);
+  color: var(--dw-ink);
+}
+
+.dw-switch-option[aria-pressed='true'] {
+  border-color: var(--dw-warped);
+  background: color-mix(in srgb, var(--dw-warped) 18%, transparent);
+  color: var(--dw-ink);
+}
+
+.dw-switch-option:focus-visible {
+  outline: 2px solid var(--dw-warped);
+  outline-offset: 2px;
+}
+
+/* The colour of a series */
+.dw-c1 { --c: var(--dw-c1); }
+.dw-c2 { --c: var(--dw-c2); }
+.dw-c3 { --c: var(--dw-c3); }
+.dw-c4 { --c: var(--dw-c4); }
+.dw-c5 { --c: var(--dw-c5); }
+.dw-c6 { --c: var(--dw-c6); }
+.dw-c7 { --c: var(--dw-c7); }
+.dw-c8 { --c: var(--dw-c8); }
+.dw-o1 { --c: var(--dw-o1); }
+.dw-o2 { --c: var(--dw-o2); }
+.dw-o3 { --c: var(--dw-o3); }
+
+.dw-chart-legend {
+  margin: 0 0 10px;
+}
+
+.dw-chart-key {
+  gap: 6px;
+}
+
+.dw-chart-key::before {
+  content: none;
+}
+
+.dw-figure .dw-chart-key svg {
+  display: inline-block;
+  flex: none;
+  width: auto;
+  height: 12px;
+}
+
+/* The drawing */
+.dw-chart-bar {
+  fill: var(--c);
+}
+
+.dw-chart-mark {
+  fill: var(--c);
+  stroke: var(--dw-surface);
+  stroke-width: 2;
+  paint-order: stroke;
+}
+
+.dw-chart-line {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.dw-chart-grid,
+.dw-chart-track {
+  fill: none;
+  stroke: var(--dw-rule);
+  stroke-width: 1;
+}
+
+.dw-chart-axis,
+.dw-chart-cross {
+  fill: none;
+  stroke: var(--dw-muted);
+  stroke-width: 1;
+  opacity: 0.7;
+}
+
+.dw-chart-span {
+  fill: none;
+  stroke: var(--dw-muted);
+  stroke-width: 1.5;
+  opacity: 0.6;
+}
+
+.dw-chart-reference {
+  fill: none;
+  stroke: var(--dw-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+.dw-chart-row {
+  font-size: 12.5px;
+  fill: var(--dw-ink);
+}
+
+.dw-chart-tick,
+.dw-chart-value {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  fill: var(--dw-muted);
+}
+
+.dw-chart-value {
+  font-size: 11px;
+}
+
+.dw-chart-reference-name {
+  font-style: italic;
+}
+
+.dw-chart-band {
+  fill: var(--dw-ink);
+  opacity: 0;
+}
+
+.dw-chart-band.dw-on {
+  opacity: 0.06;
+}
+
+.dw-chart-hit {
+  fill: transparent;
+  outline: none;
+}
+
+.dw-chart-hit:focus-visible {
+  stroke: var(--dw-warped);
+  stroke-width: 2;
+  rx: 6px;
+}
+
+/* The readout of a row, or of a place along the axis */
+.dw-tip {
+  position: absolute;
+  z-index: 2;
+  min-width: 130px;
+  max-width: min(300px, 100%);
+  padding: 8px 10px;
+  border: 1px solid var(--dw-border);
+  border-radius: 8px;
+  background: var(--dw-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
+  font-size: 12.5px;
+  color: var(--dw-muted);
+  pointer-events: none;
+}
+
+.dw-tip[hidden] {
+  display: none;
+}
+
+.dw-tip p {
+  margin: 0;
+}
+
+.dw-tip .dw-tip-title {
+  margin-bottom: 4px;
+  font-weight: 600;
+  color: var(--dw-ink);
+}
+
+.dw-tip-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.dw-tip-line strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--dw-ink);
+}
+
+/* The numbers */
+.dw-chart-numbers {
+  margin: 12px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--dw-rule);
+  font-size: 12.5px;
+  color: var(--dw-muted);
+}
+
+.dw-chart-numbers summary {
+  width: fit-content;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dw-chart-numbers summary:hover {
+  color: var(--dw-ink);
+}
+
+.dw-chart-numbers summary:focus-visible {
+  outline: 2px solid var(--dw-warped);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.dw-chart-table {
+  margin: 10px 0 0;
+  overflow-x: auto;
+}
+
+.dw-chart-table[hidden] {
+  display: none;
+}
+
+.dw-chart-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.dw-chart-table caption {
+  padding: 0 0 4px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--dw-ink);
+}
+
+.dw-chart-table th,
+.dw-chart-table td {
+  padding: 4px 0 4px 14px;
+  border-bottom: 1px solid var(--dw-rule);
+  font-weight: 400;
+  text-align: right;
+  vertical-align: bottom;
+  color: var(--dw-ink);
+}
+
+.dw-chart-table td {
+  white-space: nowrap;
+}
+
+.dw-chart-table th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.dw-chart-table thead th {
+  font-weight: 500;
+  color: var(--dw-muted);
+}
+
+.dw-chart-source {
+  margin: 8px 0 0;
+}
+
+.dw-chart-source code {
+  font-family: var(--sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

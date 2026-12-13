@@ -1,0 +1,58 @@
+---
+title: "Which parameters are recovered"
+description: "The same maps optimised in other coordinates: it is the coordinates and not the family."
+---
+
+import Chart from '../../../components/Chart.astro';
+
+In [the comparison of the families](../families/), the flow was recovered by gradient descent much less often when its parameters were the velocities at the vertices. This page asks why. The answer is that it is not the family of maps that matters, but which numbers describe a map: the same maps, written in other coordinates, are found or are not. [Parameters matter](../../learn/parameters/) shows the effect in a figure.
+
+```bash
+python benchmarks/recovery_study.py
+```
+
+The study gives a signal and its warped copy, and lets Adam look for the warp for 600 steps from the identity, with the best of six learning rates for each set of parameters. There are 32 targets per set, mild ones (the largest displacement is 0.06 of the interval, as a median) and medium ones (0.12). A target is recovered when the warp that is found is within 0.01 of the true one everywhere.
+
+## The same maps in other coordinates
+
+<Chart name="recovery-parameters" />
+
+The rows are grouped by what one parameter does to the map:
+
+- **Locally.** The velocity at a vertex, or the value at a knot, moves only the points near it. Both the flow and the piecewise-linear map are then recovered in 56 to 62 % of the mild targets and 12 to 16 % of the medium ones.
+- **To one side.** A step, or a logit of the heights, moves everything on one side of a vertex or a knot. The flow is then recovered in 100 % and 81 %, as often as the spline (97 % and 78 %) and the piecewise-linear map (97 % and 72 %).
+- **Everywhere.** Sines are in between: plain sines do worse than the vertex velocities (44 % and 6 %), and sines divided by their frequency do better (84 % and 50 %).
+
+So the flow with steps and the flow with vertex velocities, which are the same maps, are at the two ends of the chart. This is why `step_basis` is the default of `CPAWarp`.
+
+## Why local parameters get trapped
+
+The second view of the chart above is the first step of Adam: the cosine between the displacement that it produces and the true one, as a median over the targets. On the medium targets it is 0.75 to 0.80 for the parameters that act to one side, and 0.41 and 0.46 for the two that act locally. With parameters that move everything to one side, the first step already points along the true displacement.
+
+The fits that fail look alike. With the vertex velocities, 41 fits of the 64 fail, and 98 % of them have fixed points that the target does not have: a stretch of the interval has moved the wrong way and has been squeezed. It is the same with the values at the knots (40 fits, 98 %). With the steps 6 fits fail.
+
+How fast the signal varies decides how often this happens:
+
+<Chart name="recovery-signal" />
+
+With only the slowest component of the signal, the vertex velocities are recovered in 91 % of the mild targets. Every component that is added lowers that, to 56 % with the three. The parameters that act to one side lose much less.
+
+## What helps
+
+<Chart name="recovery-remedies" />
+
+Fitting the slow components of the signal first helps every set of parameters: the flow with steps goes from 81 % to 97 % of the medium targets, and the spline from 78 % to 97 %. For the vertex velocities it does the most, from 16 % to 62 %, and with a penalty that fades as well they reach 91 %.
+
+## When a network predicts the parameters
+
+The study optimises the parameters directly. When a network predicts them, the advantage of the steps is not there.
+
+In an experiment that is outside the repository, 20 data sets of the UCR archive were aligned for nearest-centroid classification, with 5 seeds and the configuration chosen on a validation split. Using the vertex velocities instead of the steps changed the mean test accuracy by +0.006 with the within-class variance and its prior (better in 11 data sets, worse in 8; p = 0.40), and by −0.012 with the inverse consistency (better in 8, worse in 12; p = 0.04, not corrected for the six comparisons that were made). Why a network does not need the steps has not been looked into.
+
+In the same experiment the flow integrated numerically (`NumericCPAWarp`, 8 steps of Runge-Kutta 4) aligned as well as the closed form: −0.003 in mean accuracy (p = 0.48), at 1.38 times the training time. What the closed form gave there was time, an exact inverse and no number of steps to choose. It did not give accuracy.
+
+## What it says and what it does not
+
+**What it says.** It is the coordinates and not the family. With parameters that act locally, the flow and the piecewise-linear map get trapped in the same way. With parameters that move everything to one side, the flow is recovered as often as the spline.
+
+**What it does not say.** The study uses one synthetic signal, plain Adam and no regularisation, and its parameters are optimised directly: it says nothing about parameters that a network predicts, and the one experiment with a network did not show the advantage. Its saved output is of one draw of the targets.
