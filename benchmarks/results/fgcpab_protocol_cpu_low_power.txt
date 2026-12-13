@@ -1,0 +1,29 @@
+torch 2.15.0, cpu, 6 CPU threads, float32, 16 maps x 125000 points
+
+FORWARD, ms
+cells                                          2      5      10     20     30     40     50   
+---------------------------------------------  -----  -----  -----  -----  -----  -----  -----
+diffwarp                                       26.17  22.16  26.42  22.79  26.75  23.12  28.04
+diffwarp, compiled kernel                      5.75   6.92   7.68   8.10   8.13   8.29   8.33 
+diffwarp, compiled kernel, inputs not checked  6.14   6.71   7.34   7.89   7.94   8.02   8.12 
+diffwarp + torch.compile                       8.56   10.03  10.30  10.69  10.77  11.04  11.00
+
+GRADIENT (backward alone), ms
+cells                                          2      5      10     20     30     40     50   
+---------------------------------------------  -----  -----  -----  -----  -----  -----  -----
+diffwarp                                       28.96  26.88  30.10  27.38  29.74  27.24  29.98
+diffwarp, compiled kernel                      16.63  15.86  16.61  18.60  19.16  19.10  19.35
+diffwarp, compiled kernel, inputs not checked  17.31  16.26  16.68  18.36  19.11  19.15  19.41
+diffwarp + torch.compile                       17.70  18.45  18.82  18.92  18.79  18.76  18.98
+
+MEMORY of forward and backward, MiB
+cells                                          2      5      10     20     30     40     50   
+---------------------------------------------  -----  -----  -----  -----  -----  -----  -----
+diffwarp                                       434.9  434.9  434.9  434.9  434.9  434.9  434.9
+diffwarp, compiled kernel                      7.8    7.8    7.8    7.8    7.8    7.8    7.8  
+diffwarp, compiled kernel, inputs not checked  7.8    7.8    7.8    7.8    7.8    7.8    7.8  
+diffwarp + torch.compile                       -      -      -      -      -      -      -    
+
+The result alone takes 7.63 MiB.
+
+Notes:

@@ -1,0 +1,74 @@
+// What Python hands to the kernels, for the C++ file and for the CUDA one.
+#pragma once
+
+#include <ATen/ATen.h>
+#include <vector>
+
+#include "point.h"
+
+namespace diffwarp {
+
+// All the tensors are contiguous, of one precision and on one device.
+struct Inputs {
+    at::Tensor x;           // [1 or n_batch, n_points]
+    at::Tensor V;           // [n_batch, nc + 1]
+    at::Tensor verts;       // [1 or n_batch, nc + 1]
+    at::Tensor t;           // [1 or n_batch], >= 0
+    bool uniform;           // cells of equal width
+    double xmin, width;     // of the cells of equal width
+    bool contained;
+};
+
+// The tables of every map, which the kernels fill before they follow any point
+struct Built {
+    at::Tensor slope;                  // [n_batch, nc]
+    at::Tensor Q, W;                   // [n_batch, nc + 1]
+    at::Tensor stop_left, stop_right;  // [n_batch, nc + 1], int64
+};
+
+inline Built empty_tables(const Inputs& in) {
+    const int64_t n_batch = in.V.size(0), n1 = in.V.size(1);
+    const auto integers = in.V.options().dtype(at::kLong);
+    return Built{
+        at::empty({n_batch, n1 - 1}, in.V.options()), at::empty({n_batch, n1}, in.V.options()), at::empty({n_batch, n1}, in.V.options()),
+        at::empty({n_batch, n1}, integers), at::empty({n_batch, n1}, integers)};
+}
+
+template <typename T>
+Tables<T> tables_of(const Inputs& in, const Built& built) {
+    Tables<T> s;
+    s.V = in.V.data_ptr<T>();
+    s.slope = built.slope.data_ptr<T>();
+    s.Q = built.Q.data_ptr<T>();
+    s.W = built.W.data_ptr<T>();
+    s.verts = in.verts.data_ptr<T>();
+    s.t = in.t.data_ptr<T>();
+    s.stop_left = built.stop_left.data_ptr<int64_t>();
+    s.stop_right = built.stop_right.data_ptr<int64_t>();
+    s.nc = (int)in.V.size(1) - 1;
+    s.verts_rows = in.verts.size(0);
+    s.t_rows = in.t.size(0);
+    s.uniform = in.uniform;
+    s.xmin = (T)in.xmin;
+    s.width = (T)in.width;
+    s.contained = in.contained;
+    return s;
+}
+
+// Defined in kernels.cu
+std::vector<at::Tensor> flow_cuda(const Inputs& in, bool log_derivative);
+std::vector<at::Tensor> gradients_cuda(const Inputs& in, const at::Tensor& gy, bool has_gy, const at::Tensor& gl, bool has_gl, bool need_x);
+
+// The fixed steps of `simplex_flow`: the points [1 or n_batch, n_points, D], the table of the
+// steps of every map [n_batch, pieces, D, D + 1], the boxes along each axis and the steps
+struct StepInputs {
+    at::Tensor x, table;
+    int n[3];
+    int steps;
+};
+
+// Defined in steps.cu
+at::Tensor steps_cuda(const StepInputs& in);
+std::vector<at::Tensor> steps_back_cuda(const StepInputs& in, const at::Tensor& gy, bool need_x, bool need_table);
+
+}  // namespace diffwarp

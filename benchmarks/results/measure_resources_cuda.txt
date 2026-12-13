@@ -1,0 +1,53 @@
+torch 2.14.1+cu130, cuda, 1 CPU threads, float32
+
+MEMORY, MiB (peak memory allocated by PyTorch): inference / training
+
+batch 32 x 1000 points; the result alone takes 0.1 MiB
+family                                                               inference  training  training / result
+-------------------------------------------------------------------  ---------  --------  -----------------
+CPA flow, 2 cells                                                    3.4        6.2       51               
+CPA flow, 10 cells                                                   3.4        6.2       51               
+CPA flow, 16 cells                                                   3.4        6.2       51               
+CPA flow, 30 cells                                                   3.4        6.3       52               
+CPA flow, 50 cells                                                   3.5        6.3       52               
+CPA flow, 200 cells                                                  3.7        6.9       56               
+CPA flow, 12 uneven cells                                            3.4        6.2       51               
+CPA flow, 16 cells, periodic                                         3.7        6.6       54               
+two CPA flows composed, 16 cells                                     3.5        11.7      96               
+CPA flow, 16 cells, gradient in closed form                          3.4        5.1       42               
+CPA flow, 50 cells, gradient in closed form                          3.5        5.2       42               
+CPA flow, 16 cells, periodic, gradient in closed form                3.7        5.2       42               
+two CPA flows composed, 16 cells, gradient in closed form            3.5        5.4       44               
+CPA flow, 16 cells, gradient in closed form, blocks of 1024 points   3.4        5.1       42               
+CPA flow, 16 cells, gradient in closed form, all the points at once  3.4        5.1       42               
+CPA flow, 16 cells, compiled kernel                                  0.1        0.2       2                
+CPA flow, 50 cells, compiled kernel                                  0.2        0.4       3                
+CPA flow, 16 cells, periodic, compiled kernel                        0.6        0.7       5                
+piecewise linear, 16 segments                                        1.4        1.7       14               
+rational-quadratic spline, 5 bins                                    2.4        4.4       36               
+CPA flow, RK4 50 steps, 16 cells                                     2.4        178.2     1460             
+
+batch 16 x 125000 points; the result alone takes 7.6 MiB
+family                                                               inference  training  training / result
+-------------------------------------------------------------------  ---------  --------  -----------------
+CPA flow, 2 cells                                                    219.1      397.1     52               
+CPA flow, 10 cells                                                   219.1      397.1     52               
+CPA flow, 16 cells                                                   219.1      397.1     52               
+CPA flow, 30 cells                                                   219.1      397.2     52               
+CPA flow, 50 cells                                                   219.1      397.2     52               
+CPA flow, 200 cells                                                  219.2      397.5     52               
+CPA flow, 12 uneven cells                                            219.8      397.1     52               
+CPA flow, 16 cells, periodic                                         234.8      412.5     54               
+two CPA flows composed, 16 cells                                     225.5      745.1     98               
+CPA flow, 16 cells, gradient in closed form                          37.1       42.5      6                
+CPA flow, 50 cells, gradient in closed form                          37.1       42.5      6                
+CPA flow, 16 cells, periodic, gradient in closed form                52.9       56.3      7                
+two CPA flows composed, 16 cells, gradient in closed form            44.7       58.5      8                
+CPA flow, 16 cells, gradient in closed form, blocks of 1024 points   9.9        9.9       1                
+CPA flow, 16 cells, gradient in closed form, all the points at once  219.1      327.8     43               
+CPA flow, 16 cells, compiled kernel                                  8.1        8.7       1                
+CPA flow, 50 cells, compiled kernel                                  8.1        9.0       1                
+CPA flow, 16 cells, periodic, compiled kernel                        38.6       38.7      5                
+piecewise linear, 16 segments                                        88.5       105.7     14               
+rational-quadratic spline, 5 bins                                    149.6      280.8     37               
+CPA flow, RK4 50 steps, 16 cells                                     153.3      11523.8   1510             

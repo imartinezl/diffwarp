@@ -1,4 +1,5 @@
-"""Numerical core, as plain functions on tensors. Nothing here is compiled and nothing holds state.
+"""Numerical core, as plain functions on tensors. Nothing here holds state, and nothing is
+compiled but the kernels that `cpa_flow(gradient="kernel")` asks for (`_kernels`).
 
 `cpa_flow` integrates, in closed form and without a loop over cells, the ordinary differential
 equation dx/dt = v(x) for a velocity field v that is continuous and affine on each of `nc` cells:
@@ -34,6 +35,7 @@ by numerical integration), `piecewise_linear` and `rational_quadratic`.
 Inputs must be finite and float32 or float64; the classes of `diffwarp` check that, these
 functions do not.
 """
+import functools
 import math
 import types
 
@@ -221,7 +223,9 @@ def cpa_flow(
 
     gradient: "autograd" differentiates the operations of the closed form. "closed_form" uses
        gradients written by hand that keep no graph (see `_flow_gradients`): first derivatives
-       only, in x, V and t, and none for the vertices.
+       only, in x, V and t, and none for the vertices. "kernel" computes the same map and the
+       same gradients with a compiled function per point (see `_KernelFlow`): C++ on the CPU,
+       CUDA on an NVIDIA GPU, compiled on the first call, which needs a compiler.
     block_size: with gradient="closed_form", the points of each map computed at a time, which is
        what bounds the memory: smaller blocks take less, and are slower where the operations
        run on several threads. By default as many as make 262,144 values among all the maps;
@@ -234,9 +238,14 @@ def cpa_flow(
     Returns y [n_batch, n_points], or (y, log_derivative). Differentiable in x, V, t and vertices.
     """
     x = _per_batch(x, V.shape[0])
-    t = torch.as_tensor(t, dtype=V.dtype, device=V.device).reshape(-1, 1)  # [1, 1] or [n_batch, 1]
-    V = torch.where(t < 0, -V, V)  # the flow of v for a time -t is the flow of -v for a time t
-    t = t.abs()
+    # The flow of v for a time -t is the flow of -v for a time t
+    if isinstance(t, (int, float)):  # its sign is known here, without an operation on the device
+        V = -V if t < 0 else V
+        t = V.new_full((1, 1), abs(t))
+    else:
+        t = torch.as_tensor(t, dtype=V.dtype, device=V.device).reshape(-1, 1)  # [1, 1] or [n_batch, 1]
+        V = torch.where(t < 0, -V, V)
+        t = t.abs()
     if not periodic:
         return _integrate(x, V, t, _Cells(V, xmin, xmax, vertices), log_derivative, True, gradient, block_size, method)
 
@@ -264,16 +273,12 @@ def cpa_flow(
     return out + away * length
 
 
-def _route(x, V, t, cells):
-    """Where the flow of V takes every point x in the time t: the first half of `_flow`.
-
-    Of every cell: `slope`, the time `T` to cross it (zero when it is not crossed), whether it
-    is `crossable`, and the velocity `v_ref` of its slower vertex (the left one if `ref_left`)
-    with `u_cell`, how much faster the other vertex is, relative to it. Of every point: its cell `c`, its velocity `v` and the slope `a` there,
-    whether it moves to the `right`, the vertex `k_ahead` it is heading to, the time `tau` to
-    reach it and whether it `leaves` its cell; and, where it ends, the cell `m`, the vertex
-    `k_entry` it came in through and the time `since_entry`. `x0`, `v0`, `t0` and `a0` are the
-    start, velocity, time and slope of the stretch inside that last cell.
+def _cell_tables(V, t, cells):
+    """What the flow of V for the time t needs of every cell, [n_batch, nc]: `slope`, the time
+    `T` to cross it (zero when it is not crossed), whether it is `crossable`, and the velocity
+    `v_ref` of its slower vertex (the left one if `ref_left`) with `u_cell`, how much faster the
+    other vertex is, relative to it. And of every vertex, [n_batch, nc + 1]: the clock `Q`, and
+    the cells `stop_left` and `stop_right` where a point that goes through it is stopped.
     """
     n_batch, nc = V.shape[0], V.shape[1] - 1
     h = cells.width
@@ -301,6 +306,22 @@ def _route(x, V, t, cells):
     # For every vertex k: first cell >= k that cannot be crossed, and last cell <= k - 1 that cannot
     stop_right = torch.searchsorted(blocked_before, blocked_before + 0.5) - 1
     stop_left = torch.searchsorted(blocked_before, blocked_before - 0.5) - 1
+    return types.SimpleNamespace(
+        slope=slope, T=T, crossable=crossable, ref_left=ref_left, v_ref=v_ref, u_cell=u_cell, zero=zero, Q=Q, stop_left=stop_left, stop_right=stop_right
+    )  # fmt: skip
+
+
+def _route(x, V, t, cells):
+    """Where the flow of V takes every point x in the time t: the first half of `_flow`.
+
+    Of every cell, what `_cell_tables` gives. Of every point: its cell `c`, its velocity `v`
+    and the slope `a` there, whether it moves to the `right`, the vertex `k_ahead` it is heading
+    to, the time `tau` to reach it and whether it `leaves` its cell; and, where it ends, the
+    cell `m`, the vertex `k_entry` it came in through and the time `since_entry`. `x0`, `v0`,
+    `t0` and `a0` are the start, velocity, time and slope of the stretch inside that last cell.
+    """
+    k = _cell_tables(V, t, cells)
+    nc, slope, Q, stop_left, stop_right = V.shape[1] - 1, k.slope, k.Q, k.stop_left, k.stop_right
 
     # ---- per point: time to leave its own cell
     c = cells.of(x)
@@ -333,8 +354,8 @@ def _route(x, V, t, cells):
     t0 = torch.where(leaves, since_entry, t.expand_as(x))
     a0 = slope.gather(1, m)
     return types.SimpleNamespace(
-        slope=slope, T=T, crossable=crossable, ref_left=ref_left, v_ref=v_ref, u_cell=u_cell, zero=zero, c=c, v=v, a=a, right=right, k_ahead=k_ahead, tau=tau,
-        leaves=leaves, m=m, k_entry=k_entry, since_entry=since_entry, x0=x0, v0=v0, t0=t0, a0=a0,
+        slope=slope, T=k.T, crossable=k.crossable, ref_left=k.ref_left, v_ref=k.v_ref, u_cell=k.u_cell, zero=k.zero, c=c, v=v, a=a, right=right,
+        k_ahead=k_ahead, tau=tau, leaves=leaves, m=m, k_entry=k_entry, since_entry=since_entry, x0=x0, v0=v0, t0=t0, a0=a0,
     )  # fmt: skip
 
 
@@ -442,18 +463,87 @@ def _flow_gradients(x, V, t, cells, contained, gy, gl, dV, dx, dt):
     ends = torch.zeros_like(V)
     ends.scatter_add_(1, torch.where(right, c + 1, m + 1), signed)
     ends.scatter_add_(1, torch.where(right, m, c), -signed)
-    through = ends.cumsum(1)[:, :-1]  # of every cell, the weight of the points that cross it
-    # measured, like the crossing time, from the slower vertex of the cell (`v_ref`, with u >= 0)
-    scale = torch.where(r.crossable, through * cells.width / r.v_ref, torch.zeros_like(r.T)) / r.v_ref
-    to_ref, to_other = scale * _alpha(r.u_cell), scale * _beta(r.u_cell)
-    dV[:, :-1] += torch.where(r.ref_left, to_ref, to_other)
-    dV[:, 1:] += torch.where(r.ref_left, to_other, to_ref)
+    _add_whole_cells(dV, ends, r, cells)
 
     if dx is not None:
         out = gy * torch.where(leaves, v_end / v_start, growth)
         if gl is not None:
             out = out + torch.where(leaves, gl * (r.a0 - r.a) / v_start, zero)
         dx.copy_(out)
+
+
+def _add_whole_cells(dV, ends, k, cells):
+    """Adds to dV what the cells that are crossed whole give. `ends` [n_batch, nc + 1] holds, for
+    every point, its weight at the first cell that it crosses whole and minus its weight after
+    the last one; `k` is what `_cell_tables` gives."""
+    through = ends.cumsum(1)[:, :-1]  # of every cell, the weight of the points that cross it
+    # measured, like the crossing time, from the slower vertex of the cell (`v_ref`, with u >= 0)
+    scale = torch.where(k.crossable, through * cells.width / k.v_ref, torch.zeros_like(k.T)) / k.v_ref
+    to_ref, to_other = scale * _alpha(k.u_cell), scale * _beta(k.u_cell)
+    dV[:, :-1] += torch.where(k.ref_left, to_ref, to_other)
+    dV[:, 1:] += torch.where(k.ref_left, to_other, to_ref)
+
+
+def _first_derivatives_only(gradient, *tensors):
+    """Refuses, in a backward pass that keeps no graph, what `torch.func` would otherwise get
+    wrong: the gradient of a gradient, which would come out as zero without a word, and a batch
+    of backward passes (jacrev), whose tensors have one dimension more than the pass expects."""
+    functorch = torch._C._functorch
+    for a in tensors:
+        levels = 0
+        while isinstance(a, torch.Tensor) and functorch.is_functorch_wrapped_tensor(a):
+            if functorch.is_batchedtensor(a):
+                raise RuntimeError("gradient=%r does not run under torch.func.vmap, nor under jacrev, which uses it: use gradient='autograd'" % (gradient,))
+            levels += functorch.is_gradtrackingtensor(a)
+            a = functorch.get_unwrapped(a)
+        if levels > 1:
+            raise RuntimeError("gradient=%r has first derivatives only: use gradient='autograd' for the gradient of a gradient" % (gradient,))
+
+
+class _Refused(torch.autograd.Function):
+    """Gives back `found`, the gradients that a backward pass computed without a graph, as the
+    outputs of a node whose inputs are the tensors they came from, and which has no derivative."""
+
+    @staticmethod
+    def forward(gradient, found, *sources):
+        return tuple(found)
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        ctx.gradient = inputs[0]
+
+    @staticmethod
+    def backward(ctx, *grads):
+        raise RuntimeError("gradient=%r has first derivatives only: use gradient='autograd' for the gradient of a gradient" % (ctx.gradient,))
+
+
+def _no_graph(gradient):
+    """For the backward pass of a `torch.autograd.Function` that computes its gradients without
+    a graph: it runs without one, and the derivative of what it returns raises.
+
+    `torch.autograd.function.once_differentiable` is made for this, but the node that raises
+    hangs from a leaf of its own. `backward()` runs it; `torch.autograd.grad` only runs the
+    nodes that lead to the tensors it is asked about, so with it the second derivatives through
+    the flow were left out of the sum without a word whenever the loss reached the parameters
+    some other way too. Here the node hangs from the inputs of the pass. Under `torch.func`
+    the tensors are wrappers and the passes check them themselves (`_first_derivatives_only`)."""
+
+    def decorate(backward):
+        once = torch.autograd.function.once_differentiable(backward)
+
+        @functools.wraps(backward)
+        def wrapper(ctx, *grads):
+            sources = [a for a in (*grads, *ctx.saved_tensors) if isinstance(a, torch.Tensor) and a.requires_grad]
+            if not torch.is_grad_enabled() or not sources or any(torch._C._functorch.is_functorch_wrapped_tensor(a) for a in sources):
+                return once(ctx, *grads)
+            with torch.no_grad():
+                found = backward(ctx, *grads)
+            tied = iter(_Refused.apply(gradient, [a for a in found if a is not None], *sources))
+            return tuple(None if a is None else next(tied) for a in found)
+
+        return wrapper
+
+    return decorate
 
 
 def _points_per_block(block_size, n_batch, n_points):
@@ -488,13 +578,14 @@ class _ClosedFormFlow(torch.autograd.Function):
         ctx.options = (cells, contained, block_size)
 
     @staticmethod
-    @torch.autograd.function.once_differentiable
+    @_no_graph("closed_form")
     def backward(ctx, gy, gl=None):
         x, V, t = ctx.saved_tensors
         cells, contained, block_size = ctx.options
         need_x, need_V, need_t = ctx.needs_input_grad[:3]
         if gy is None and gl is None:
             return (None,) * 7
+        _first_derivatives_only("closed_form", gy, gl, x, V, t)
         n_points = x.shape[1]
         step = _points_per_block(block_size, V.shape[0], n_points)
         dV = torch.zeros_like(V)
@@ -510,6 +601,64 @@ class _ClosedFormFlow(torch.autograd.Function):
         if t.shape[0] == 1:
             dt = dt.sum(0, keepdim=True)
         return dx, dV if need_V else None, dt if need_t else None, None, None, None, None
+
+
+def _kernel_inputs(x, V, t, cells, contained):
+    """The arguments of the compiled kernels, but the last ones."""
+    shared = V.shape[0] > 1 and x.stride(0) == 0  # one row of points for all the batch
+    return (
+        (x[:1] if shared else x).to(V.dtype).contiguous(), V.contiguous(), cells.verts.reshape(-1, cells.nc + 1).to(V.dtype).contiguous(),
+        t.reshape(-1).contiguous(), cells.uniform, float(cells.xmin) if cells.uniform else 0.0, float(cells.width) if cells.uniform else 0.0,
+        contained,
+    )  # fmt: skip
+
+
+class _KernelFlow(torch.autograd.Function):
+    """`_flow` with the gradients of `_flow_gradients`, computed by compiled functions
+    (`_kernels`: C++ on the CPU, CUDA on an NVIDIA GPU) in place of chains of tensor operations:
+    one fills the tables of the cells of every map (`_cell_tables`), one follows each point, and
+    in the backward pass a last one adds what the cells that are crossed whole give
+    (`_add_whole_cells`). Nothing of the size of the points is built but the outputs, and
+    neither pass keeps a graph.
+
+    The backward pass does not run under the transforms of `torch.func`: there every tensor
+    is a wrapper without memory of its own, which compiled code cannot read."""
+
+    @staticmethod
+    def forward(x, V, t, cells, log_derivative, contained):
+        from . import _kernels
+
+        out = _kernels.module(V.device).flow(*_kernel_inputs(x, V, t, cells, contained), log_derivative)
+        return tuple(out) if log_derivative else out[0]
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        x, V, t, cells, _, contained = inputs
+        ctx.save_for_backward(x, V, t)
+        ctx.set_materialize_grads(False)
+        ctx.options = (cells, contained)
+
+    @staticmethod
+    @_no_graph("kernel")
+    def backward(ctx, gy, gl=None):
+        from . import _kernels
+
+        x, V, t = ctx.saved_tensors
+        cells, contained = ctx.options
+        need_x, need_V, need_t = ctx.needs_input_grad[:3]
+        if gy is None and gl is None:
+            return (None,) * 6
+        if any(a is not None and torch._C._functorch.is_functorch_wrapped_tensor(a) for a in (gy, gl, x, V, t)):
+            raise RuntimeError("gradient='kernel' has no gradients under the transforms of torch.func: use gradient='closed_form' there")
+        none = V.new_empty(0)
+        dV, dt, dx = _kernels.module(V.device).gradients(
+            *_kernel_inputs(x, V, t, cells, contained),
+            none if gy is None else gy.contiguous(), gy is not None, none if gl is None else gl.contiguous(), gl is not None, need_x,
+        )  # fmt: skip
+        dt = dt.reshape(-1, 1)
+        if t.shape[0] == 1:
+            dt = dt.sum(0, keepdim=True)
+        return dx if need_x else None, dV if need_V else None, dt if need_t else None, None, None, None
 
 
 def _flow_stepwise(x, V, t, cells, log_derivative, contained):
@@ -564,10 +713,12 @@ def _integrate(x, V, t, cells, log_derivative, contained, gradient, block_size, 
         raise ValueError("method must be 'clock' or 'stepwise', got %r" % (method,))
     if gradient == "autograd":
         return _flow(x, V, t, cells, log_derivative, contained)
-    if gradient != "closed_form":
-        raise ValueError("gradient must be 'autograd' or 'closed_form', got %r" % (gradient,))
+    if gradient not in ("closed_form", "kernel"):
+        raise ValueError("gradient must be 'autograd', 'closed_form' or 'kernel', got %r" % (gradient,))
     if cells.verts.requires_grad:
-        raise ValueError("gradient='closed_form' has no gradient for the vertices: use gradient='autograd' to learn them")
+        raise ValueError("gradient=%r has no gradient for the vertices: use gradient='autograd' to learn them" % (gradient,))
+    if gradient == "kernel":
+        return _KernelFlow.apply(x, V, t, cells, log_derivative, contained)
     return _ClosedFormFlow.apply(x, V, t, cells, log_derivative, contained, block_size)
 
 

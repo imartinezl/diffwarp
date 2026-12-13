@@ -162,6 +162,12 @@ class CPAWarp(Warp):
         points, in place of tens of times the size of the result. In exchange there are only
         first derivatives (no gradient of a gradient), none for `vertices`, and the transforms
         of `torch.func` other than `grad` do not apply.
+        "kernel" computes the same map and the same gradients in a compiled function per
+        point: C++ on the CPU and CUDA on an NVIDIA GPU (not on the Apple GPU). It is compiled
+        the first time it is used, which needs a C++ compiler and `ninja` (and `nvcc` for
+        CUDA), and it keeps nothing of the size of the points but the outputs. Its limits are
+        those of "closed_form", and its gradients do not run under any transform of
+        `torch.func`.
     block_size: with gradient="closed_form", the points of each map that are computed at a time.
         By default, as many as make 262,144 values among all the maps; 0 for all at once. Smaller
         blocks take less memory and, where the operations run on several threads, more time.
@@ -175,8 +181,8 @@ class CPAWarp(Warp):
     ):  # fmt: skip
         super().__init__()
         self.periodic = bool(periodic)
-        if gradient not in ("autograd", "closed_form"):
-            raise ValueError("gradient must be 'autograd' or 'closed_form', got %r" % (gradient,))
+        if gradient not in ("autograd", "closed_form", "kernel"):
+            raise ValueError("gradient must be 'autograd', 'closed_form' or 'kernel', got %r" % (gradient,))
         if block_size is not None and (isinstance(block_size, bool) or not isinstance(block_size, int) or block_size < 0):
             raise ValueError("block_size must be None or a number of points, 0 for all of them, got %r" % (block_size,))
         self.gradient, self.block_size = gradient, block_size

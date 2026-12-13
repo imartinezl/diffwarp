@@ -348,7 +348,7 @@ That map is not continuous, in the points or in the parameters. The maps of two 
 
 There is no logarithm of the determinant here. Summed over the steps it converges to that of the flow, but its gradient does not: it misses what the crossings of the pieces give (`analisis/extension_2d_3d.md` of the project has the measurement). `BoxWarp` and `TriangleWarp` have an exact one.
 
-A step can leave a point outside the square or the cube, by the square of the step at most; it then moves with the map of the piece next to it, and so does any point given outside.
+A step can leave a point outside the square or the cube; it then moves with the map of the piece next to it, and so does any point given outside. With short steps it is out by something of the order of the square of the step, and it comes back. With steps that are long for the field it may not: outside, the field of a piece keeps growing with the distance, and it can carry the point away, to outputs that are far from the domain or not finite. What counts is the length of a step times the largest sum of a row of the Jacobian of the field in a piece (the change of the velocity per unit of length): under 0.2 no point ended outside in the trials, near 1 a few in ten thousand did, by 1e-3 at most, and from 2 on some ended farther than the side of the domain. More steps, or a weaker field, bring it down; `TriangleWarp` and `BoxWarp` follow the field exactly and have no such limit.
 
 ## `SimplexWarp`
 
@@ -366,7 +366,7 @@ diffwarp.SimplexWarp(
 Maps of a rectangle or of a box: the flow of a velocity field that is continuous and affine on each triangle (two dimensions) or tetrahedron (three) of a mesh, integrated with fixed steps, as libcpab and FG-CPAB do (see the module `diffwarp.simplex`). The map is close to a bijection, not one: its inverse is the same number of steps backwards, which undoes it up to the error of the steps, and it has no determinant of the Jacobian.
 
 - **`n_cells`**: (n\_0, n\_1) or (n\_0, n\_1, n\_2), the boxes of the mesh along each axis; each one is four triangles or five tetrahedra.
-- **`n_steps`**: the steps the time is cut into. The error falls by four when they double, and the cost doubles.
+- **`n_steps`**: the steps the time is cut into. The error falls by four when they double, and the cost doubles. They have to be short for the field: the time of a step by the largest change of the velocity per unit of length well under 1, or points can leave the domain and not come back (see the module).
 - **`step`**: `"exp"`, the exact flow of the piece where a point starts each step (the default), or `"midpoint"`, its expansion to second order, which is cheaper to prepare.
 - **`gradient`**: `"autograd"` takes the steps with tensor operations, on any device, and keeps all of them for the backward pass. `"kernel"` takes them in a compiled function, one point at a time, and its gradients are those of the same steps, to rounding, with the memory of the outputs alone. It is compiled the first time it is used (a C++ compiler and `ninja` are needed, and `nvcc` for an NVIDIA GPU), takes 256 steps at most, gives first derivatives only, not under the transforms of `torch.func`, and there is none for the GPU of Apple.
 - **`domain`**: ((lo, hi), ...) along each axis; the unit square or cube by default. Velocities are in units of its sides.

@@ -1,0 +1,27 @@
+torch 2.14.1+cu130, cuda, 1 CPU threads, float32, 16 maps x 125000 points
+
+FORWARD, ms
+cells  2  5  10  20  30  40  50
+-----  -  -  --  --  --  --  --
+difw   -  -  -   -   -   -   - 
+
+GRADIENT (backward alone), ms
+cells  2  5  10  20  30  40  50
+-----  -  -  --  --  --  --  --
+difw   -  -  -   -   -   -   - 
+
+MEMORY of forward and backward, MiB
+cells  2  5  10  20  30  40  50
+-----  -  -  --  --  --  --  --
+difw   -  -  -   -   -   -   - 
+
+The result alone takes 7.63 MiB.
+
+Notes:
+  difw, 2 cells: failed (RuntimeError: The size of tensor a (125000) must match the size of tensor b (2000000) at non-singleton dimension 0)
+  difw, 5 cells: failed (RuntimeError: The size of tensor a (125000) must match the size of tensor b (2000000) at non-singleton dimension 0)
+  difw, 10 cells: failed (RuntimeError: The size of tensor a (125000) must match the size of tensor b (2000000) at non-singleton dimension 0)
+  difw, 20 cells: failed (RuntimeError: The size of tensor a (125000) must match the size of tensor b (2000000) at non-singleton dimension 0)
+  difw, 30 cells: failed (RuntimeError: The size of tensor a (125000) must match the size of tensor b (2000000) at non-singleton dimension 0)
+  difw, 40 cells: failed (RuntimeError: The size of tensor a (125000) must match the size of tensor b (2000000) at non-singleton dimension 0)
+  difw, 50 cells: failed (RuntimeError: The size of tensor a (125000) must match the size of tensor b (2000000) at non-singleton dimension 0)

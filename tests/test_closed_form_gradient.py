@@ -192,13 +192,32 @@ def test_no_graph_of_the_flow_is_kept():
 
 
 def test_second_derivatives_are_refused():
+    """Also when the loss reaches the field some other way: `torch.autograd.grad` only runs the
+    nodes that lead to what it is asked about, and the node that refuses has to be one of them."""
     V = fields("changes_sign", 5).requires_grad_(True)
-    y = F.cpa_flow(points(False), V, 1.0, gradient="closed_form")
-    (first,) = torch.autograd.grad(y.square().sum(), V, create_graph=True)
-    with pytest.raises(RuntimeError, match="once_differentiable"):
-        first.sum().backward()
-    with pytest.raises(RuntimeError):
-        torch.autograd.grad(first.sum(), V)
+    for loss in (lambda y: y.square().sum(), lambda y: y.square().sum() + V.pow(3).sum()):
+        for second in (lambda first: first.sum().backward(), lambda first: torch.autograd.grad(first.square().sum(), V)):
+            (first,) = torch.autograd.grad(loss(F.cpa_flow(points(False), V, 1.0, gradient="closed_form")), V, create_graph=True)
+            with pytest.raises(RuntimeError, match="first derivatives only"):
+                second(first)
+    # a graph that is kept and not used is no error
+    x = points(False)
+    (first,) = torch.autograd.grad(F.cpa_flow(x, V, 1.0, gradient="closed_form").square().sum(), V, create_graph=True)
+    (again,) = torch.autograd.grad(F.cpa_flow(x, V, 1.0, gradient="closed_form").square().sum(), V)
+    assert (first == again).all()
+
+
+def test_torch_func_gets_no_wrong_answer():
+    """Under torch.func the backward pass is not told that a second derivative is wanted: the
+    gradient of a gradient and a batch of backward passes are refused, not computed wrong."""
+    V, x = fields("changes_sign", 5), points(False)
+    loss = lambda V: F.cpa_flow(x, V, 0.7, gradient="closed_form").square().sum()
+    with pytest.raises(RuntimeError, match="first derivatives only"):
+        torch.func.grad(lambda V: torch.func.grad(loss)(V).square().sum())(V)
+    with pytest.raises(RuntimeError, match="vmap"):
+        torch.func.jacrev(lambda V: F.cpa_flow(x, V, 0.7, gradient="closed_form"))(V)
+    by_autograd = torch.func.grad(lambda V: torch.func.grad(lambda V: F.cpa_flow(x, V, 0.7).square().sum())(V).square().sum())(V)
+    assert by_autograd.abs().max() > 0
 
 
 def test_with_torch_func_grad():

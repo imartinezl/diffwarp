@@ -5,7 +5,9 @@ Differentiable increasing maps of an interval ("warps") in PyTorch. Early versio
 `BoxWarp` builds, from the closed-form flow, bijections of a box in two or three dimensions with
 an exact inverse and an exact Jacobian determinant, and `TriangleWarp` is the flow of a continuous
 piecewise-affine field on a triangulated square, followed from triangle to triangle with no
-steps in time: see "Two and three dimensions".
+steps in time. `SimplexWarp` integrates such a field with fixed steps, on triangles or on
+tetrahedra, as libcpab and FG-CPAB do, with compiled kernels for the CPU and for NVIDIA GPUs:
+see "Two and three dimensions".
 
 Four families share one interface, and `ComposedWarp` chains them:
 
@@ -18,7 +20,9 @@ Four families share one interface, and `ComposedWarp` chains them:
 
 Everything is written with plain tensor operations, so
 
-- nothing is compiled, at install time or at import time;
+- nothing is compiled, at install time or at import time (one option is, when it is first
+  asked for: `gradient="kernel"`, see "The same gradients, compiled" and "The same field in
+  fixed steps, compiled");
 - gradients with respect to the points and the parameters come from autograd (or, for the flow,
   from formulas written by hand that take much less memory: see "Less memory when training");
 - it runs wherever PyTorch runs, in `float32` or `float64`.
@@ -425,8 +429,89 @@ smooth and drawn at random. The fixed steps are this library's tensors and not t
 libcpab or FG-CPAB (FG-CPAB runs on CUDA only), so their times are not those. The run shared
 the machine: an earlier one under a heavier load gave 176 / 195 ms for `TriangleWarp` and 166 /
 233 for 50 fixed steps in the first block, so the ratios between rows are good to a factor of
-one and a half, not better. No compiled version or kernel has been written, and nothing has run
-on an NVIDIA GPU.
+one and a half, not better. No compiled version or kernel of `TriangleWarp` has been written,
+and it has not been timed on an NVIDIA GPU. The fixed steps have both since: the next section.
+
+### The same field in fixed steps, compiled
+
+```python
+from diffwarp import SimplexWarp
+
+stepped = SimplexWarp(n_cells=(8, 8), n_steps=50)   # the mesh, the field and the 254 parameters of `TriangleWarp`
+near = stepped(pixels, speeds)                      # [4, 3072, 2]: `carried`, up to the error of 50 steps
+undone = stepped.inverse(near, speeds)              # the same steps backwards: close to `pixels`, not equal
+
+solid = SimplexWarp(n_cells=(4, 4, 4), gradient="kernel")   # a cube: 4 x 4 x 4 boxes of five tetrahedra; 225 parameters
+```
+
+`SimplexWarp` is the scheme of libcpab and FG-CPAB. The field is affine on each triangle or
+tetrahedron of a mesh and continuous, the time is cut into `n_steps` equal steps, and in each
+one a point moves with the map of the piece it starts the step in, as if it did not leave it:
+the exact flow of that piece (`step="exp"`, what those libraries do) or its expansion to second
+order, which is a midpoint step (`step="midpoint"`). In the plane the mesh, the field and the
+parameters are those of `TriangleWarp`. In three dimensions every box of the grid is cut into
+five tetrahedra, one in the middle and one on each of four corners, alternating from a box to
+the next so that the faces agree. Both are the meshes of libcpab and FG-CPAB, piece by piece
+(the benchmark below checks it against the tessellation of FG-CPAB). The parameters are the
+velocities at the vertices, without the component across the border.
+
+What that gives, against the maps above:
+
+- an approximation to the flow, of order two: exact while a point stays in its piece, and off
+  by the square of the step where it changes piece, so the error falls by four when the steps
+  double (`tests/test_simplex.py` measures it against `TriangleWarp` in the plane and against
+  an ODE solver in space);
+- no exact inverse: the same steps backwards undo the map up to that error;
+- no log of the Jacobian determinant. Summed over the steps it converges to that of the flow,
+  but its gradient does not: it misses what the crossings give. `BoxWarp` and `TriangleWarp`
+  have exact ones;
+- a map that is not continuous: two pieces that share a side move its points to places that
+  differ by something of the order of the square of the step, so the end of a trajectory jumps
+  when one of its steps starts on the other side;
+- gradients that are those of the steps taken: the derivative of the map that is computed,
+  on each side of those jumps, and not an approximation to that of the flow;
+- steps that have to be short for the field. A step can leave a point outside the domain,
+  where it moves with the map of the piece next to it (libcpab and FG-CPAB also move it with
+  a piece of the border), and the field of a piece keeps growing with the distance. What counts
+  is the length of a step times the largest change of the velocity per unit of length in a
+  piece. Under 0.2 no point ended outside in the trials; near 1 a few in ten thousand did, by
+  a thousandth of the side at most; from 2 on some ended farther than the side of the domain:
+  with velocities of deviation 1 at the vertices of 30 x 30 rectangles and 50 steps, 7% of the
+  points end outside, some of them 1e32 away. More steps or a weaker field bring it down, and
+  `TriangleWarp` and `BoxWarp` have no such limit;
+- a cost that is `n_steps` steps for every point, whatever the field: COST_SENTENCE
+
+`gradient="autograd"`, the default, takes the steps with tensor operations, on any device, and
+keeps all of them for the backward pass. `gradient="kernel"` takes them in compiled functions,
+one point at a time: C++ on the CPU, with the points shared among the threads of PyTorch, and
+CUDA on an NVIDIA GPU, with one thread per point. They are built with those of `CPAWarp` the
+first time either is used (see "The same gradients, compiled"). What a step adds to a point is
+the same affine function for all the points of a piece, so its coefficients are computed first
+for every piece, with tensor operations whose gradients are those of autograd, and the kernels
+only take steps. For `step="exp"` they are an exponential of a small matrix per piece, minus
+the identity. It is computed with a series and not with `torch.linalg.matrix_exp`: taking the
+identity from the result of that function loses the digits of a short step in float32, and its
+backward pass costs more the larger the incoming gradient (on the CPU, with 16 maps of 20 x 20
+rectangles and 125,000 points, it had not ended after half an hour). The backward kernel keeps nothing of the forward pass: each point takes its
+steps again, keeping one position every few of them, goes back through them, and adds to the
+sums of each piece it was in. The memory is that of the result, the map on the CPU is that of
+the tensor operations bit for bit, and the gradients agree with theirs to rounding
+(`tests/test_simplex.py`).
+
+It follows the design of FG-CPAB (a kernel for the map and one for the backward pass, which
+adds a few numbers per point to sums per piece), with these differences:
+
+- the forward pass of FG-CPAB takes the exact step of each piece and its backward kernel
+  integrates again with midpoint steps (`cpab/pytorch/transformer.py` and `cpab/core` of its
+  repository), so its gradient is that of another map than the one it computes. Here the two
+  passes take the same steps, of either kind. How far the two gradients are is not measured:
+  see below;
+- the parameters are the velocities at the vertices, and FG-CPAB's are coefficients in a basis
+  of the fields that vanish on the border, with columns of norm one;
+- there are gradients in the points and in the time, float64 as well as float32, and a kernel
+  for the CPU;
+- not here: the correction of FG-CPAB for the steps that change piece (`adaptive_substeps`),
+  its priors over the fields, and more than 256 steps in the kernels.
 
 ## Install
 
@@ -435,6 +520,9 @@ pip install .
 ```
 
 from a clone of the repository (it is not on PyPI yet). It is pure Python and needs only PyTorch.
+The one option that compiles something, `gradient="kernel"` of `CPAWarp` and of `SimplexWarp`,
+also needs a C++ compiler and `ninja` (`pip install ".[kernel]"` brings `ninja`), and `nvcc` to
+run on an NVIDIA GPU.
 
 ## Tests
 
@@ -444,7 +532,9 @@ python -m pytest
 
 The tests compare the closed-form flow with an independent ODE solver (SciPy) and, when `difw` is
 importable, with `difw` given the same basis; the other families are checked against their
-definitions and against autograd. They need `pytest`, `numpy` and `scipy`.
+definitions and against autograd. They need `pytest`, `numpy` and `scipy`; those of
+`gradient="kernel"` compile it the first time (a minute) and are skipped where there is no
+compiler or no `ninja`.
 
 ## Comparing the families
 
@@ -553,12 +643,20 @@ takes 7.6 MiB), each figure measured in a process of its own:
 | two CPA flows composed | 238 MiB | 803 MiB |
 | CPA flow, `gradient="closed_form"` (below) | 39 MiB | 51 to 56 MiB |
 | the same, `block_size=1024` | 8.5 MiB | 8.5 MiB |
+| CPA flow, `gradient="kernel"` (below) | 7.6 MiB | 8.1 MiB |
+| the same, periodic | 39 MiB | 39 MiB |
 | piecewise linear | 106 MiB | 114 MiB |
 | rational-quadratic spline | 173 MiB | 288 MiB |
 
 The memory of the flow does not depend on the number of cells, but it is large for each point:
 about 57 times the result when training, because every step of the closed form keeps a tensor
 of the size of the result for the backward pass of autograd.
+
+The two rows of `gradient="kernel"` are of a later run of the script, of 13 December 2026
+(`benchmarks/results/measure_resources_low_power.txt`), made with the laptop on battery in low
+power mode. Its memory figures for the other rows are those of this table to about 2 MiB (to 5
+in one: the 56 MiB of `gradient="closed_form"` are 51 there); its times are a third higher, so
+the times below are those of the earlier run.
 
 `torch.compile` on the CPU takes 5 to 14 seconds on the first call (two runs of the measurement
 differed that much), and again once when the sizes of the inputs change; after that the flow is
@@ -583,6 +681,38 @@ threads to help, and the backward pass finds again where every point went), and 
 first derivatives only (a gradient of a gradient is refused), no gradient for `vertices`, and of
 the transforms of `torch.func` only `grad`.
 
+### The same gradients, compiled
+
+```python
+warp = CPAWarp(16, gradient="kernel")
+```
+
+`gradient="kernel"` computes the map and the gradients of `gradient="closed_form"` with
+compiled functions: one does what is done once for every cell of a map (the crossing times and
+their running sum), and one follows each point from its start to its end. They are C++ on the
+CPU, where the points are shared among as many threads as PyTorch is set to use, and CUDA on an
+NVIDIA GPU, with one thread per point. Nothing of the size of the points is built but the
+outputs, so the memory is that of the result and there are no blocks to choose. A periodic flow
+is the exception: the points are brought to the circle before the kernel, and their turns are
+put back after it, with tensor operations, which take 5 times the result.
+
+This is how FG-CPAB is built (a kernel for the map, and one for the backward pass that adds a
+few numbers per point to sums per cell), with one difference: the backward kernel of FG-CPAB
+integrates again with midpoint steps (50 in its measurement), and this one evaluates the closed
+form of the gradient. FG-CPAB is in float32; these kernels are in float32 and float64.
+
+It is the only compiled part of the library, and it is compiled when it is first used:
+`torch.utils.cpp_extension` builds the sources in `src/diffwarp/_kernels` (about a minute, once:
+what it builds stays in the folder where PyTorch keeps its extensions) with the C++ compiler of
+the machine and `ninja`, and with `nvcc` for the GPU. Where they are missing the call says so;
+`gradient="closed_form"` gives the same without them.
+
+The map and the gradients agree with those of the other two ways to rounding, not to the last
+bit: the exponential of the C library is not that of PyTorch (`tests/test_kernel.py`). The
+limits are those of `gradient="closed_form"`, and three more: there is no kernel for the Apple
+GPU, the gradients do not run under any transform of `torch.func`, and on an NVIDIA GPU the
+sums over the points are added in no fixed order, so that two runs agree to rounding.
+
 ## The measurement of FG-CPAB, on the CPU
 
 ```bash
@@ -592,7 +722,7 @@ python benchmarks/fgcpab_protocol.py cpu --compile --difw ../difw --libcpab ../t
 The 1D measurement of the FG-CPAB paper (arXiv 2610.34766, appendix A: 16 maps of 125,000
 points, float32, forward latency, latency of `backward()` alone and peak memory, against the
 number of cells), repeated on the CPU of an Apple laptop with six threads. FG-CPAB itself runs
-only on NVIDIA GPUs and is not in this table; `colab/diffwarp_cuda.ipynb` measures it.
+only on NVIDIA GPUs and is not in this table: it is in that of "On an NVIDIA GPU", below.
 
 Each entry is for 2 / 10 / 50 cells (`benchmarks/results/fgcpab_protocol_cpu.txt` has all seven):
 
@@ -601,6 +731,7 @@ Each entry is for 2 / 10 / 50 cells (`benchmarks/results/fgcpab_protocol_cpu.txt
 | diffwarp, gradients of autograd | 21 / 21 / 23 | 23 / 23 / 23 | 437 / 434 / 434 |
 | diffwarp, `gradient="closed_form"` | 45 / 43 / 44 | 92 / 90 / 97 | 49 / 54 / 49 |
 | the same, all the points in one block | 20 / 23 / 22 | 46 / 50 / 47 | 393 / 392 / 393 |
+| diffwarp, `gradient="kernel"` | 3.8 / 5.6 / 5.7 | 11 / 12 / 13 | 7.8 / 7.9 / 7.9 |
 | diffwarp with `torch.compile` | 6.5 / 6.6 / 8.0 | 14 / 14 / 14 | not measured |
 | difw, its C++ extension | 21 / 37 / 51 | 26 / 47 / 116 | 107 / 290 / 1206 |
 | libcpab, its C++ extension | 1195 / 1271 / 1393 | 3264 / 29810 / 176685 | 7.7 / 76 / 382 |
@@ -616,7 +747,18 @@ The result alone takes 7.6 MiB. What the table says:
   by 4. Smaller blocks go further both ways: with `block_size=1024`, about 9 MiB (little more
   than the result) and twice that time again. With all the points in one block it is the time
   that is recovered (2 times that of autograd) and the memory that is not;
-- `torch.compile` is the fastest here: 3 times faster forward than without it;
+- `gradient="kernel"` has the memory of the result, 55 times less than autograd, and the
+  shortest times of the table: 3.8 to 5.6 times faster than the tensor operations forward and
+  1.7 to 2.2 times backward; against `torch.compile`, 1.2 to 1.7 times faster forward and up to
+  1.3 times backward; against difw, 5.5 to 9.0 times faster forward and 2.3 to 8.7 times
+  backward. Its row is of 13 December 2026 and the others are older, all with the laptop on
+  mains. Measured together in one session, with the laptop on battery in low power mode, where
+  everything is slower (`benchmarks/results/fgcpab_protocol_cpu_low_power.txt`), the ratios
+  were smaller: 2.8 to 4.6 forward and 1.4 to 1.8 backward against the tensor operations, 1.3
+  to 1.5 forward against `torch.compile` and the same time backward. Leaving out the checks of
+  the inputs (`validate=False`, a row of its own in the results) saves a tenth of the forward
+  time at most;
+- `torch.compile` is 3 times faster forward than without it and 1.6 times faster backward;
 - libcpab is 55 to 60 times slower forward than diffwarp. The time of its gradient grows with
   the number of cells: 140 times that of diffwarp with 2 cells, 7,800 times with 50 (three
   minutes for one `backward()`). Its figures are of 3 runs each, and those of 20 and 50 cells
@@ -635,13 +777,90 @@ git archive --format=zip -o diffwarp_bundle.zip HEAD
 ```
 
 which it asks for, and gives back `diffwarp_colab_results.zip` with everything it printed and
-measured.
+measured. Its code cells can also be run one by one from a terminal with the Colab CLI of
+Google: `colab new --gpu T4`, `colab upload` for the file, `colab exec` for each cell (all but
+the upload and the download, which need the browser) and `colab download` for the results.
+
+It was last run on 13 December 2026, with `gradient="kernel"` in the library, on a Tesla T4
+(15 GiB) with PyTorch 2.14.1, CUDA 13.0, GCC 13.3 and Python 3.13 on Linux, with one CPU thread.
+The kernels are compiled there with `nvcc` in about a minute. All the tests pass: 2,624, the 19
+that run on the GPU among them (55 are skipped: those of the Apple GPU, one that compares with
+`difw`, which was not installed, and those that are skipped everywhere).
+
+The measurement of FG-CPAB, as on the CPU, with all the rows measured in that one session: each
+entry is for 2 / 10 / 50 cells (`benchmarks/results/fgcpab_protocol_cuda.txt` has all seven):
+
+| | forward, ms | `backward()`, ms | memory, MiB |
+|---|---|---|---|
+| diffwarp, gradients of autograd | 13.9 / 13.9 / 14.5 | 35.6 / 26.7 / 19.6 | 397 / 397 / 397 |
+| diffwarp, `gradient="closed_form"` | 25.2 / 25.3 / 25.7 | 53.8 / 49.5 / 46.9 | 42 / 42 / 42 |
+| the same, all the points in one block | 14.0 / 14.0 / 14.5 | 48.3 / 41.6 / 35.4 | 327 / 327 / 327 |
+| diffwarp, `gradient="kernel"` | 0.97 / 0.99 / 1.07 | 1.2 / 2.3 / 2.1 | 8.5 / 8.4 / 8.5 |
+| the same, `validate=False` | 0.67 / 0.69 / 0.78 | 1.1 / 1.7 / 1.8 | 8.5 / 8.4 / 8.5 |
+| diffwarp with `torch.compile` | 1.8 / 1.7 / 1.9 | 10.6 / 8.9 / 7.4 | not measured |
+| difw, its CUDA extension | 0.86 / 0.78 / 0.72 | 4.5 / 7.4 / 364 | 54 / 176 / 786 |
+| libcpab, its CUDA extension | 2.5 / 2.2 / 2.1 | 15 / 131 / 711 | 7.6 / 69 / 374 |
+| FG-CPAB | 0.41 / 0.48 / 0.41 | 3.7 / 4.3 / 3.8 | 7.6 / 7.6 / 7.6 |
+| FG-CPAB, defaults of its script | 0.40 / 0.48 / 0.84 | 3.7 / 4.6 / 5.9 | 7.6 / 7.6 / 7.6 |
+
+The result alone takes 7.6 MiB. What the table says:
+
+- FG-CPAB has the fastest forward pass, 0.4 ms, and its memory is that of the result. As plain
+  tensor operations diffwarp is 29 to 36 times slower forward and 4 to 10 times slower
+  backward;
+- `gradient="kernel"` brings the forward pass of diffwarp to 1.9 to 2.9 times that of FG-CPAB,
+  and to 1.4 to 2.0 times with `validate=False`, which leaves out the checks of the inputs (0.1
+  to 0.4 ms here: to see that they are finite it has to wait for the GPU);
+- its backward pass is the fastest of the table: 1.1 to 2.3 ms, the same with any number of
+  cells (the two rows run the same backward pass, so what separates them is the spread between
+  runs), against 3.5 to 5.1 ms for FG-CPAB, 1.8 to 3.6 times more. The two do not do the same
+  work: FG-CPAB integrates again with 50 midpoint steps, as in its paper, and the kernel
+  evaluates the closed form. FG-CPAB with fewer steps was not measured. Forward and backward
+  together take 2.0 to 3.3 ms, against 3.9 to 5.6 ms for FG-CPAB;
+- its memory is 8.3 to 8.6 MiB, against 7.6: the result, and up to 1 MiB of partial sums in
+  the backward pass, which keep the threads of the GPU from all adding to the same numbers;
+- against the tensor operations of diffwarp the kernel is 11 to 17 times faster forward and 9
+  to 29 times faster backward, with 47 times less memory. Against the CUDA extension of difw
+  it is as fast forward without the check of the inputs, up to 1.6 times slower with it, and 3
+  to 170 times faster backward;
+- `torch.compile` brings diffwarp to 3.5 to 4.7 times the forward time of FG-CPAB and to 1.7
+  to 2.9 times its backward time. The kernel is 1.5 to 2 times faster than it forward and 3.6
+  to 8.9 times faster backward;
+- here too the forward time and the memory of diffwarp do not depend on the number of cells
+  (with the gradients of autograd its backward pass gets faster with more of them), and the
+  gradients of difw and of libcpab grow with it: with 50 cells their `backward()` takes 19 and
+  36 times that of the tensor operations of diffwarp, and 170 and 340 times that of the
+  kernel;
+- `gradient="closed_form"` divides the memory by 9, as on the CPU, and multiplies the time of
+  the backward pass by 1.5 to 2.4 and that of the forward pass by 1.8.
+
+diffwarp agrees with difw to 9e-7 on the maps of this measurement. difw is that of its commit
+`b59a449`. At the commit that the FG-CPAB paper used (`f970dd3`) it could not be measured on
+this machine (`fgcpab_protocol_cuda_difw_f970dd3.txt`): its C++ and CUDA extensions do not
+compile with GCC 13 and CUDA 13, and its path of plain PyTorch fails in the backward pass with
+more than one map.
+
+Peak memory on the same GPU, for the same 16 maps of 125,000 points
+(`benchmarks/results/measure_resources_cuda.txt`):
+
+| | inference | forward and backward |
+|---|---|---|
+| CPA flow, from 2 to 200 cells | 219 MiB | 397 MiB |
+| CPA flow, periodic | 235 MiB | 413 MiB |
+| two CPA flows composed | 226 MiB | 745 MiB |
+| CPA flow, `gradient="closed_form"` | 37 MiB | 43 MiB |
+| the same, `block_size=1024` | 9.9 MiB | 9.9 MiB |
+| CPA flow, `gradient="kernel"`, 16 and 50 cells | 8.1 MiB | 8.7 and 9.0 MiB |
+| the same, periodic | 39 MiB | 39 MiB |
+| piecewise linear | 89 MiB | 106 MiB |
+| rational-quadratic spline | 150 MiB | 281 MiB |
 
 ## Status
 
 Tested with PyTorch 2.15 and Python 3.14 on macOS (CPU and Apple GPU), also installed from its
-wheel in a clean environment. Not yet run on an NVIDIA GPU, on Linux, or with older versions of
-PyTorch; `.github/workflows/tests.yml` is there for the last two and has not run yet.
+wheel in a clean environment, and with PyTorch 2.14 and Python 3.13 on Linux, on its CPU and on
+an NVIDIA GPU (see "On an NVIDIA GPU"). Not yet run with older versions of PyTorch;
+`.github/workflows/tests.yml` is there for that.
 
 Known limits:
 
@@ -653,7 +872,10 @@ Known limits:
   (see "Two and three dimensions"); it has been measured on synthetic images only, and
   `compiled=True` only on this machine.
 - Memory per point is high when training with the gradients of autograd (see above).
-  `gradient="closed_form"` lowers it and is slower; it has not been tried on an NVIDIA GPU.
+  `gradient="closed_form"` lowers it and is slower, on the CPU and on an NVIDIA GPU.
+  `gradient="kernel"` lowers it to that of the result and is faster, but has to be compiled
+  and has been run on two machines only: an Apple laptop (clang) and a Linux machine with a
+  Tesla T4 (GCC 13, CUDA 13). It has not been compiled on Windows.
 - A periodic flow has no derivative with respect to the field where the field touches zero
   without crossing it: that is where it starts to turn the circle.
 - Where the derivative of the map is beyond what the precision holds (an expansion of more than

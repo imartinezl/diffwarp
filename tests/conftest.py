@@ -2,7 +2,7 @@ import pytest
 import torch
 
 from cases import CASES
-from families import FAMILIES, random_params
+from families import FAMILIES, kernel_missing, random_params
 
 
 @pytest.fixture(params=list(CASES))
@@ -13,7 +13,13 @@ def case(request):
 
 @pytest.fixture(params=list(FAMILIES))
 def family(request):
-    """(name, warp, parameters [3, n_params]) for every family in families.FAMILIES."""
+    """(name, warp, parameters [3, n_params]) for every family in families.FAMILIES. Those of
+    the compiled kernel are skipped where it cannot be compiled, and on the GPU of Apple."""
+    if "kernel" in request.param:
+        if kernel_missing():
+            pytest.skip("the C++ kernel cannot be compiled here: %s" % kernel_missing())
+        if "gpu" in request.fixturenames and request.getfixturevalue("gpu") == "mps":
+            pytest.skip("gradient='kernel' has no kernel for mps")
     warp = FAMILIES[request.param]()
     return request.param, warp, random_params(warp)
 

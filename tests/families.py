@@ -17,6 +17,8 @@ FAMILIES = {
     "numeric_unequal_cells": lambda **kw: NumericCPAWarp(vertices=UNEQUAL, n_steps=40, **kw),
     "cpa_closed_form_gradient": lambda **kw: CPAWarp(8, gradient="closed_form", **kw),
     "cpa_closed_form_gradient_unequal_cells": lambda **kw: CPAWarp(vertices=UNEQUAL, gradient="closed_form", block_size=5, **kw),
+    "cpa_kernel": lambda **kw: CPAWarp(8, gradient="kernel", **kw),
+    "cpa_kernel_unequal_cells": lambda **kw: CPAWarp(vertices=UNEQUAL, gradient="kernel", **kw),
     "composed": lambda **kw: ComposedWarp([RationalQuadraticWarp(3, **kw), CPAWarp(5, **kw), PiecewiseLinearWarp(4, **kw)]),
 }
 
@@ -24,6 +26,18 @@ FAMILIES = {
 # the truncation error of the integrator in the numerical ones (measured: 7e-5 with 40 steps of
 # Runge-Kutta 4 and 5e-2 with 200 steps of Euler, for these parameters)
 INVERSE_TOLERANCE = {"numeric_rk4": 2e-4, "numeric_euler": 6e-2, "numeric_unequal_cells": 2e-2}
+
+
+def kernel_missing():
+    """Why gradient="kernel" cannot be used here (no compiler, no ninja), or None if it can.
+    The first call compiles the C++ kernel if it is not compiled yet."""
+    from diffwarp import _kernels
+
+    try:
+        _kernels.module(torch.device("cpu"))
+    except RuntimeError as error:
+        return str(error.__cause__ or error).strip().splitlines()[-1]
+    return None
 
 
 def random_params(warp, n_batch=3, seed=11, dtype=torch.float64):

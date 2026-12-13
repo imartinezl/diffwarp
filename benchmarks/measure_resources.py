@@ -44,6 +44,9 @@ FAMILIES = {
     "two CPA flows composed, 16 cells, gradient in closed form": lambda: ComposedWarp([CPAWarp(16, gradient="closed_form"), CPAWarp(16, gradient="closed_form")]),
     "CPA flow, 16 cells, gradient in closed form, blocks of 1024 points": lambda: CPAWarp(16, gradient="closed_form", block_size=1024),
     "CPA flow, 16 cells, gradient in closed form, all the points at once": lambda: CPAWarp(16, gradient="closed_form", block_size=0),
+    "CPA flow, 16 cells, compiled kernel": lambda: CPAWarp(16, gradient="kernel"),
+    "CPA flow, 50 cells, compiled kernel": lambda: CPAWarp(50, gradient="kernel"),
+    "CPA flow, 16 cells, periodic, compiled kernel": lambda: CPAWarp(16, periodic=True, gradient="kernel"),
     "piecewise linear, 16 segments": lambda: PiecewiseLinearWarp(16),
     "rational-quadratic spline, 5 bins": lambda: RationalQuadraticWarp(5),
     "CPA flow, RK4 50 steps, 16 cells": lambda: NumericCPAWarp(16, n_steps=50),
@@ -104,6 +107,8 @@ def measure_memory(device):
         for family in FAMILIES:
             if n_batch * n_points > 1e6 and "RK4" in family and device == "cpu":
                 continue  # minutes on a CPU for a figure that the smaller size already gives
+            if "kernel" in family and device == "mps":
+                continue  # there is no kernel for the Apple GPU
             row = {"family": family, "batch": n_batch, "points": n_points}
             for training in (False, True):
                 command = [sys.executable, __file__, "--one", json.dumps([family, n_batch, n_points, training, device])]

@@ -1,0 +1,59 @@
+torch 2.14.1+cu130, cuda, 1 CPU threads, float32, 16 maps x 125000 points
+
+FORWARD, ms
+cells                                                      2      5      10     20     30     40     50   
+---------------------------------------------------------  -----  -----  -----  -----  -----  -----  -----
+diffwarp                                                   13.88  13.90  13.88  14.02  13.92  13.92  14.48
+diffwarp, gradient in closed form                          25.17  24.68  25.32  24.97  25.15  25.29  25.66
+diffwarp, gradient in closed form, all the points at once  13.96  14.31  14.00  14.10  14.02  13.97  14.49
+diffwarp, compiled kernel                                  0.97   0.84   0.99   1.13   0.92   1.25   1.07 
+diffwarp, compiled kernel, inputs not checked              0.67   0.70   0.69   0.76   0.77   0.85   0.78 
+diffwarp + torch.compile                                   1.84   1.66   1.69   1.72   1.69   1.96   1.93 
+diffwarp, fields of difw                                   13.80  13.86  14.24  13.90  13.94  13.91  13.83
+difw                                                       0.86   0.81   0.78   0.90   0.76   0.80   0.72 
+libcpab                                                    2.49   2.40   2.24   2.19   2.81   2.20   2.13 
+FG-CPAB                                                    0.41   0.39   0.48   0.44   0.48   0.43   0.41 
+FG-CPAB, defaults of its script                            0.40   0.57   0.48   0.57   0.64   0.67   0.84 
+
+GRADIENT (backward alone), ms
+cells                                                      2      5      10      20      30      40      50    
+---------------------------------------------------------  -----  -----  ------  ------  ------  ------  ------
+diffwarp                                                   35.62  30.76  26.73   23.62   21.95   20.25   19.61 
+diffwarp, gradient in closed form                          53.81  49.61  49.45   46.79   46.47   46.08   46.94 
+diffwarp, gradient in closed form, all the points at once  48.33  44.34  41.58   38.64   37.10   35.76   35.43 
+diffwarp, compiled kernel                                  1.24   1.15   2.28    1.65    1.41    1.64    2.09  
+diffwarp, compiled kernel, inputs not checked              1.11   1.53   1.68    1.73    1.60    2.04    1.82  
+diffwarp + torch.compile                                   10.58  10.28  8.92    8.22    8.79    7.29    7.43  
+diffwarp, fields of difw                                   35.71  30.75  26.49   22.77   20.27   18.72   17.67 
+difw                                                       4.47   6.33   7.43    82.52   165.61  266.48  363.58
+libcpab                                                    14.77  58.25  130.95  276.14  420.92  565.38  710.68
+FG-CPAB                                                    3.74   3.51   4.30    4.18    5.14    3.97    3.78  
+FG-CPAB, defaults of its script                            3.70   4.18   4.55    5.48    5.74    5.62    5.92  
+
+MEMORY of forward and backward, MiB
+cells                                                      2      5      10     20     30     40     50   
+---------------------------------------------------------  -----  -----  -----  -----  -----  -----  -----
+diffwarp                                                   396.7  396.7  396.7  396.7  396.7  396.7  396.7
+diffwarp, gradient in closed form                          42.0   42.0   42.0   42.0   42.0   42.0   42.0 
+diffwarp, gradient in closed form, all the points at once  327.3  327.3  327.3  327.3  327.3  327.3  327.3
+diffwarp, compiled kernel                                  8.5    8.5    8.4    8.3    8.6    8.3    8.5  
+diffwarp, compiled kernel, inputs not checked              8.5    8.5    8.4    8.3    8.6    8.3    8.5  
+diffwarp + torch.compile                                   -      -      -      -      -      -      -    
+diffwarp, fields of difw                                   -      -      -      -      -      -      -    
+difw                                                       54.1   100.1  176.2  328.2  480.7  634.2  786.2
+libcpab                                                    7.6    30.5   68.7   145.0  222.0  298.0  374.0
+FG-CPAB                                                    7.6    7.6    7.6    7.6    7.6    7.6    7.6  
+FG-CPAB, defaults of its script                            7.6    7.6    7.6    7.6    7.6    7.6    7.6  
+
+The result alone takes 7.63 MiB.
+
+Notes:
+  diffwarp, fields of difw: largest difference with difw 2e-07
+  diffwarp, fields of difw: largest difference with difw 5e-07
+  diffwarp, fields of difw: largest difference with difw 7e-07
+  diffwarp, fields of difw: largest difference with difw 8e-07
+  diffwarp, fields of difw: largest difference with difw 9e-07
+  diffwarp, fields of difw: largest difference with difw 9e-08
+  difw: compiled extension
+  libcpab: compiled extension
+  fewer than 50 runs, the fewest in brackets: diffwarp, gradient in closed form, all the points at once (44), diffwarp, gradient in closed form, all the points at once (46), libcpab (18), libcpab (21), libcpab (22), libcpab (31), libcpab (42)

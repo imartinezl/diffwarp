@@ -59,6 +59,14 @@ def diffwarp_closed_form_one_block_maps(n_cells, n_points, device, args):
     return diffwarp_maps(n_cells, n_points, device, args, gradient="closed_form", block_size=0)
 
 
+def diffwarp_kernel_maps(n_cells, n_points, device, args):
+    return diffwarp_maps(n_cells, n_points, device, args, gradient="kernel")
+
+
+def diffwarp_kernel_unchecked_maps(n_cells, n_points, device, args):
+    return diffwarp_maps(n_cells, n_points, device, args, gradient="kernel", validate=False)
+
+
 def diffwarp_compiled_maps(n_cells, n_points, device, args):
     return diffwarp_maps(n_cells, n_points, device, args, compiled=True)
 
@@ -93,7 +101,9 @@ def diffwarp_on_difw_fields(n_cells, n_points, device, args):
     return (lambda batch: T.sample_transformation(batch)), (lambda theta: warp(grid, theta)), "largest difference with difw %.0e" % difference
 
 
-def libcpab_maps(n_cells, n_points, device, args):
+def import_libcpab(folder, device):
+    """Its class `Cpab`, and whether its extension compiled for the device. The three names
+    that it uses and no longer exist are provided before importing it."""
     import numpy
     import scipy
 
@@ -104,15 +114,19 @@ def libcpab_maps(n_cells, n_points, device, args):
             import tqdm  # noqa: F401
         except ImportError:
             sys.modules["tqdm"] = types.SimpleNamespace(tqdm=lambda iterable, **kwargs: iterable)
-    sys.path.insert(0, args["libcpab"])
+    sys.path.insert(0, folder)
     from libcpab import Cpab
     from libcpab.pytorch import transformer
 
+    compiled = transformer._gpu_succes if device == "cuda" else transformer._cpu_succes
+    return Cpab, "compiled extension" if compiled else "pure PyTorch path: its extension did not compile"
+
+
+def libcpab_maps(n_cells, n_points, device, args):
+    Cpab, note = import_libcpab(args["libcpab"], device)
     T = Cpab([n_cells], backend="pytorch", device="gpu" if device == "cuda" else "cpu", zero_boundary=True)
     T.set_solver_params(nstepsolver=50)
     grid = T.uniform_meshgrid([n_points])
-    compiled = transformer._gpu_succes if device == "cuda" else transformer._cpu_succes
-    note = "compiled extension" if compiled else "pure PyTorch path: its extension did not compile"
     return (lambda batch: T.sample_transformation(batch)), (lambda theta: T.transform_grid(grid, theta)), note
 
 
@@ -137,6 +151,8 @@ IMPLEMENTATIONS = {  # name: (builder, option it needs, devices)
     "diffwarp": (diffwarp_maps, None, ("cpu", "mps", "cuda")),
     "diffwarp, gradient in closed form": (diffwarp_closed_form_maps, None, ("cpu", "mps", "cuda")),
     "diffwarp, gradient in closed form, all the points at once": (diffwarp_closed_form_one_block_maps, None, ("cpu", "mps", "cuda")),
+    "diffwarp, compiled kernel": (diffwarp_kernel_maps, None, ("cpu", "cuda")),
+    "diffwarp, compiled kernel, inputs not checked": (diffwarp_kernel_unchecked_maps, None, ("cpu", "cuda")),
     "diffwarp + torch.compile": (diffwarp_compiled_maps, "compile", ("cpu", "cuda")),
     "diffwarp, fields of difw": (diffwarp_on_difw_fields, "difw", ("cpu", "cuda")),
     "difw": (difw_maps, "difw", ("cpu", "cuda")),
@@ -155,11 +171,14 @@ def peak_resident():
     return peak if sys.platform == "darwin" else 1024 * peak
 
 
-def one(name, n_cells, n_points, batch, device, budget, args, what):
+def one(name, n_cells, n_points, batch, device, budget, args, what, implementations=None, first_cells=None):
     """One implementation and one number of cells, in a process of its own: its times, or
-    (`what` == "memory") its memory."""
+    (`what` == "memory") its memory. `implementations` is the table that has it, this one's
+    by default. The memory is what a forward and a backward pass add to the peak left by a
+    first pass with 256 points, which loads what the first use loads; `first_cells` are the
+    cells of that first pass, `n_cells` by default."""
     torch.manual_seed(0)
-    build = IMPLEMENTATIONS[name][0]
+    build = (implementations or IMPLEMENTATIONS)[name][0]
     sync = torch.cuda.synchronize if device == "cuda" else torch.mps.synchronize if device == "mps" else (lambda: None)
 
     def gradient(forward, theta):
@@ -172,7 +191,7 @@ def one(name, n_cells, n_points, batch, device, budget, args, what):
         return time.perf_counter() - start
 
     if what == "memory":
-        make_theta, forward, _ = build(n_cells, 256, device, args)  # loads what the first use loads
+        make_theta, forward, _ = build(first_cells or n_cells, 256, device, args)  # loads what the first use loads
         gradient(forward, make_theta(batch))
         make_theta, forward, _ = build(n_cells, n_points, device, args)
         theta = make_theta(batch)
@@ -198,7 +217,7 @@ def one(name, n_cells, n_points, batch, device, budget, args, what):
         sync()
         return time.perf_counter() - start
 
-    if "compile" in name:  # the first calls compile, and are not a measure of the ones that follow
+    if "compile" in name:  # the first calls compile (torch.compile, or the kernel the first time it is used)
         for _ in range(2):
             timed_forward(), gradient(forward, theta)
     first = timed_forward() + gradient(forward, theta)

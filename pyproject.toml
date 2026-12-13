@@ -11,10 +11,14 @@ requires-python = ">=3.10"
 dependencies = ["torch"]
 
 [project.optional-dependencies]
-test = ["pytest>=7", "numpy", "scipy"]
+test = ["pytest>=7", "numpy", "scipy", "ninja"]
+kernel = ["ninja"]  # what gradient="kernel" needs to be compiled, besides a C++ compiler
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+diffwarp = ["_kernels/*.h", "_kernels/*.cpp", "_kernels/*.cu"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

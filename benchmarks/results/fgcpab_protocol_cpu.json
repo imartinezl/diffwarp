@@ -517,6 +517,160 @@
    "gradient_ms": 176684.8150420022,
    "gradient_std_ms": 1613.0130395413303,
    "memory_mib": 381.515625
+  },
+  {
+   "implementation": "diffwarp, compiled kernel",
+   "cells": 2,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 3.8015658786753193,
+   "forward_std_ms": 0.08994315844943165,
+   "gradient_ms": 11.306241620332003,
+   "gradient_std_ms": 0.29856186642869065,
+   "memory_mib": 7.8125
+  },
+  {
+   "implementation": "diffwarp, compiled kernel",
+   "cells": 5,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.266822460689582,
+   "forward_std_ms": 0.9927790106817778,
+   "gradient_ms": 11.23502749891486,
+   "gradient_std_ms": 0.30307390112624005,
+   "memory_mib": 7.828125
+  },
+  {
+   "implementation": "diffwarp, compiled kernel",
+   "cells": 10,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.570197438937612,
+   "forward_std_ms": 0.05680933760564707,
+   "gradient_ms": 11.543231618707068,
+   "gradient_std_ms": 0.3056685900389642,
+   "memory_mib": 7.875
+  },
+  {
+   "implementation": "diffwarp, compiled kernel",
+   "cells": 20,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.876707423012704,
+   "forward_std_ms": 0.7704646715583086,
+   "gradient_ms": 12.473698302055709,
+   "gradient_std_ms": 0.1049507280281439,
+   "memory_mib": 7.859375
+  },
+  {
+   "implementation": "diffwarp, compiled kernel",
+   "cells": 30,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.5886465817457065,
+   "forward_std_ms": 0.16298382532468764,
+   "gradient_ms": 12.913664077641442,
+   "gradient_std_ms": 0.13897507108840051,
+   "memory_mib": 7.84375
+  },
+  {
+   "implementation": "diffwarp, compiled kernel",
+   "cells": 40,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.74428001884371,
+   "forward_std_ms": 0.47667887280285526,
+   "gradient_ms": 13.892584839486517,
+   "gradient_std_ms": 0.9785243068417221,
+   "memory_mib": 7.859375
+  },
+  {
+   "implementation": "diffwarp, compiled kernel",
+   "cells": 50,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.720661639352329,
+   "forward_std_ms": 0.16357325309109128,
+   "gradient_ms": 13.25853000220377,
+   "gradient_std_ms": 0.09208124721394825,
+   "memory_mib": 7.875
+  },
+  {
+   "implementation": "diffwarp, compiled kernel, inputs not checked",
+   "cells": 2,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 3.724432519520633,
+   "forward_std_ms": 0.10952380845076405,
+   "gradient_ms": 11.293516701553017,
+   "gradient_std_ms": 0.2820450240718306,
+   "memory_mib": 7.796875
+  },
+  {
+   "implementation": "diffwarp, compiled kernel, inputs not checked",
+   "cells": 5,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 4.921348319621757,
+   "forward_std_ms": 0.4733365473911938,
+   "gradient_ms": 11.47561916091945,
+   "gradient_std_ms": 0.9565052818086416,
+   "memory_mib": 7.78125
+  },
+  {
+   "implementation": "diffwarp, compiled kernel, inputs not checked",
+   "cells": 10,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.100350861321203,
+   "forward_std_ms": 0.19063372586297736,
+   "gradient_ms": 11.527090080780908,
+   "gradient_std_ms": 0.37578788067063945,
+   "memory_mib": 7.796875
+  },
+  {
+   "implementation": "diffwarp, compiled kernel, inputs not checked",
+   "cells": 20,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.407514198450372,
+   "forward_std_ms": 0.13249411504048547,
+   "gradient_ms": 12.541787480004132,
+   "gradient_std_ms": 0.18095302173328895,
+   "memory_mib": 7.78125
+  },
+  {
+   "implementation": "diffwarp, compiled kernel, inputs not checked",
+   "cells": 30,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.410874940571375,
+   "forward_std_ms": 0.0845614253369747,
+   "gradient_ms": 13.222004137351178,
+   "gradient_std_ms": 0.12704787124437578,
+   "memory_mib": 7.78125
+  },
+  {
+   "implementation": "diffwarp, compiled kernel, inputs not checked",
+   "cells": 40,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.542189138941467,
+   "forward_std_ms": 0.20501838764571126,
+   "gradient_ms": 13.017958318814635,
+   "gradient_std_ms": 0.1870643118674026,
+   "memory_mib": 7.78125
+  },
+  {
+   "implementation": "diffwarp, compiled kernel, inputs not checked",
+   "cells": 50,
+   "note": "",
+   "runs": 50,
+   "forward_ms": 5.743073338526301,
+   "forward_std_ms": 0.17365252115057647,
+   "gradient_ms": 13.312169059645385,
+   "gradient_std_ms": 0.23162100010969522,
+   "memory_mib": 7.796875
   }
  ],
  "failures": []
