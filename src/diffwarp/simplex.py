@@ -335,11 +335,12 @@ class SimplexWarp(nn.Module):
         "midpoint", its expansion to second order, which is cheaper to prepare.
     gradient: "autograd" takes the steps with tensor operations, on any device, and keeps all
         of them for the backward pass. "kernel" takes them in a compiled function, one point at
-        a time, and its gradients are those of the same steps, to rounding, with the memory of
-        the outputs alone. It is compiled the first time it is used (a C++ compiler and `ninja`
-        are needed, and `nvcc` for an NVIDIA GPU), takes %d steps at most, gives first
-        derivatives only, not under the transforms of `torch.func`, and there is none for the
-        GPU of Apple.
+        a time, and its gradients are those of the same steps, to rounding. It keeps nothing
+        of the size of the points but the outputs; the table of the steps, one row per piece
+        and per map, is what grows with the mesh. It is compiled the first time it is used (a
+        C++ compiler and `ninja` are needed, and `nvcc` for an NVIDIA GPU), takes %d steps at
+        most, gives first derivatives only, not under the transforms of `torch.func`, and
+        there is none for the GPU of Apple.
     domain: ((lo, hi), ...) along each axis; the unit square or cube by default. Velocities are
         in units of its sides.
 

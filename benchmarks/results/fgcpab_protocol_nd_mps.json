@@ -1,0 +1,114 @@
+{
+ "header": "torch 2.15.0, mps, 6 CPU threads, float32, 16 maps x 125000 points, 50 steps",
+ "results": [
+  {
+   "implementation": "diffwarp, steps with tensor operations",
+   "dims": 2,
+   "cells": 2,
+   "note": "",
+   "runs": 22,
+   "forward_ms": 264.17891482229936,
+   "forward_std_ms": 26.436218897933163,
+   "gradient_ms": 356.5544223661577,
+   "gradient_std_ms": 6.757574978465311,
+   "memory_mib": NaN
+  },
+  {
+   "implementation": "diffwarp, steps with tensor operations",
+   "dims": 2,
+   "cells": 5,
+   "note": "",
+   "runs": 30,
+   "forward_ms": 245.7439054637992,
+   "forward_std_ms": 11.879568647592714,
+   "gradient_ms": 332.28949303253705,
+   "gradient_std_ms": 8.605052394919722,
+   "memory_mib": NaN
+  },
+  {
+   "implementation": "diffwarp, steps with tensor operations",
+   "dims": 2,
+   "cells": 10,
+   "note": "",
+   "runs": 32,
+   "forward_ms": 267.4528932511748,
+   "forward_std_ms": 5.930660452299111,
+   "gradient_ms": 328.9093905923437,
+   "gradient_std_ms": 4.856335259282493,
+   "memory_mib": NaN
+  },
+  {
+   "implementation": "diffwarp, steps with tensor operations",
+   "dims": 2,
+   "cells": 20,
+   "note": "",
+   "runs": 27,
+   "forward_ms": 279.73472363319837,
+   "forward_std_ms": 9.532024209928682,
+   "gradient_ms": 331.19654485576405,
+   "gradient_std_ms": 6.607981712505037,
+   "memory_mib": NaN
+  },
+  {
+   "implementation": "diffwarp, steps with tensor operations",
+   "dims": 2,
+   "cells": 30,
+   "note": "",
+   "runs": 28,
+   "forward_ms": 271.42520099940674,
+   "forward_std_ms": 13.870243894219552,
+   "gradient_ms": 335.3787440033297,
+   "gradient_std_ms": 7.924850746319795,
+   "memory_mib": NaN
+  },
+  {
+   "implementation": "diffwarp, steps with tensor operations",
+   "dims": 3,
+   "cells": 2,
+   "note": "",
+   "runs": 10,
+   "forward_ms": 724.9137957987841,
+   "forward_std_ms": 21.80788117819083,
+   "gradient_ms": 899.3576333945384,
+   "gradient_std_ms": 21.102676999342187,
+   "memory_mib": NaN
+  },
+  {
+   "implementation": "diffwarp, steps with tensor operations",
+   "dims": 3,
+   "cells": 5,
+   "note": "",
+   "runs": 11,
+   "forward_ms": 722.8091061829631,
+   "forward_std_ms": 14.455584019547503,
+   "gradient_ms": 866.600075453541,
+   "gradient_std_ms": 10.877781823173418,
+   "memory_mib": NaN
+  },
+  {
+   "implementation": "diffwarp, steps with tensor operations",
+   "dims": 3,
+   "cells": 10,
+   "note": "",
+   "runs": 11,
+   "forward_ms": 717.168624999679,
+   "forward_std_ms": 10.359554934769344,
+   "gradient_ms": 857.7963937237986,
+   "gradient_std_ms": 13.261999126803815,
+   "memory_mib": NaN
+  },
+  {
+   "implementation": "diffwarp, steps with tensor operations",
+   "dims": 3,
+   "cells": 20,
+   "note": "",
+   "runs": 10,
+   "forward_ms": 673.1525459006662,
+   "forward_std_ms": 23.912600867969342,
+   "gradient_ms": 832.7568751003128,
+   "gradient_std_ms": 8.102467444095767,
+   "memory_mib": NaN
+  }
+ ],
+ "failures": []
+}

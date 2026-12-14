@@ -479,7 +479,8 @@ What that gives, against the maps above:
   with velocities of deviation 1 at the vertices of 30 x 30 rectangles and 50 steps, 7% of the
   points end outside, some of them 1e32 away. More steps or a weaker field bring it down, and
   `TriangleWarp` and `BoxWarp` have no such limit;
-- a cost that is `n_steps` steps for every point, whatever the field: COST_SENTENCE
+- a cost that is `n_steps` steps for every point, whatever the field, and that hardly grows
+  with the mesh (see the measurement below).
 
 `gradient="autograd"`, the default, takes the steps with tensor operations, on any device, and
 keeps all of them for the backward pass. `gradient="kernel"` takes them in compiled functions,
@@ -494,8 +495,10 @@ identity from the result of that function loses the digits of a short step in fl
 backward pass costs more the larger the incoming gradient (on the CPU, with 16 maps of 20 x 20
 rectangles and 125,000 points, it had not ended after half an hour). The backward kernel keeps nothing of the forward pass: each point takes its
 steps again, keeping one position every few of them, goes back through them, and adds to the
-sums of each piece it was in. The memory is that of the result, the map on the CPU is that of
-the tensor operations bit for bit, and the gradients agree with theirs to rounding
+sums of each piece it was in. Nothing of the size of the points is kept but the result. What
+grows with the mesh is the table of those coefficients, one row per piece and per map, and what
+autograd keeps to differentiate it (the measurement below has how much). The map on the CPU is
+that of the tensor operations bit for bit, and the gradients agree with theirs to rounding
 (`tests/test_simplex.py`).
 
 It follows the design of FG-CPAB (a kernel for the map and one for the backward pass, which
@@ -512,6 +515,57 @@ adds a few numbers per point to sums per piece), with these differences:
   for the CPU;
 - not here: the correction of FG-CPAB for the steps that change piece (`adaptive_substeps`),
   its priors over the fields, and more than 256 steps in the kernels.
+
+Measured as FG-CPAB measures itself in two and three dimensions (the figure of its README: 16
+maps of 125,000 points, float32, 50 steps, more and more cells along each axis), on the CPU of
+this Mac (2026-12-13, Apple Silicon, 6 threads, PyTorch 2.15, on mains;
+`benchmarks/fgcpab_protocol_nd.py`, and `benchmarks/results/fgcpab_protocol_nd_cpu.txt` has
+every size). The velocities at the vertices are normal with deviation 0.1, with which a point
+moves about a twentieth of the side. Each entry is for 2 / 10 / 30 cells along each axis in the
+plane (16 / 400 / 3,600 triangles) and for 2 / 10 / 20 in space (40 / 5,000 / 40,000
+tetrahedra):
+
+| | forward, ms | `backward()`, ms | memory, MiB |
+|---|---|---|---|
+| triangles, tensor operations | 566 / 571 / 577 | 907 / 767 / 666 | 3,978 / 3,978 / 4,002 |
+| triangles, `gradient="kernel"` | 197 / 195 / 197 | 364 / 373 / 397 | 48 / 50 / 86 |
+| the same, `step="midpoint"` | 195 / 196 / 197 | 366 / 372 / 389 | 48 / 48 / 59 |
+| triangles, tensor operations on the Apple GPU | 264 / 267 / 271 | 357 / 329 / 335 | not measured |
+| tetrahedra, tensor operations | 1,416 / 1,430 / 1,528 | 1,906 / 1,670 / 1,786 | 6,710 / 6,778 / 7,188 |
+| tetrahedra, `gradient="kernel"` | 287 / 296 / 357 | 626 / 645 / 743 | 72 / 138 / 644 |
+| the same, `step="midpoint"` | 288 / 303 / 355 | 631 / 685 / 753 | 72 / 103 / 296 |
+| tetrahedra, tensor operations on the Apple GPU | 725 / 717 / 673 | 899 / 858 / 833 | not measured |
+
+The result alone takes 15 MiB in the plane and 23 in space. The rows of the Apple GPU are in
+`fgcpab_protocol_nd_mps.txt`; PyTorch keeps no peak of its memory there, and there is no kernel
+for it. What the table says:
+
+- the kernel is 2.9 to 3.2 times faster forward than the tensor operations and 1.7 to 2.5
+  times faster backward on triangles, and 4.3 to 4.9 and 2.4 to 3.0 times on tetrahedra;
+- its time hardly depends on the mesh: in the plane the forward pass is the same from 16 to
+  3,600 triangles and the backward pass grows by a tenth; in space they grow by a quarter and
+  a fifth from 40 to 40,000 tetrahedra. The kind of step does not change it, and neither does
+  `validate=False` (a row of the results file);
+- its memory is three times the result with few pieces: 83 times less than that of the tensor
+  operations on triangles and 93 times less on tetrahedra. It grows with the pieces: the
+  table of the steps and what autograd keeps of it take, per piece and per map, 0.7 kB on
+  triangles and 0.9 kB on tetrahedra with exact steps, and 0.2 and 0.4 kB with midpoint
+  steps. With 3,600 triangles it is 86 MiB, 47 times less than the tensor operations; with
+  40,000 tetrahedra, 644 MiB, 11 times less, and 296 MiB with midpoint steps;
+- on the Apple GPU the tensor operations are about twice as fast as on the CPU. The kernel on
+  the CPU is still faster forward, 1.3 to 1.4 times in the plane and 1.9 to 2.5 in space;
+  backward the Apple GPU is up to 1.2 times faster in the plane and the kernel 1.1 to 1.4
+  times faster in space;
+- libcpab was measured on the same CPU up to where it could be: its C++ extension did not
+  compile in this run, so it took its path of plain PyTorch, and the singular value
+  decomposition of its basis did not converge with 5 x 5 rectangles. With 2 and 10 cells in
+  the plane it takes 1.5 s forward, 0.56 s backward and 4.1 to 5.4 GiB; with 2 and 5 in space,
+  2.4 s, 2.1 s and 8.6 GiB. That is not its fastest path, so these say little about it.
+
+Not measured: FG-CPAB, which runs on CUDA only, and the kernel on an NVIDIA GPU. The script
+has a row that gives the fields that FG-CPAB draws to the steps of diffwarp and says how far
+the two maps and the two gradients are; it has not been run, because no GPU could be had
+after it was written (see "On an NVIDIA GPU").
 
 ## Install
 
@@ -855,6 +909,17 @@ Peak memory on the same GPU, for the same 16 maps of 125,000 points
 | piecewise linear | 89 MiB | 106 MiB |
 | rational-quadratic spline | 150 MiB | 281 MiB |
 
+`SimplexWarp` was on the same kind of machine later that day, in another session, and for its
+tests only. Its CUDA kernel compiled with those of `CPAWarp` in two minutes, and it passed the
+ten tests of `tests/test_simplex.py` that run on an NVIDIA GPU: the kernel takes on the GPU
+the steps that the C++ one takes on the CPU, bit for bit, given the same table of steps. With
+the table computed on each device, a few points in float32 end elsewhere by the jump of a
+side: rounding puts them in the piece next to theirs. The session was lost before the whole
+suite and `benchmarks/fgcpab_protocol_nd.py` ran, and Colab gave no GPU after that. So there
+are no times of `SimplexWarp` on an NVIDIA GPU and no comparison with FG-CPAB in two and three
+dimensions, and what changed in the library after that session has run on the Mac only: the
+exponential of the steps (tensor operations, the same on every device) and tests.
+
 ## Status
 
 Tested with PyTorch 2.15 and Python 3.14 on macOS (CPU and Apple GPU), also installed from its
@@ -871,6 +936,13 @@ Known limits:
 - `BoxWarp` is slower than scaling and squaring unless compiled, and on a GPU also compiled
   (see "Two and three dimensions"); it has been measured on synthetic images only, and
   `compiled=True` only on this machine.
+- `SimplexWarp` is an approximation with a step: no exact inverse, no log-determinant, a map
+  that jumps across the sides of the pieces, and points that leave the domain when the steps
+  are long for the field (see "The same field in fixed steps, compiled"). Its kernels have
+  been timed on the CPU of an Apple laptop only. On an NVIDIA GPU they compiled and passed
+  their tests on 13 December 2026, before the last changes to the tensor operations that
+  prepare the steps, and were not timed. It has not been compared with FG-CPAB on the same
+  fields, and nothing has been fitted with it.
 - Memory per point is high when training with the gradients of autograd (see above).
   `gradient="closed_form"` lowers it and is slower, on the CPU and on an NVIDIA GPU.
   `gradient="kernel"` lowers it to that of the result and is faster, but has to be compiled

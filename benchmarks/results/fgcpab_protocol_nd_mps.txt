@@ -1,0 +1,47 @@
+torch 2.15.0, mps, 6 CPU threads, float32, 16 maps x 125000 points, 50 steps
+
+2D, triangles: 4 per cell
+=========================
+
+FORWARD, ms
+cells along each axis                   2       5       10      20      30    
+--------------------------------------  ------  ------  ------  ------  ------
+diffwarp, steps with tensor operations  264.18  245.74  267.45  279.73  271.43
+
+GRADIENT (backward alone), ms
+cells along each axis                   2       5       10      20      30    
+--------------------------------------  ------  ------  ------  ------  ------
+diffwarp, steps with tensor operations  356.55  332.29  328.91  331.20  335.38
+
+MEMORY of forward and backward, MiB
+cells along each axis                   2  5  10  20  30
+--------------------------------------  -  -  --  --  --
+diffwarp, steps with tensor operations  -  -  -   -   - 
+
+The result alone takes 15.26 MiB.
+
+Notes:
+  fewer than 50 runs, the number in brackets: diffwarp, steps with tensor operations, 2 cells (22); diffwarp, steps with tensor operations, 5 cells (30); diffwarp, steps with tensor operations, 10 cells (32); diffwarp, steps with tensor operations, 20 cells (27); diffwarp, steps with tensor operations, 30 cells (28)
+
+3D, tetrahedra: 5 per cell
+==========================
+
+FORWARD, ms
+cells along each axis                   2       5       10      20    
+--------------------------------------  ------  ------  ------  ------
+diffwarp, steps with tensor operations  724.91  722.81  717.17  673.15
+
+GRADIENT (backward alone), ms
+cells along each axis                   2       5       10      20    
+--------------------------------------  ------  ------  ------  ------
+diffwarp, steps with tensor operations  899.36  866.60  857.80  832.76
+
+MEMORY of forward and backward, MiB
+cells along each axis                   2  5  10  20
+--------------------------------------  -  -  --  --
+diffwarp, steps with tensor operations  -  -  -   - 
+
+The result alone takes 22.89 MiB.
+
+Notes:
+  fewer than 50 runs, the number in brackets: diffwarp, steps with tensor operations, 2 cells (10); diffwarp, steps with tensor operations, 5 cells (11); diffwarp, steps with tensor operations, 10 cells (11); diffwarp, steps with tensor operations, 20 cells (10)

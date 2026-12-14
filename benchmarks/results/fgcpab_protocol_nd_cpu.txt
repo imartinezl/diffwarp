@@ -1,0 +1,76 @@
+torch 2.15.0, cpu, 6 CPU threads, float32, 16 maps x 125000 points, 50 steps
+
+2D, triangles: 4 per cell
+=========================
+
+FORWARD, ms
+cells along each axis                          2        5       10       20      30    
+---------------------------------------------  -------  ------  -------  ------  ------
+diffwarp, steps with tensor operations         565.88   621.18  570.51   583.49  576.96
+diffwarp, compiled kernel                      197.48   194.64  194.70   197.74  197.46
+diffwarp, compiled kernel, inputs not checked  194.95   193.87  194.52   197.65  201.85
+diffwarp, compiled kernel, midpoint steps      194.58   194.63  195.93   198.77  196.56
+libcpab                                        1474.68  -       1511.98  -       -     
+
+GRADIENT (backward alone), ms
+cells along each axis                          2       5       10      20      30    
+---------------------------------------------  ------  ------  ------  ------  ------
+diffwarp, steps with tensor operations         906.85  898.37  767.11  711.99  665.95
+diffwarp, compiled kernel                      363.93  368.38  373.11  383.74  397.49
+diffwarp, compiled kernel, inputs not checked  369.75  375.17  379.38  384.75  385.33
+diffwarp, compiled kernel, midpoint steps      365.85  367.85  372.33  381.53  388.57
+libcpab                                        555.07  -       568.65  -       -     
+
+MEMORY of forward and backward, MiB
+cells along each axis                          2       5       10      20      30    
+---------------------------------------------  ------  ------  ------  ------  ------
+diffwarp, steps with tensor operations         3977.6  3974.9  3977.7  3984.4  4002.3
+diffwarp, compiled kernel                      48.2    48.6    50.0    60.0    85.8  
+diffwarp, compiled kernel, inputs not checked  47.5    48.4    50.0    60.1    79.4  
+diffwarp, compiled kernel, midpoint steps      48.2    48.0    48.0    51.9    59.1  
+libcpab                                        4197.1  -       5529.5  -       -     
+
+The result alone takes 15.26 MiB.
+
+Notes:
+  libcpab, 2 cells: pure PyTorch path: its extension did not compile
+  libcpab, 10 cells: pure PyTorch path: its extension did not compile
+  libcpab, 5 cells: failed (numpy.linalg.LinAlgError: SVD did not converge for slice = 0.)
+  fewer than 50 runs, the number in brackets: diffwarp, steps with tensor operations, 2 cells (13); diffwarp, steps with tensor operations, 5 cells (12); diffwarp, steps with tensor operations, 10 cells (14); diffwarp, steps with tensor operations, 20 cells (15); diffwarp, steps with tensor operations, 30 cells (15); diffwarp, compiled kernel, 2 cells (35); diffwarp, compiled kernel, 5 cells (33); diffwarp, compiled kernel, 10 cells (35); diffwarp, compiled kernel, 20 cells (34); diffwarp, compiled kernel, 30 cells (34); diffwarp, compiled kernel, inputs not checked, 2 cells (36); diffwarp, compiled kernel, inputs not checked, 5 cells (35); diffwarp, compiled kernel, inputs not checked, 10 cells (35); diffwarp, compiled kernel, inputs not checked, 20 cells (34); diffwarp, compiled kernel, inputs not checked, 30 cells (34); diffwarp, compiled kernel, midpoint steps, 2 cells (36); diffwarp, compiled kernel, midpoint steps, 5 cells (35); diffwarp, compiled kernel, midpoint steps, 10 cells (35); diffwarp, compiled kernel, midpoint steps, 20 cells (35); diffwarp, compiled kernel, midpoint steps, 30 cells (34); libcpab, 2 cells (10); libcpab, 10 cells (9)
+
+3D, tetrahedra: 5 per cell
+==========================
+
+FORWARD, ms
+cells along each axis                          2        5        10       20     
+---------------------------------------------  -------  -------  -------  -------
+diffwarp, steps with tensor operations         1415.95  1436.97  1429.96  1527.98
+diffwarp, compiled kernel                      287.16   291.04   295.97   356.90 
+diffwarp, compiled kernel, inputs not checked  287.15   288.78   295.36   358.79 
+diffwarp, compiled kernel, midpoint steps      287.61   292.17   302.84   354.98 
+libcpab                                        2367.31  2377.67  -        -      
+
+GRADIENT (backward alone), ms
+cells along each axis                          2        5        10       20     
+---------------------------------------------  -------  -------  -------  -------
+diffwarp, steps with tensor operations         1906.29  1625.99  1669.88  1785.81
+diffwarp, compiled kernel                      625.93   632.25   644.82   742.91 
+diffwarp, compiled kernel, inputs not checked  625.73   629.57   645.32   740.99 
+diffwarp, compiled kernel, midpoint steps      630.85   651.79   685.44   752.92 
+libcpab                                        2134.70  2111.73  -        -      
+
+MEMORY of forward and backward, MiB
+cells along each axis                          2       5       10      20    
+---------------------------------------------  ------  ------  ------  ------
+diffwarp, steps with tensor operations         6710.1  6715.5  6777.6  7187.5
+diffwarp, compiled kernel                      72.4    77.1    137.7   644.4 
+diffwarp, compiled kernel, inputs not checked  71.7    77.7    138.0   643.8 
+diffwarp, compiled kernel, midpoint steps      71.8    75.0    102.8   295.6 
+libcpab                                        8798.3  8824.2  -       -     
+
+The result alone takes 22.89 MiB.
+
+Notes:
+  libcpab, 2 cells: pure PyTorch path: its extension did not compile
+  libcpab, 5 cells: pure PyTorch path: its extension did not compile
+  fewer than 50 runs, the number in brackets: diffwarp, steps with tensor operations, 2 cells (5); diffwarp, steps with tensor operations, 5 cells (6); diffwarp, steps with tensor operations, 10 cells (6); diffwarp, steps with tensor operations, 20 cells (5); diffwarp, compiled kernel, 2 cells (21); diffwarp, compiled kernel, 5 cells (21); diffwarp, compiled kernel, 10 cells (21); diffwarp, compiled kernel, 20 cells (18); diffwarp, compiled kernel, inputs not checked, 2 cells (21); diffwarp, compiled kernel, inputs not checked, 5 cells (21); diffwarp, compiled kernel, inputs not checked, 10 cells (21); diffwarp, compiled kernel, inputs not checked, 20 cells (18); diffwarp, compiled kernel, midpoint steps, 2 cells (21); diffwarp, compiled kernel, midpoint steps, 5 cells (21); diffwarp, compiled kernel, midpoint steps, 10 cells (20); diffwarp, compiled kernel, midpoint steps, 20 cells (17); libcpab, 2 cells (3); libcpab, 5 cells (4)
