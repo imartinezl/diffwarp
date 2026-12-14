@@ -123,4 +123,3 @@ The licences are what the public npm registry declares for those versions. The p
 - The bar, the sidebar and the list of headings keep the structure of Starlight, restyled.
 - The inside of the playground is laid out as before; on a screen 900 px tall it does not fit without scrolling.
 - Newsreader has no Greek letters; the pages do not use any today.
-- `src/assets/logo.svg` is no longer used.
