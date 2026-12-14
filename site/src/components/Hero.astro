@@ -1,136 +1,278 @@
 ---
 /*
- * The top of the home page: the title, a sentence and the first links on one side, and a
- * figure to play with on the other. It reads the `hero` of the page's frontmatter, as
- * Starlight's own Hero does, and shows the figure in place of an image.
+ * The top of the home page. On one side, a single piece on one axis: the title, whose letters
+ * are carried by a flow, the paths of the points of the axis under it, a signal and the
+ * velocity field that moves them all, which the reader shapes (lib/hero-demo.js). On the
+ * other, what the library is, the first links, and how to read the figure.
+ *
+ * It reads the `hero` of the page's frontmatter, as Starlight's own Hero does. Without
+ * JavaScript the title is plain text.
  */
 import HeroDemo from './HeroDemo.astro';
 import { withBase } from '../sections';
 
-const { data } = Astro.locals.starlightRoute.entry;
+const { entry } = Astro.locals.starlightRoute;
+const { data } = entry;
 const { title = data.title, tagline, actions = [] } = data.hero || {};
+// The page that answers an address with nothing behind it: the same figure, and only the way back
+const lost = entry.id === '404';
 // The address of the repository, where the build has been given one (astro.config.mjs)
 const repository = process.env.SITE_REPO || '';
 ---
 
 <div class="hero">
-  <div class="copy">
+  <div class="stage">
+    <p class="dw-eyebrow">{lost ? 'Error 404' : 'Differentiable warps for PyTorch'}</p>
     <h1 id="_top" data-page-title set:html={title} />
-    {tagline && <p class="tagline" set:html={tagline} />}
+    <HeroDemo />
+  </div>
+
+  <div class="side">
+    {tagline && <p class="lede" set:html={tagline} />}
     {
       actions.length > 0 && (
         <div class="actions">
           {actions.map(({ link, text, variant }) => (
             <a class:list={['action', variant]} href={withBase(link)}>
               {text}
+              <span aria-hidden="true">→</span>
             </a>
           ))}
         </div>
       )
     }
-    <p class="install">
-      <code>pip install .</code> from a clone of {repository ? <a href={repository}>the repository</a> : 'the repository'}. It needs only PyTorch.
-    </p>
+    {
+      !lost && (
+        <p class="install">
+          <code>pip install .</code> from a clone of {repository ? <a href={repository}>the repository</a> : 'the repository'}. It needs only PyTorch.
+        </p>
+      )
+    }
+
+    {
+      !lost && (
+        <div class="reading">
+          <p class="dw-eyebrow">Reading the figure</p>
+          <ol>
+            <li>The letters of the title ride the flow. Each one is where its place on the axis has been carried to, and as wide as that place has become.</li>
+            <li>The lines under them are the paths of 49 points of the axis. They bunch and spread and never cross: that is why the map can be undone.</li>
+            <li>Time runs forwards, then backwards, and everything is back where it started. The inverse is the same flow.</li>
+          </ol>
+        </div>
+      )
+    }
   </div>
-  <div class="figure"><HeroDemo /></div>
 </div>
 
 <style>
   .hero {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 2rem;
-    align-items: center;
-    padding-block: 1.5rem 1rem;
+    gap: 2.5rem;
+    padding-block: 1.25rem 1rem;
   }
 
-  .copy {
-    display: flex;
-    flex-direction: column;
-    gap: 1.1rem;
+  .stage {
+    container-type: inline-size;
+    min-width: 0;
+  }
+
+  .stage > .dw-eyebrow {
+    margin-bottom: 1rem;
   }
 
   h1 {
-    font-size: clamp(var(--sl-text-3xl), calc(1rem + 3vw), 3.25rem);
-    line-height: 1.1;
-    font-weight: 650;
+    margin: 0 0 0.35rem;
+    /* As large as lets its longer line run the length of the axis */
+    font-size: clamp(2.05rem, 8.1cqi, 4.25rem);
+    font-stretch: 100%;
+    font-weight: 660;
     letter-spacing: -0.02em;
-    color: var(--sl-color-white);
+    line-height: 1.04;
+    color: var(--dw-ink);
     text-wrap: balance;
   }
 
-  .tagline {
-    max-width: 34rem;
-    font-size: var(--sl-text-lg);
-    line-height: 1.6;
-    color: var(--sl-color-gray-2);
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+  }
+
+  .lede {
+    font-family: var(--dw-font-serif);
+    font-size: 1.3125rem;
+    line-height: 1.42;
+    color: var(--dw-ink);
+    text-wrap: pretty;
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem;
-    margin-top: 0.25rem;
+    align-items: center;
+    gap: 0.75rem 1.5rem;
   }
 
   .action {
     display: inline-flex;
     align-items: center;
-    padding: 0.6rem 1.15rem;
-    border: 1px solid var(--sl-color-gray-4);
-    border-radius: 999px;
-    color: var(--sl-color-white);
-    font-size: var(--sl-text-base);
-    font-weight: 600;
-    line-height: 1.3;
-    text-decoration: none;
+    gap: 0.5rem;
+    color: var(--dw-ink);
+    font-size: 1rem;
+    font-weight: 620;
+    line-height: 1.2;
+    text-decoration: underline;
+    text-decoration-color: var(--dw-blue);
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 0.3em;
+    transition: color var(--dw-fast);
+  }
+
+  .action span {
+    display: inline-block;
+    transition: transform var(--dw-slow) var(--dw-ease);
   }
 
   .action:hover {
-    border-color: var(--sl-color-text-accent);
-    color: var(--sl-color-text-accent);
+    color: var(--dw-blue);
+  }
+
+  .action:hover span {
+    transform: translateX(4px);
   }
 
   .action.primary {
-    border-color: var(--sl-color-text-accent);
-    background-color: var(--sl-color-text-accent);
-    color: var(--sl-color-black);
+    border: 1px solid var(--dw-ink);
+    border-radius: var(--dw-radius);
+    padding: 0.7rem 1rem 0.7rem 1.1rem;
+    background: var(--dw-ink);
+    color: var(--dw-paper);
+    text-decoration: none;
+    transition: background-color var(--dw-fast), border-color var(--dw-fast);
   }
 
   .action.primary:hover {
-    background-color: var(--sl-color-white);
-    border-color: var(--sl-color-white);
-    color: var(--sl-color-black);
+    border-color: var(--dw-blue);
+    background: var(--dw-blue);
+    color: var(--dw-paper);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .action span {
+      transition: none;
+    }
   }
 
   .install {
-    font-size: var(--sl-text-sm);
-    color: var(--sl-color-gray-3);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--dw-ink-3);
   }
 
   .install a {
-    color: var(--sl-color-gray-2);
+    color: var(--dw-ink-2);
     text-decoration: underline;
-    text-underline-offset: 0.15em;
+    text-decoration-color: var(--dw-blue);
+    text-underline-offset: 0.18em;
   }
 
   .install a:hover {
-    color: var(--sl-color-text-accent);
+    color: var(--dw-blue);
   }
 
   .install code {
-    padding: 0.15rem 0.4rem;
-    border-radius: 0.3rem;
-    background-color: var(--sl-color-bg-inline-code);
-    color: var(--sl-color-gray-1);
-    font-family: var(--__sl-font-mono);
+    padding: 0.12rem 0.4rem;
+    border-radius: var(--dw-radius);
+    background-color: var(--dw-well);
+    color: var(--dw-ink);
+    font-family: var(--dw-font-mono);
+    font-size: 0.9375rem;
   }
 
-  @media (min-width: 62rem) {
+  .reading {
+    margin-top: 0.5rem;
+    border-top: 1px solid var(--dw-hair);
+    padding-top: 1rem;
+  }
+
+  .reading ol {
+    margin: 0.7rem 0 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: note;
+  }
+
+  .reading li {
+    counter-increment: note;
+    position: relative;
+    padding-inline-start: 1.6rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--dw-ink-2);
+  }
+
+  .reading li + li {
+    margin-top: 0.55rem;
+  }
+
+  .reading li::before {
+    content: counter(note);
+    position: absolute;
+    inset-inline-start: 0;
+    font-family: var(--dw-font-mono);
+    color: var(--dw-ink-3);
+  }
+
+  @media (min-width: 64rem) {
     .hero {
-      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-      gap: 3rem;
-      padding-block: 3rem 2rem;
+      grid-template-columns: minmax(0, 2.15fr) minmax(17rem, 1fr);
+      gap: 3.5rem;
+      padding-block: 2.25rem 1.5rem;
     }
+
+    /* The words start level with the first line of the title */
+    .side {
+      padding-top: 2.1rem;
+    }
+  }
+</style>
+
+<style is:global>
+  /*
+   * The letters of the title, once the figure has taken them (lib/hero-demo.js): a box per
+   * letter, as wide as the letter is set, and in it the letter, which the flow moves, widens
+   * and narrows around the middle of its box.
+   */
+  .dw-title-word {
+    display: inline-block;
+    white-space: nowrap;
+  }
+
+  .dw-title-box {
+    display: inline-block;
+  }
+
+  .dw-title-letter {
+    display: inline-block;
+    position: relative;
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: pre;
+    will-change: transform;
+  }
+
+  .dw-title-probe {
+    position: absolute;
+    visibility: hidden;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  /* The figure of the home page has no rules of its own: the title is its upper edge */
+  .dw-figure.dw-hero-figure {
+    border: 0;
+    padding: 0;
   }
 </style>

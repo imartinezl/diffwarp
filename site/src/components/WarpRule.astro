@@ -1,0 +1,30 @@
+---
+/*
+ * A rule across the page: a ruler whose marks are carried by a flow. The marks start evenly
+ * spaced on one edge and end, on the other, where the flow of the field named `seed` leaves
+ * them after a time of 1. With `undo` the same lines run the other way: the map undone.
+ *
+ * It is computed here, when the site is built, with the closed form that the figures use
+ * (`lib/marks.js`), and it is decoration: a screen reader does not see it.
+ */
+import { fieldOf, flowLines, linesAsPaths } from '../lib/marks.js';
+
+interface Props {
+  seed: string;
+  count?: number;
+  every?: number;
+  height?: number;
+  cells?: number;
+  largest?: number;
+  undo?: boolean;
+  class?: string;
+}
+const { seed, count = 65, every = 8, height = 16, cells = 6, largest = 0.05, undo = false, class: className } = Astro.props;
+const width = 1000;
+const { minor, major } = linesAsPaths(flowLines(fieldOf(seed, cells, largest), { count }), { width, height, every, undo });
+---
+
+<svg class:list={['dw-warp-rule', className]} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={`height:${height}px`} aria-hidden="true" focusable="false">
+  <path class="minor" d={minor} vector-effect="non-scaling-stroke"></path>
+  <path class="major" d={major} vector-effect="non-scaling-stroke"></path>
+</svg>

@@ -13,23 +13,27 @@ hero:
       variant: secondary
 ---
 
-import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
-import { withBase } from '../../sections';
+import Figure from '../../components/Figure.astro';
+import Ledger from '../../components/Ledger.astro';
+import LedgerItem from '../../components/LedgerItem.astro';
+import StartIndex from '../../components/StartIndex.astro';
 
-<CardGrid>
-  <Card title="An inverse that is exact">
+## What you get
+
+<Ledger>
+  <LedgerItem title="An inverse that is exact">
     The inverse of a warp is not an approximation. For a flow it is the same closed form run backwards, at the cost of the map itself.
-  </Card>
-  <Card title="Nothing to compile">
+  </LedgerItem>
+  <LedgerItem title="Nothing to compile">
     Plain PyTorch operations. It installs without a compiler and runs where PyTorch runs, on a CPU or a GPU, in `float32` or `float64`.
-  </Card>
-  <Card title="Gradients all the way">
+  </LedgerItem>
+  <LedgerItem title="Gradients all the way">
     Differentiable in the points and in the parameters, so a warp can be found by gradient descent or predicted by a network.
-  </Card>
-  <Card title="From signals to volumes">
+  </LedgerItem>
+  <LedgerItem title="From signals to volumes">
     Four families of warps of an interval behind one interface, and maps of a square or a box for images and volumes.
-  </Card>
-</CardGrid>
+  </LedgerItem>
+</Ledger>
 
 ## In a few lines
 
@@ -50,30 +54,15 @@ aligned = warp.warp_signal(signals, theta)      # the signals, read at the warpe
 
 The [Quickstart](guide/quickstart/) goes through these lines one at a time.
 
+## On a square
+
+<Figure name="box-warp" />
+
+The same flow, run along one coordinate at a time, moves the points of a square. Drag a dot to change the velocity at a vertex of the grid. The map does not fold and its inverse is exact. [Lesson 8](learn/two-dimensions/) shows how it is built, and what it is not.
+
 ## Where to start
 
-<CardGrid>
-  <LinkCard
-    title="Learn"
-    description="New to warps? Eight short lessons, each with a figure to play with."
-    href={withBase('/learn/what-is-a-warp/')}
-  />
-  <LinkCard
-    title="Guide"
-    description="Install the library and use it: one task per page."
-    href={withBase('/guide/install/')}
-  />
-  <LinkCard
-    title="Playground"
-    description="Drag the parameters of a warp and copy the Python that makes it."
-    href={withBase('/playground/')}
-  />
-  <LinkCard
-    title="Benchmarks"
-    description="What has been measured, what it says and what it does not say."
-    href={withBase('/benchmarks/')}
-  />
-</CardGrid>
+<StartIndex />
 
 :::note[An early version]
 diffwarp is at version 0.0.1 and is not on PyPI yet. [Status and known limits](about/status/) says what it has been tested on.

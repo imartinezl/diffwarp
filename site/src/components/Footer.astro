@@ -1,0 +1,21 @@
+---
+/*
+ * The foot of a page: Starlight's own (the links to the pages before and after), and under it
+ * the rule of the top of the page run backwards, which brings its marks back to where they
+ * started, and a line that says what the page is made with.
+ */
+import Default from '@astrojs/starlight/components/Footer.astro';
+import WarpRule from './WarpRule.astro';
+import { withoutBase } from '../sections';
+
+const here = withoutBase(Astro.url.pathname);
+---
+
+<Default><slot /></Default>
+<div class="dw-colophon print:hidden">
+  <WarpRule seed={here} undo class="dw-page-rule" />
+  <p>
+    The rules of this page are a ruler carried by a flow and brought back: computed with the closed form of the library, not drawn. Set in Archivo, Newsreader and
+    Inconsolata.
+  </p>
+</div>

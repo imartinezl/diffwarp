@@ -1,11 +1,70 @@
-/* What the site changes in Starlight's layout. The colours are in theme.css. */
-
 /*
- * Below 50rem the bar at the top has two rows: the title and the search, and under them the
- * sections of the site (src/components/Header.astro). Starlight places everything else from
- * the height of the bar, except two things that it sizes from it: the menu button, which it
- * centres in the bar, and the logo, which it makes as tall as the bar. Both stay in the first
- * row, as in a bar of one row.
+ * The pages of the site: what it changes in Starlight's layout and how the text is set.
+ * The tokens (colours, typefaces, sizes) are in theme.css; DESIGN.md says what the rules are.
+ *
+ * Three typefaces: the grotesque (Archivo) for everything that is interface or a title, the
+ * serif (Newsreader) for running text, the monospace (Inconsolata) for code and numbers.
+ * Lines, not boxes: what belongs together is held by a hairline over it, not by a frame.
+ */
+
+/* ------------------------------------------------------------------------------------------
+ * Base
+ */
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-optical-sizing: auto;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--dw-blue) 30%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--dw-blue);
+  outline-offset: 2px;
+}
+
+/* A label in narrow capitals: over a title, over a figure, over a column of the sidebar */
+.dw-eyebrow {
+  font-family: var(--dw-font-sans);
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  color: var(--dw-ink-3);
+}
+
+/* A ruler carried by a flow (components/WarpRule.astro) */
+.dw-warp-rule {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.dw-warp-rule path {
+  fill: none;
+  stroke-width: 1;
+}
+
+.dw-warp-rule .minor {
+  stroke: var(--dw-ink-3);
+  opacity: 0.55;
+}
+
+.dw-warp-rule .major {
+  stroke: var(--dw-ink);
+}
+
+/* ------------------------------------------------------------------------------------------
+ * The bar at the top
+ *
+ * Below 50rem it has two rows: the title and the search, and under them the sections of the
+ * site (src/components/Header.astro). Starlight places everything else from the height of the
+ * bar, except the menu button, which it centres in the bar: it stays in the first row.
  */
 @media (max-width: 49.99rem) {
   :root {
@@ -15,24 +74,609 @@
   button.sl-menu-button {
     top: calc((3.5rem - var(--sl-menu-button-size)) / 2);
   }
+}
 
-  .site-title img {
-    height: 2rem;
+/* The search: a field drawn with a hairline */
+site-search button[data-open-modal] {
+  font-family: var(--dw-font-sans);
+}
+
+@media (min-width: 50rem) {
+  site-search button[data-open-modal] {
+    height: 2.25rem;
+    border-color: var(--dw-hair);
+    border-radius: var(--dw-radius);
+    background-color: transparent;
+    color: var(--dw-ink-3);
+    transition: border-color var(--dw-fast), color var(--dw-fast);
+  }
+
+  site-search button[data-open-modal]:hover {
+    border-color: var(--dw-ink);
+    color: var(--dw-ink);
   }
 }
 
-/* A figure inside the text of a page keeps its distance from the paragraphs around it */
-.sl-markdown-content .dw-figure {
-  margin-block: 1.75rem;
+site-search kbd {
+  border-radius: var(--dw-radius);
+  background-color: var(--dw-well);
+  font-family: var(--dw-font-mono);
+  color: var(--dw-ink-2);
 }
 
-/*
+site-search dialog {
+  border-color: var(--dw-ink);
+  border-radius: var(--dw-radius);
+}
+
+/* The menu button of a narrow screen: ink on paper, square */
+button.sl-menu-button {
+  border-radius: var(--dw-radius);
+  box-shadow: none;
+  border: 1px solid var(--dw-hair);
+  background-color: var(--dw-paper);
+  color: var(--dw-ink);
+}
+
+button.sl-menu-button[aria-expanded='true'] {
+  border-color: var(--dw-ink);
+  background-color: var(--dw-ink);
+  color: var(--dw-paper);
+  box-shadow: none;
+}
+
+starlight-theme-select label,
+starlight-lang-select label {
+  color: var(--dw-ink-2);
+  font-size: 0.875rem;
+}
+
+/* ------------------------------------------------------------------------------------------
+ * The sidebar: a column of names, the page that is open marked by a line at its side
+ */
+.sidebar-content {
+  font-family: var(--dw-font-sans);
+}
+
+.sidebar-content a {
+  position: relative;
+  border-radius: 0;
+  padding-block: 0.34em;
+  color: var(--dw-ink-2);
+  font-size: 0.9375rem;
+  font-weight: 450;
+  line-height: 1.35;
+  transition: color var(--dw-fast);
+}
+
+.sidebar-content a.large {
+  font-size: 0.9375rem;
+  font-weight: 450;
+  color: var(--dw-ink-2);
+}
+
+.sidebar-content a:hover,
+.sidebar-content a:focus {
+  color: var(--dw-ink);
+}
+
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+  background-color: transparent;
+  color: var(--dw-ink);
+  font-weight: 680;
+}
+
+.sidebar-content a[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  inset-block: 0.3em;
+  inset-inline-start: -0.5rem;
+  width: 2px;
+  background: var(--dw-ink);
+}
+
+.sidebar-content ul ul li {
+  border-inline-start: 0;
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+}
+
+.sidebar-content .top-level > li + li {
+  margin-top: 0;
+}
+
+/* The name of a group of pages */
+.sidebar-content summary {
+  margin-top: 1.4rem;
+  padding-block: 0.3em;
+}
+
+.sidebar-content .top-level > li:first-child > details > summary {
+  margin-top: 0;
+}
+
+.sidebar-content .group-label .large {
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dw-ink-3);
+}
+
+.sidebar-content summary .caret {
+  color: var(--dw-ink-3);
+  font-size: 1rem;
+}
+
+/* ------------------------------------------------------------------------------------------
+ * "On this page": a ruler down the side, one mark per heading, a longer one where the reader is
+ */
+.right-sidebar {
+  border-inline-start: 0;
+}
+
+.right-sidebar-panel h2 {
+  margin-bottom: 0.9rem;
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dw-ink-3);
+}
+
+starlight-toc nav > ul {
+  border-inline-start: 1px solid var(--dw-hair);
+}
+
+starlight-toc a {
+  --pad-inline: 0.85rem;
+  position: relative;
+  border-radius: 0;
+  padding-block: 0.32rem;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  color: var(--dw-ink-3);
+  transition: color var(--dw-fast);
+}
+
+starlight-toc a::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: -1px;
+  width: 5px;
+  border-top: 1px solid var(--dw-hair);
+  transition: width var(--dw-slow) var(--dw-ease), border-color var(--dw-fast);
+}
+
+starlight-toc a:hover {
+  color: var(--dw-ink);
+}
+
+starlight-toc a[aria-current='true'] {
+  color: var(--dw-ink);
+  font-weight: 620;
+}
+
+starlight-toc a[aria-current='true']::before {
+  width: 11px;
+  border-top: 2px solid var(--dw-ink);
+  margin-top: -1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  starlight-toc a::before {
+    transition: none;
+  }
+}
+
+/* The same list on a narrow screen, folded under the bar */
+mobile-starlight-toc summary {
+  font-family: var(--dw-font-sans);
+}
+
+mobile-starlight-toc .toggle {
+  border-color: var(--dw-hair);
+  border-radius: var(--dw-radius);
+  background-color: var(--dw-paper);
+}
+
+mobile-starlight-toc .dropdown {
+  border-color: var(--dw-hair);
+  border-radius: var(--dw-radius);
+  background-color: var(--dw-paper);
+  box-shadow: none;
+}
+
+mobile-starlight-toc .isMobile a {
+  border-top-color: var(--dw-hair);
+}
+
+/* ------------------------------------------------------------------------------------------
+ * The top of a page (components/PageTitle.astro)
+ */
+.content-panel + .content-panel {
+  border-top: 0;
+  padding-top: 0.5rem;
+}
+
+.dw-page-place {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+  margin-bottom: 0.9rem;
+}
+
+.dw-page-place-part::before {
+  content: '/';
+  margin-inline-end: 0.6rem;
+  color: var(--dw-hair);
+}
+
+h1:where(#_top) {
+  margin-top: 0;
+  font-size: var(--sl-text-h1);
+  font-stretch: 88%;
+  font-weight: 640;
+  letter-spacing: -0.022em;
+  line-height: 1.02;
+  color: var(--dw-ink);
+  text-wrap: balance;
+}
+
+.sl-container > .dw-page-rule {
+  margin-top: 1.5rem;
+}
+
+/* ------------------------------------------------------------------------------------------
+ * Running text
+ */
+.sl-markdown-content {
+  font-family: var(--dw-font-serif);
+  font-size: var(--dw-text-prose);
+  line-height: var(--dw-leading-prose);
+  color: var(--dw-ink);
+  counter-reset: dw-section dw-figure;
+}
+
+/* The lines of text are shorter than what holds figures, code and tables */
+.sl-markdown-content > :is(p, ul, ol, blockquote, dl):not(.not-content),
+.sl-markdown-content > .sl-heading-wrapper {
+  max-width: var(--dw-measure);
+}
+
+.sl-markdown-content :is(p, li) {
+  hanging-punctuation: first;
+  text-wrap: pretty;
+}
+
+.sl-markdown-content strong {
+  font-weight: 650;
+}
+
+.sl-markdown-content a:not(.dw-term, .sl-anchor-link, .not-content *) {
+  color: var(--dw-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--dw-blue);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.2em;
+  transition: color var(--dw-fast), text-decoration-thickness var(--dw-fast);
+}
+
+.sl-markdown-content a:not(.dw-term, .sl-anchor-link, .not-content *):hover {
+  color: var(--dw-blue);
+  text-decoration-thickness: 2.5px;
+}
+
+/* Headings: the grotesque, a little narrow. A section starts under a hairline, with its number */
+.sl-markdown-content :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--dw-font-sans);
+  color: var(--dw-ink);
+  text-wrap: balance;
+}
+
+.sl-markdown-content h2 {
+  font-size: var(--sl-text-h2);
+  font-stretch: 92%;
+  font-weight: 650;
+  letter-spacing: -0.014em;
+  line-height: 1.12;
+}
+
+.sl-markdown-content h3 {
+  font-size: var(--sl-text-h3);
+  font-stretch: 94%;
+  font-weight: 650;
+  letter-spacing: -0.008em;
+  line-height: 1.2;
+}
+
+.sl-markdown-content h4 {
+  font-size: var(--sl-text-h4);
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+  counter-increment: dw-section;
+  max-width: none;
+  margin-top: 3.25rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--dw-hair);
+}
+
+.sl-markdown-content .sl-heading-wrapper.level-h2::before {
+  content: counter(dw-section, decimal-leading-zero);
+  display: block;
+  margin-bottom: 0.55rem;
+  font-family: var(--dw-font-mono);
+  font-size: 0.8125rem;
+  line-height: 1;
+  color: var(--dw-ink-3);
+}
+
+.sl-markdown-content .sl-heading-wrapper.level-h3 {
+  margin-top: 2.25rem;
+}
+
+.sl-markdown-content .sl-heading-wrapper + * {
+  margin-top: 0.9rem;
+}
+
+/* The pages of the reference have a heading per name of the library: they are not numbered */
+main:has([data-section='API']) .sl-markdown-content .sl-heading-wrapper.level-h2::before {
+  content: none;
+}
+
+.sl-markdown-content .sl-anchor-link {
+  color: var(--dw-ink-3);
+}
+
+/* Lists: a short line for a mark, numbers in the monospace */
+.sl-markdown-content ul:not(.not-content, .not-content ul) {
+  list-style: none;
+  padding-inline-start: 1.4rem;
+}
+
+.sl-markdown-content ul:not(.not-content, .not-content ul) > li {
+  position: relative;
+}
+
+.sl-markdown-content ul:not(.not-content, .not-content ul) > li::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0.8em;
+  inset-inline-start: -1.4rem;
+  width: 0.7rem;
+  border-top: 1px solid var(--dw-ink-3);
+}
+
+.sl-markdown-content ol:not(.not-content, .not-content ol) {
+  padding-inline-start: 1.4rem;
+}
+
+.sl-markdown-content ol:not(.not-content, .not-content ol) > li::marker {
+  font-family: var(--dw-font-mono);
+  font-size: 0.85em;
+  color: var(--dw-ink-3);
+}
+
+.sl-markdown-content li + li:not(.not-content li) {
+  margin-top: 0.45rem;
+}
+
+/* Code in a line of text */
+.sl-markdown-content code:not(:where(.not-content *)) {
+  border-radius: var(--dw-radius);
+  padding: 0.08em 0.3em;
+  background-color: var(--dw-well);
+  font-family: var(--dw-font-mono);
+  font-size: 0.94em;
+  color: var(--dw-ink);
+}
+
+/* A name of the library as a heading: the monospace, without the well */
+.sl-markdown-content :is(h1, h2, h3, h4) code:not(:where(.not-content *)) {
+  padding: 0;
+  background: none;
+  font-size: 0.96em;
+  font-stretch: 100%;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+/* Tables: the grotesque, rules across and none down, numbers in columns */
+/* The rules are as wide as the columns, so they are on the cells and not on the table */
+.sl-markdown-content table:not(:where(.not-content *)) {
+  font-family: var(--dw-font-sans);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+  border-bottom: 1px solid var(--dw-hair);
+  padding: 0.55rem 1.1rem 0.55rem 0;
+}
+
+.sl-markdown-content :is(th, td):last-child:not(:where(.not-content *)) {
+  padding-inline-end: 0.25rem;
+}
+
+.sl-markdown-content tbody tr:last-child td:not(:where(.not-content *)) {
+  border-bottom: 1px solid var(--dw-ink);
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+  border-top: 1px solid var(--dw-ink);
+  border-bottom: 1px solid var(--dw-ink);
+  font-size: 0.8125rem;
+  font-weight: 620;
+  letter-spacing: 0.01em;
+  color: var(--dw-ink-2);
+  vertical-align: bottom;
+}
+
+/* A quotation: set in, in italics */
+.sl-markdown-content blockquote:not(:where(.not-content *)) {
+  border-inline-start: 2px solid var(--dw-ink);
+  padding-inline-start: 1.1rem;
+  font-style: italic;
+}
+
+.sl-markdown-content hr:not(:where(.not-content *)) {
+  border: 0;
+  border-bottom: 1px solid var(--dw-hair);
+  margin-block: 2.5rem;
+}
+
+/* A note at the side of the text: a line and a label, no box */
+.sl-markdown-content .starlight-aside {
+  --dw-aside: var(--dw-ink-3);
+  max-width: var(--dw-measure);
+  border: 0;
+  border-inline-start: 2px solid var(--dw-aside);
+  padding: 0.15rem 0 0.15rem 1.1rem;
+  background: none;
+  color: var(--dw-ink-2);
+  font-size: 1.0625rem;
+}
+
+.sl-markdown-content .starlight-aside--tip {
+  --dw-aside: var(--dw-green);
+}
+
+.sl-markdown-content .starlight-aside--caution,
+.sl-markdown-content .starlight-aside--danger {
+  --dw-aside: var(--dw-red);
+}
+
+.sl-markdown-content .starlight-aside__title {
+  gap: 0.4rem;
+  font-family: var(--dw-font-sans);
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dw-aside);
+}
+
+.sl-markdown-content .starlight-aside--note .starlight-aside__title {
+  color: var(--dw-ink-3);
+}
+
+.sl-markdown-content .starlight-aside__icon {
+  display: none;
+}
+
+.sl-markdown-content .starlight-aside__content {
+  margin-top: 0.3rem;
+}
+
+.sl-markdown-content .starlight-aside__content a {
+  color: var(--dw-ink);
+}
+
+/* What can be opened and closed */
+.sl-markdown-content details:not(:where(.not-content *)) {
+  border-inline-start: 1px solid var(--dw-hair);
+}
+
+.sl-markdown-content details:not(:where(.not-content *)) > summary {
+  font-family: var(--dw-font-sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+/* A figure of a page keeps its distance from the paragraphs around it */
+.sl-markdown-content .dw-figure {
+  margin-block: 2.25rem;
+}
+
+/* ------------------------------------------------------------------------------------------
+ * The foot of a page: the pages before and after, and the rule of the top of the page undone
+ */
+.pagination-links {
+  gap: 0;
+  border-top: 1px solid var(--dw-ink);
+  font-family: var(--dw-font-sans);
+}
+
+.pagination-links a {
+  border: 0;
+  border-radius: 0;
+  padding: 1.1rem 0;
+  box-shadow: none;
+  color: var(--dw-ink-3);
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  transition: color var(--dw-fast);
+}
+
+.pagination-links a .link-title {
+  display: inline-block;
+  margin-top: 0.3rem;
+  font-size: 1.375rem;
+  font-stretch: 92%;
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  line-height: 1.15;
+  text-transform: none;
+  color: var(--dw-ink);
+  transition: color var(--dw-fast);
+}
+
+.pagination-links a svg {
+  color: var(--dw-ink);
+  transition: transform var(--dw-slow) var(--dw-ease);
+}
+
+.pagination-links a:hover .link-title {
+  color: var(--dw-blue);
+}
+
+.pagination-links a[rel='next']:hover svg {
+  transform: translateX(4px);
+}
+
+.pagination-links a[rel='prev']:hover svg {
+  transform: translateX(-4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pagination-links a svg {
+    transition: none;
+  }
+}
+
+.dw-colophon {
+  margin-top: 3rem;
+}
+
+.dw-colophon p {
+  max-width: var(--dw-measure);
+  margin-top: 0.9rem;
+  font-family: var(--dw-font-sans);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--dw-ink-3);
+}
+
+/* ------------------------------------------------------------------------------------------
  * A word of the glossary in the text of a page (src/lib/glossary-tips.js): the colour of the
  * text around it and dots under it. It is a link to its entry of the glossary.
  */
 .sl-markdown-content a.dw-term {
   color: inherit;
-  text-decoration: underline dotted var(--sl-color-gray-3);
+  text-decoration: underline dotted var(--dw-ink-3);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 0.22em;
   cursor: help;
@@ -41,23 +685,23 @@
 .sl-markdown-content a.dw-term:hover,
 .sl-markdown-content a.dw-term[aria-describedby] {
   color: inherit;
-  text-decoration-color: var(--sl-color-text-accent);
+  text-decoration-color: var(--dw-blue);
 }
 
-/* Its definition, in a box next to the word */
+/* Its definition, on a slip of paper next to the word */
 .dw-term-tip {
   position: absolute;
   z-index: 3; /* over the text, under the bar at the top */
   width: max-content;
   max-width: min(22rem, calc(100vw - 1rem));
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--dw-border);
-  border-radius: 0.5rem;
-  background: var(--dw-surface);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
-  font-size: var(--sl-text-sm);
-  line-height: 1.5;
-  color: var(--dw-muted);
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--dw-ink);
+  border-radius: var(--dw-radius);
+  background: var(--dw-paper);
+  font-family: var(--dw-font-sans);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--dw-ink-2);
 }
 
 .dw-term-tip[hidden],
@@ -71,13 +715,15 @@
 }
 
 .dw-term-tip strong {
-  margin-bottom: 0.15rem;
+  margin-bottom: 0.2rem;
+  font-weight: 650;
   color: var(--dw-ink);
 }
 
 .dw-term-hint {
   margin-top: 0.4rem;
-  font-size: var(--sl-text-xs);
+  font-size: 0.75rem;
+  color: var(--dw-ink-3);
 }
 
 @media print {
@@ -88,4 +734,333 @@
   .dw-term-tip {
     display: none;
   }
+}
+
+/* ------------------------------------------------------------------------------------------
+ * The home page and the playground have no sidebar: their column is wider
+ */
+:root:not([data-has-sidebar]) {
+  --sl-content-width: 74rem;
+}
+
+/* A ledger (components/Ledger.astro): numbered statements, a hairline between them */
+.dw-ledger {
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: dw-entry;
+  border-top: 1px solid var(--dw-ink);
+}
+
+.dw-ledger > li {
+  counter-increment: dw-entry;
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr);
+  gap: 0.35rem 0;
+  border-bottom: 1px solid var(--dw-hair);
+  padding: 1.15rem 0 1.25rem;
+}
+
+.dw-ledger > li::before {
+  content: counter(dw-entry, decimal-leading-zero);
+  grid-row: 1 / span 2;
+  padding-top: 0.42rem;
+  font-family: var(--dw-font-mono);
+  font-size: 0.8125rem;
+  line-height: 1;
+  color: var(--dw-ink-3);
+}
+
+.dw-ledger h3 {
+  margin: 0;
+  font-family: var(--dw-font-sans);
+  font-size: 1.375rem;
+  font-stretch: 92%;
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  line-height: 1.18;
+  color: var(--dw-ink);
+  text-wrap: balance;
+}
+
+.dw-ledger-text {
+  grid-column: 2;
+  max-width: 36rem;
+  font-family: var(--dw-font-serif);
+  font-size: 1.125rem;
+  line-height: 1.5;
+  color: var(--dw-ink-2);
+}
+
+.dw-ledger-text code {
+  border-radius: var(--dw-radius);
+  padding: 0.08em 0.3em;
+  background-color: var(--dw-well);
+  font-family: var(--dw-font-mono);
+  font-size: 0.94em;
+  color: var(--dw-ink);
+}
+
+@media (min-width: 56rem) {
+  .dw-ledger > li {
+    grid-template-columns: 4rem minmax(0, 0.8fr) minmax(0, 1.2fr);
+    column-gap: 2rem;
+    align-items: baseline;
+  }
+
+  .dw-ledger > li::before {
+    grid-row: auto;
+    padding-top: 0;
+  }
+
+  .dw-ledger-text {
+    grid-column: 3;
+  }
+}
+
+/* The contents of the site (components/StartIndex.astro): a row per section. Its name stretches under the pointer */
+.dw-contents {
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--dw-ink);
+  font-family: var(--dw-font-sans);
+}
+
+.dw-contents a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 1.5rem;
+  align-items: baseline;
+  border-bottom: 1px solid var(--dw-hair);
+  padding: 1.05rem 0 1.15rem;
+  color: var(--dw-ink);
+  text-decoration: none;
+}
+
+.dw-contents-title {
+  font-size: clamp(1.75rem, 1.2rem + 2vw, 2.5rem);
+  font-stretch: 84%;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  transition: font-stretch var(--dw-slow) var(--dw-ease), color var(--dw-fast);
+}
+
+.dw-contents-text {
+  grid-column: 1 / -1;
+  max-width: 34rem;
+  font-family: var(--dw-font-serif);
+  font-size: 1.125rem;
+  line-height: 1.45;
+  color: var(--dw-ink-2);
+}
+
+.dw-contents-holds {
+  grid-row: 1;
+  grid-column: 2;
+  display: inline-flex;
+  gap: 0.6rem;
+  font-family: var(--dw-font-mono);
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  color: var(--dw-ink-3);
+  transition: color var(--dw-fast);
+}
+
+.dw-contents-holds span {
+  display: inline-block;
+  color: var(--dw-ink);
+  transition: transform var(--dw-slow) var(--dw-ease);
+}
+
+.dw-contents a:hover .dw-contents-title,
+.dw-contents a:focus-visible .dw-contents-title {
+  font-stretch: 118%;
+  color: var(--dw-blue);
+}
+
+.dw-contents a:hover .dw-contents-holds span {
+  transform: translateX(5px);
+}
+
+@media (min-width: 56rem) {
+  .dw-contents a {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) 8rem;
+    column-gap: 2rem;
+    padding-inline-start: 6rem;
+  }
+
+  .dw-contents-text {
+    grid-column: 2;
+  }
+
+  .dw-contents-holds {
+    grid-column: 3;
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dw-contents-title,
+  .dw-contents-holds span {
+    transition: none;
+  }
+}
+
+/*
+ * The home page, on a wide screen: the title of each section in a column at the side, and what
+ * the section holds next to it. The hairline over a section runs across both.
+ */
+@media (min-width: 64rem) {
+  [data-has-hero] .sl-markdown-content {
+    display: grid;
+    grid-template-columns: minmax(11rem, 1fr) minmax(0, 3fr);
+    column-gap: 3.5rem;
+    container-type: inline-size;
+  }
+
+  [data-has-hero] .sl-markdown-content > * {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  [data-has-hero] .sl-markdown-content > .sl-heading-wrapper.level-h2 {
+    grid-column: 1;
+    position: relative;
+    border-top: 0;
+  }
+
+  [data-has-hero] .sl-markdown-content > .sl-heading-wrapper.level-h2::after {
+    content: '';
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    width: 100cqi;
+    border-top: 1px solid var(--dw-hair);
+  }
+
+  /* What follows the title of a section starts level with its number */
+  [data-has-hero] .sl-markdown-content > .sl-heading-wrapper.level-h2 + * {
+    margin-top: 3.25rem;
+    padding-top: 1.1rem;
+  }
+
+  [data-has-hero] .sl-markdown-content > .sl-heading-wrapper.level-h2 + :is(.dw-ledger, .dw-contents) {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  [data-has-hero] .dw-ledger > li:first-child,
+  [data-has-hero] .dw-contents > li:first-child a {
+    padding-top: 1.1rem;
+  }
+
+  [data-has-hero] .dw-ledger > li {
+    grid-template-columns: 3rem minmax(0, 0.8fr) minmax(0, 1.2fr);
+  }
+
+  [data-has-hero] .dw-contents a {
+    padding-inline-start: 0;
+  }
+}
+
+/* ---------- Code: a shell block says so with a label, in place of a window bar ---------- */
+
+.expressive-code .frame.is-terminal .header {
+  justify-content: flex-start;
+  min-height: 0;
+  padding: 0.6rem 1.1rem 0;
+  border: 1px solid var(--dw-hair);
+  border-bottom: 0;
+  border-radius: var(--dw-radius) var(--dw-radius) 0 0;
+  background: var(--dw-well);
+}
+.expressive-code .frame.is-terminal .header::before,
+.expressive-code .frame.is-terminal .header::after {
+  display: none;
+}
+.expressive-code .frame.is-terminal .header .title:empty::before {
+  content: 'Shell';
+  color: var(--dw-ink-3);
+  font-family: var(--dw-font-sans);
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.expressive-code .frame.is-terminal pre {
+  border-top: 0;
+  border-radius: 0 0 var(--dw-radius) var(--dw-radius);
+}
+
+/* ---------- The glossary: a dictionary. The word at the side, what it means beside it ---------- */
+
+main:has([data-page$='about/glossary/']) .sl-markdown-content .sl-heading-wrapper.level-h2 {
+  margin-top: 1.75rem;
+  padding-top: 0.95rem;
+}
+main:has([data-page$='about/glossary/']) .sl-markdown-content .sl-heading-wrapper.level-h2::before {
+  content: none;
+}
+main:has([data-page$='about/glossary/']) .sl-markdown-content h2 {
+  font-size: 1.1875rem;
+  font-stretch: 92%;
+  line-height: 1.35;
+}
+main:has([data-page$='about/glossary/']) .sl-markdown-content .sl-heading-wrapper.level-h2 + * {
+  margin-top: 0.4rem;
+}
+
+@media (min-width: 50rem) {
+  main:has([data-page$='about/glossary/']) .sl-markdown-content {
+    display: grid;
+    grid-template-columns: minmax(9rem, 13.5rem) minmax(0, 1fr);
+  }
+  main:has([data-page$='about/glossary/']) .sl-markdown-content > * {
+    grid-column: 2;
+  }
+  main:has([data-page$='about/glossary/']) .sl-markdown-content > :first-child {
+    grid-column: 1 / -1;
+    margin-bottom: 2.5rem;
+  }
+  main:has([data-page$='about/glossary/']) .sl-markdown-content > .sl-heading-wrapper.level-h2 {
+    grid-column: 1;
+    margin-top: 0;
+    padding: 0.95rem 1.5rem 0.95rem 0;
+  }
+  main:has([data-page$='about/glossary/']) .sl-markdown-content > .sl-heading-wrapper.level-h2 + * {
+    margin-top: 0;
+    padding-block: 0.95rem;
+    border-top: 1px solid var(--dw-hair);
+  }
+}
+
+/* ---------- The playground: the page is the instrument, so its top is short ---------- */
+
+main:has([data-page$='playground/']) h1:where(#_top) {
+  font-size: clamp(1.875rem, 1.3rem + 1.6vw, 2.375rem);
+}
+main:has([data-page$='playground/']) .sl-markdown-content > p:first-child {
+  max-width: 58rem;
+  font-size: 1.0625rem;
+}
+main:has([data-page$='playground/']) .sl-markdown-content > .dw-figure {
+  margin-top: 1.5rem;
+}
+/* One figure, and the page is about nothing else: it has no number */
+main:has([data-page$='playground/']) .sl-markdown-content > .dw-figure::before {
+  content: none;
+}
+
+/* ---------- What is behind a dialog: a veil of the paper, not a blur ---------- */
+
+::backdrop {
+  background-color: rgb(16 19 26 / 0.84);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-theme='light'] ::backdrop {
+  background-color: rgb(246 243 236 / 0.86);
 }

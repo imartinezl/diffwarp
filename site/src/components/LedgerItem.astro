@@ -1,0 +1,11 @@
+---
+// One row of a <Ledger>: its number (counted by the list), a statement and what it means.
+interface Props {
+  title: string;
+}
+---
+
+<li>
+  <h3>{Astro.props.title}</h3>
+  <div class="dw-ledger-text"><slot /></div>
+</li>

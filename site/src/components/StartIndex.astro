@@ -1,0 +1,41 @@
+---
+/*
+ * The contents of the site, as the contents of a publication: one row per section, with what
+ * it holds. The numbers at the end of the rows are counted here, when the site is built, from
+ * the pages, the families of the playground and the charts: none is typed in.
+ */
+import { getCollection } from 'astro:content';
+import benchmarks from '../data/benchmarks.json';
+import { FAMILIES } from '../lib/playground-model.js';
+import { withBase } from '../sections';
+
+const pages = await getCollection('docs');
+// The pages of a folder: its own page ('api') and those under it ('api/warps')
+const under = (folder: string) => pages.filter((page) => page.id === folder || page.id.startsWith(`${folder}/`)).length;
+const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
+
+const rows = [
+  { title: 'Learn', href: '/learn/what-is-a-warp/', text: 'New to warps? Short lessons, each with a figure to play with.', holds: many(under('learn'), 'lesson', 'lessons') },
+  { title: 'Guide', href: '/guide/install/', text: 'Install the library and use it: one task per page.', holds: many(under('guide'), 'page', 'pages') },
+  { title: 'Playground', href: '/playground/', text: 'Drag the parameters of a warp and copy the Python that makes it.', holds: many(Object.keys(FAMILIES).length, 'family', 'families') },
+  { title: 'API', href: '/api/', text: 'Every class and function of the library, from its docstrings.', holds: many(under('api'), 'page', 'pages') },
+  { title: 'Benchmarks', href: '/benchmarks/', text: 'What has been measured, what it says and what it does not say.', holds: many(Object.keys(benchmarks.charts).length, 'chart', 'charts') },
+];
+---
+
+<ul class="dw-contents not-content">
+  {
+    rows.map(({ title, href, text, holds }) => (
+      <li>
+        <a href={withBase(href)}>
+          <span class="dw-contents-title">{title}</span>
+          <span class="dw-contents-text">{text}</span>
+          <span class="dw-contents-holds">
+            {holds}
+            <span aria-hidden="true">→</span>
+          </span>
+        </a>
+      </li>
+    ))
+  }
+</ul>

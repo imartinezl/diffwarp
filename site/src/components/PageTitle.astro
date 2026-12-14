@@ -1,0 +1,43 @@
+---
+/*
+ * The top of a page: where it is in the site, its title, and a rule of its own.
+ *
+ * The line over the title says the section, and for the pages of a group of the sidebar the
+ * group, or the place of the page among those of its section ("Lesson 3 of 8"); a page whose
+ * title is the name of its section has no such line. The rule under
+ * the title is a ruler carried by a flow: the field is drawn from the address of the page, so
+ * every page has its own, and the same one on every build. The rule at the foot of the page
+ * (Footer.astro) undoes it.
+ */
+import WarpRule from './WarpRule.astro';
+import { sections, withoutBase } from '../sections';
+
+const route = Astro.locals.starlightRoute;
+const here = withoutBase(Astro.url.pathname);
+const section = sections.find(({ under }) => here.startsWith(under));
+
+type Entry = (typeof route.sidebar)[number];
+const links = (entries: Entry[]): Entry[] => entries.flatMap((entry) => (entry.type === 'link' ? [entry] : links(entry.entries)));
+const all = links(route.sidebar);
+const index = all.findIndex((entry) => entry.type === 'link' && entry.isCurrent);
+const group = route.sidebar.find((entry) => entry.type === 'group' && links(entry.entries).some((link) => link.type === 'link' && link.isCurrent));
+
+let place = '';
+if (section?.label === 'Learn' && index >= 0) place = `Lesson ${index + 1} of ${all.length}`;
+else if (group) place = group.label;
+
+// The line over the title is left out where it would only repeat the title
+const title = route.entry.data.title;
+const shown = section && (place || section.label.toLowerCase() !== title.toLowerCase());
+---
+
+{
+  shown && (
+    <p class="dw-eyebrow dw-page-place">
+      <span>{section?.label}</span>
+      {place && <span class="dw-page-place-part">{place}</span>}
+    </p>
+  )
+}
+<h1 id="_top" data-section={section?.label} data-page={here}>{title}</h1>
+<WarpRule seed={here} class="dw-page-rule" />

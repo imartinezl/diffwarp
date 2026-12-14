@@ -1,13 +1,39 @@
-/* The interactive figures: a frame, a drawing in SVG and a row of controls under it. */
+/*
+ * The interactive figures: a drawing in SVG, its key over it and a row of controls under it.
+ *
+ * A figure has no frame: it sits on the paper between a rule of ink over it and a hairline
+ * under it, as a figure does in a journal, and the figures of a page are numbered. The lines
+ * of a drawing are ink and the three pigments (theme.css); its controls are those of an
+ * instrument: a slider is a small ruler with a cursor, a button a key with a hairline.
+ */
 .dw-figure {
   display: block;
-  border: 1px solid var(--dw-border);
-  border-radius: 14px;
-  background: var(--dw-surface);
+  border-top: 1px solid var(--dw-ink);
+  border-bottom: 1px solid var(--dw-hair);
   color: var(--dw-ink);
-  padding: 14px 14px 12px;
-  font-family: var(--sl-font, ui-sans-serif, system-ui, sans-serif);
+  padding: 0.8rem 0 1rem;
+  font-family: var(--dw-font-sans);
+  font-size: 0.875rem;
   line-height: 1.4;
+}
+
+/* "Fig. 3", at the start of the first line of a figure of a page */
+.sl-markdown-content > .dw-figure::before {
+  counter-increment: dw-figure;
+  content: 'Fig. ' counter(dw-figure);
+  float: left;
+  margin: 0.08rem 1.25rem 0.5rem 0;
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  color: var(--dw-ink);
+}
+
+.dw-figure .dw-stage {
+  clear: both;
 }
 
 .dw-figure .dw-stage {
@@ -27,9 +53,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 18px;
-  margin: 0 0 6px;
-  font-size: 12.5px;
-  color: var(--dw-muted);
+  margin: 0 0 10px;
+  font-size: 0.8125rem;
+  color: var(--dw-ink-2);
 }
 
 .dw-key {
@@ -40,8 +66,8 @@
 
 .dw-key::before {
   content: '';
-  width: 22px;
-  border-top: 2.5px solid var(--dw-warped);
+  width: 20px;
+  border-top: 2.25px solid var(--dw-warped);
 }
 
 .dw-key-orig::before {
@@ -64,7 +90,9 @@
 /* Drawing */
 .dw-label {
   font-size: 12.5px;
+  font-stretch: 92%;
   font-weight: 500;
+  letter-spacing: 0.01em;
   fill: var(--dw-muted);
 }
 
@@ -100,14 +128,14 @@
 .dw-warped {
   fill: none;
   stroke: var(--dw-warped);
-  stroke-width: 2.5;
+  stroke-width: 2.25;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
 
 .dw-warped-area {
   fill: var(--dw-warped);
-  opacity: 0.13;
+  opacity: 0.1;
 }
 
 .dw-comb {
@@ -132,12 +160,12 @@
 
 .dw-area-pos {
   fill: var(--dw-pos);
-  opacity: 0.3;
+  opacity: 0.22;
 }
 
 .dw-area-neg {
   fill: var(--dw-neg);
-  opacity: 0.3;
+  opacity: 0.22;
 }
 
 .dw-pin {
@@ -151,7 +179,8 @@
 }
 
 .dw-tick-label {
-  font-size: 11px;
+  font-family: var(--dw-font-mono);
+  font-size: 12px;
   fill: var(--dw-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -314,40 +343,109 @@
   }
 }
 
-/* Controls */
+/*
+ * Controls. A slider is a ruler: a line with a mark every tenth and a cursor of ink. A button
+ * is a key with a hairline around it, which fills with ink under the pointer.
+ */
 .dw-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
-  margin: 12px 0 0;
-  font-size: 13.5px;
+  gap: 10px 14px;
+  margin: 14px 0 0;
+  font-size: 0.8125rem;
 }
 
 .dw-controls-top {
-  margin: 0 0 12px;
+  clear: both;
+  margin: 0 0 14px;
 }
 
 .dw-time {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex: 1 1 160px;
   min-width: 0;
-  color: var(--dw-muted);
+  color: var(--dw-ink-2);
+}
+
+.dw-time-name {
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dw-ink-3);
 }
 
 .dw-time input[type='range'] {
+  --track: var(--dw-ink-3);
+  appearance: none;
+  -webkit-appearance: none;
   flex: 1;
   min-width: 0;
+  height: 24px;
   margin: 0;
-  accent-color: var(--dw-warped);
+  background: transparent;
+  cursor: pointer;
+}
+
+.dw-time input[type='range']::-webkit-slider-runnable-track {
+  height: 9px;
+  border-bottom: 1px solid var(--track);
+  background: repeating-linear-gradient(to right, var(--track) 0 1px, transparent 1px calc((100% - 1px) / 10)) no-repeat;
+}
+
+.dw-time input[type='range']::-moz-range-track {
+  height: 9px;
+  border-bottom: 1px solid var(--track);
+  background: repeating-linear-gradient(to right, var(--track) 0 1px, transparent 1px calc((100% - 1px) / 10)) no-repeat;
+}
+
+.dw-time input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 5px;
+  height: 21px;
+  margin-top: -7px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--dw-ink);
+  box-shadow: 0 0 0 2px var(--dw-paper);
+  transition: transform var(--dw-fast);
+}
+
+.dw-time input[type='range']::-moz-range-thumb {
+  width: 5px;
+  height: 21px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--dw-ink);
+  box-shadow: 0 0 0 2px var(--dw-paper);
+}
+
+.dw-time input[type='range']:hover::-webkit-slider-thumb {
+  transform: scaleY(1.15);
+}
+
+.dw-time input[type='range']:focus-visible {
+  outline: none;
+}
+
+.dw-time input[type='range']:focus-visible::-webkit-slider-thumb {
+  background: var(--dw-blue);
+  box-shadow: 0 0 0 2px var(--dw-paper), 0 0 0 4px var(--dw-blue);
+}
+
+.dw-time input[type='range']:focus-visible::-moz-range-thumb {
+  background: var(--dw-blue);
+  box-shadow: 0 0 0 2px var(--dw-paper), 0 0 0 4px var(--dw-blue);
 }
 
 .dw-readout {
-  min-width: 4.6em;
-  font-family: var(--sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 13px;
+  min-width: 4.4em;
+  font-family: var(--dw-font-mono);
+  font-size: 0.9375rem;
   font-variant-numeric: tabular-nums;
   color: var(--dw-ink);
 }
@@ -357,36 +455,46 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
-  border: 1px solid var(--dw-border);
-  border-radius: 8px;
+  border: 1px solid var(--dw-ink-3);
+  border-radius: var(--dw-radius);
   background: transparent;
   color: var(--dw-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: 0.8125rem;
+  font-weight: 550;
   cursor: pointer;
-  transition: border-color 0.12s, background-color 0.12s;
+  transition: border-color var(--dw-fast), background-color var(--dw-fast), color var(--dw-fast);
 }
 
 .dw-button:hover {
-  border-color: var(--dw-warped);
+  border-color: var(--dw-ink);
+  background: var(--dw-ink);
+  color: var(--dw-paper);
+}
+
+.dw-button:active {
+  transform: translateY(1px);
 }
 
 .dw-button:focus-visible {
-  outline: 2px solid var(--dw-warped);
+  outline: 2px solid var(--dw-blue);
   outline-offset: 2px;
 }
 
+/* The key that starts and stops the time of a figure: ink, always */
 .dw-icon-button {
-  width: 32px;
+  width: 30px;
   padding: 0;
-  border-color: var(--dw-warped);
-  color: var(--dw-warped);
+  border-color: var(--dw-ink);
+  background: var(--dw-ink);
+  color: var(--dw-paper);
 }
 
 .dw-icon-button:hover {
-  background: color-mix(in srgb, var(--dw-warped) 16%, transparent);
+  border-color: var(--dw-blue);
+  background: var(--dw-blue);
 }
 
 .dw-time.dw-narrow {
@@ -396,50 +504,94 @@
 .dw-check {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: var(--dw-ink);
   cursor: pointer;
 }
 
 .dw-check input {
-  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
   width: 15px;
   height: 15px;
-  accent-color: var(--dw-warped);
+  margin: 0;
+  border: 1px solid var(--dw-ink);
+  border-radius: var(--dw-radius);
+  background: transparent;
+  cursor: pointer;
+}
+
+.dw-check input::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background: var(--dw-ink);
+  transform: scale(0);
+  transition: transform var(--dw-fast);
+}
+
+.dw-check input:checked::before {
+  transform: scale(1);
+}
+
+.dw-check input:focus-visible {
+  outline: 2px solid var(--dw-blue);
+  outline-offset: 2px;
 }
 
 .dw-choice {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 4px 10px;
   max-width: 100%;
-  color: var(--dw-muted);
+  color: var(--dw-ink-2);
 }
 
 .dw-choice select {
-  height: 32px;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 30px;
   min-width: 0;
   max-width: 100%;
-  padding: 0 8px;
-  border: 1px solid var(--dw-border);
-  border-radius: 8px;
-  background: var(--dw-surface);
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--dw-ink-3);
+  border-radius: var(--dw-radius);
+  /* The arrow of the menu: two strokes of the colour of the labels */
+  background:
+    linear-gradient(45deg, transparent 50%, var(--dw-ink) 50%) right 14px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--dw-ink) 50%) right 9px center / 5px 5px no-repeat,
+    transparent;
   color: var(--dw-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: 0.8125rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color var(--dw-fast);
+}
+
+.dw-choice select:hover {
+  border-color: var(--dw-ink);
+}
+
+.dw-choice select option {
+  background: var(--dw-paper);
+  color: var(--dw-ink);
 }
 
 .dw-choice select:focus-visible {
-  outline: 2px solid var(--dw-warped);
+  outline: 2px solid var(--dw-blue);
   outline-offset: 2px;
 }
 
 /* What a figure measures, in words, under its controls */
 .dw-notes {
-  margin: 10px 0 0;
-  font-size: 13.5px;
-  color: var(--dw-muted);
+  margin: 12px 0 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--dw-ink-2);
 }
 
 .dw-notes p {
@@ -476,9 +628,9 @@
 }
 
 .dw-code {
-  margin: 14px 0 0;
-  border: 1px solid var(--dw-border);
-  border-radius: 10px;
+  margin: 16px 0 0;
+  border: 1px solid var(--dw-hair);
+  border-radius: var(--dw-radius);
   overflow: hidden;
 }
 
@@ -487,39 +639,47 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 8px 6px 12px;
-  border-bottom: 1px solid var(--dw-border);
-  font-size: 12.5px;
-  color: var(--dw-muted);
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid var(--dw-hair);
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dw-ink-3);
 }
 
 .dw-code-head .dw-button {
-  height: 26px;
-  font-size: 12.5px;
+  height: 24px;
+  font-size: 0.75rem;
+  letter-spacing: 0;
+  text-transform: none;
+  font-stretch: 100%;
 }
 
 .dw-code pre {
   margin: 0;
-  padding: 12px;
+  padding: 14px;
   overflow-x: auto;
-  background: color-mix(in srgb, var(--dw-rule) 35%, transparent);
+  background: var(--dw-well);
   color: var(--dw-ink);
-  font-family: var(--sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-family: var(--dw-font-mono);
+  font-size: 0.9375rem;
+  line-height: 1.5;
   tab-size: 4;
 }
 
 /* Lessons 5 to 8 */
 .dw-caption {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: var(--dw-muted);
+  margin: 6px 0 0;
+  font-size: 0.8125rem;
+  color: var(--dw-ink-3);
 }
 
 .dw-title {
   font-size: 13px;
-  font-weight: 600;
+  font-stretch: 92%;
+  font-weight: 650;
   fill: var(--dw-ink);
 }
 
@@ -575,9 +735,10 @@
   opacity: 0.85;
 }
 
+/* In the plane a velocity has no sign: it is drawn in ink, as the line of the field is in 1D */
 .dw-flow-arrow {
   fill: none;
-  stroke: var(--dw-neg);
+  stroke: var(--dw-ink);
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -589,7 +750,7 @@
 }
 
 .dw-key-arrow::before {
-  border-top-color: var(--dw-neg);
+  border-top-color: var(--dw-ink);
 }
 
 .dw-crossing {
@@ -608,8 +769,7 @@
  * with the title, the switches and the key, the drawing, and the numbers as a table.
  */
 .dw-chart-block {
-  margin: 1.75rem 0;
-  padding: 16px 16px 12px;
+  margin: 2.25rem 0;
 }
 
 .dw-chart-block > dw-chart,
@@ -620,27 +780,31 @@
   border: 0;
   border-radius: 0;
   background: none;
-  font-size: 12.5px;
-  color: var(--dw-muted);
+  font-size: 0.8125rem;
+  color: var(--dw-ink-2);
 }
 
 .dw-chart-head {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  margin: 0 0 12px;
+  gap: 4px;
+  margin: 0 0 14px;
 }
 
 .dw-chart-title {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 1.0625rem;
+  font-stretch: 94%;
+  font-weight: 650;
+  letter-spacing: -0.006em;
+  line-height: 1.25;
   color: var(--dw-ink);
 }
 
 .dw-chart-sub,
 .dw-chart-note {
-  font-size: 12.5px;
-  color: var(--dw-muted);
+  max-width: var(--dw-measure);
+  font-size: 0.8125rem;
+  color: var(--dw-ink-3);
 }
 
 .dw-chart-note {
@@ -672,38 +836,44 @@
 }
 
 .dw-switch-name {
-  color: var(--dw-muted);
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dw-ink-3);
 }
 
 .dw-switch-option {
   appearance: none;
   min-height: 28px;
   padding: 2px 11px;
-  border: 1px solid var(--dw-border);
-  border-radius: 999px;
+  border: 1px solid var(--dw-ink-3);
+  border-radius: var(--dw-radius);
   background: transparent;
-  color: var(--dw-muted);
+  color: var(--dw-ink-2);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 0.8125rem;
+  font-weight: 550;
   line-height: 1.3;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.12s, background-color 0.12s, color 0.12s;
+  transition: border-color var(--dw-fast), background-color var(--dw-fast), color var(--dw-fast);
 }
 
 .dw-switch-option:hover {
-  border-color: var(--dw-warped);
+  border-color: var(--dw-ink);
   color: var(--dw-ink);
 }
 
 .dw-switch-option[aria-pressed='true'] {
-  border-color: var(--dw-warped);
-  background: color-mix(in srgb, var(--dw-warped) 18%, transparent);
-  color: var(--dw-ink);
+  border-color: var(--dw-ink);
+  background: var(--dw-ink);
+  color: var(--dw-paper);
 }
 
 .dw-switch-option:focus-visible {
-  outline: 2px solid var(--dw-warped);
+  outline: 2px solid var(--dw-blue);
   outline-offset: 2px;
 }
 
@@ -789,19 +959,20 @@
 }
 
 .dw-chart-row {
-  font-size: 12.5px;
+  font-size: 13px;
   fill: var(--dw-ink);
 }
 
 .dw-chart-tick,
 .dw-chart-value {
-  font-size: 11.5px;
+  font-family: var(--dw-font-mono);
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   fill: var(--dw-muted);
 }
 
 .dw-chart-value {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .dw-chart-reference-name {
@@ -835,12 +1006,11 @@
   min-width: 130px;
   max-width: min(300px, 100%);
   padding: 8px 10px;
-  border: 1px solid var(--dw-border);
-  border-radius: 8px;
-  background: var(--dw-surface);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
-  font-size: 12.5px;
-  color: var(--dw-muted);
+  border: 1px solid var(--dw-ink);
+  border-radius: var(--dw-radius);
+  background: var(--dw-paper);
+  font-size: 0.8125rem;
+  color: var(--dw-ink-2);
   pointer-events: none;
 }
 
@@ -866,6 +1036,9 @@
 }
 
 .dw-tip-line strong {
+  font-family: var(--dw-font-mono);
+  font-size: 0.9375rem;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--dw-ink);
@@ -873,16 +1046,21 @@
 
 /* The numbers */
 .dw-chart-numbers {
-  margin: 12px 0 0;
-  padding: 8px 0 0;
-  border-top: 1px solid var(--dw-rule);
-  font-size: 12.5px;
-  color: var(--dw-muted);
+  margin: 14px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--dw-hair);
+  font-size: 0.8125rem;
+  color: var(--dw-ink-2);
 }
 
 .dw-chart-numbers summary {
   width: fit-content;
-  font-weight: 500;
+  font-size: var(--dw-text-label);
+  font-stretch: 82%;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dw-ink-3);
   cursor: pointer;
 }
 
@@ -908,7 +1086,14 @@
 .dw-chart-table table {
   width: 100%;
   border-collapse: collapse;
+  border-top: 1px solid var(--dw-ink);
+  border-bottom: 1px solid var(--dw-ink);
   font-variant-numeric: tabular-nums;
+}
+
+.dw-chart-table td {
+  font-family: var(--dw-font-mono);
+  font-size: 0.9375rem;
 }
 
 .dw-chart-table caption {
@@ -947,7 +1132,7 @@
 }
 
 .dw-chart-source code {
-  font-family: var(--sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--dw-font-mono);
   font-size: 12px;
   overflow-wrap: anywhere;
 }

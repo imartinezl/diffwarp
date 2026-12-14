@@ -1,0 +1,13 @@
+---
+// The logo of the site, in the colour of the text around it: the lines of a flow (`lib/marks.js`).
+import { logoPath } from '../lib/marks.js';
+
+interface Props {
+  size?: number;
+}
+const { size = 24 } = Astro.props;
+---
+
+<svg class="dw-mark" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false">
+  <path d={logoPath(24, 3)} fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>

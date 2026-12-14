@@ -1,8 +1,11 @@
 ---
 /*
- * The bar at the top: Starlight's own (title, search, theme), with the sections of the site
- * between the title and the search. Below 50rem the sections are a second row of the bar,
- * which scrolls sideways (the heights are in src/styles/site.css).
+ * The bar at the top: the logo and the name, the sections of the site, the search and the
+ * choice of theme. Below 50rem the sections are a second row of the bar, which scrolls
+ * sideways (the heights are in src/styles/site.css).
+ *
+ * The name is set in the letters of the site with their width growing from the first to the
+ * last: squeezed at one end, stretched at the other.
  *
  * Below 50rem Starlight keeps the choice of theme in the menu of the sidebar. A page with
  * no sidebar (the home page, the playground) has no such menu: there the choice stays in
@@ -10,17 +13,25 @@
  * those pages and at that width it is left out of the bar (the home page has it in its text).
  */
 import Search from 'virtual:starlight/components/Search';
-import SiteTitle from 'virtual:starlight/components/SiteTitle';
 import SocialIcons from 'virtual:starlight/components/SocialIcons';
 import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+import Mark from './Mark.astro';
 import { sections, withBase, withoutBase } from '../sections';
 
 const here = withoutBase(Astro.url.pathname);
 const { hasSidebar } = Astro.locals.starlightRoute;
+const name = 'diffwarp';
+// The width of each letter of the name, from the narrowest of the typeface to the widest
+const widthOf = (i: number) => Math.round(66 + (i / (name.length - 1)) * (125 - 66));
 ---
 
 <div class="header">
-  <div class="title-wrapper sl-flex"><SiteTitle /></div>
+  <div class="title-wrapper sl-flex">
+    <a href={withBase('/')} class="site-title sl-flex" aria-label={name}>
+      <Mark size={26} />
+      <span class="wordmark" aria-hidden="true">{[...name].map((letter, i) => <span style={`font-variation-settings:'wdth' ${widthOf(i)}`}>{letter}</span>)}</span>
+    </a>
+  </div>
   <nav class="sections print:hidden" aria-label="Sections">
     {
       sections.map(({ label, href, under }) => (
@@ -56,6 +67,21 @@ const { hasSidebar } = Astro.locals.starlightRoute;
     min-width: 0;
   }
 
+  .site-title {
+    align-items: center;
+    gap: 0.55rem;
+    color: var(--dw-ink);
+    text-decoration: none;
+  }
+
+  .wordmark {
+    font-size: 1.3125rem;
+    font-weight: 680;
+    letter-spacing: -0.01em;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
   .search {
     margin-inline-start: auto; /* below 50rem: at the end of the row, with the theme if it is there */
   }
@@ -80,25 +106,51 @@ const { hasSidebar } = Astro.locals.starlightRoute;
   }
 
   .sections a {
+    position: relative;
     flex: none;
-    padding: 0.3rem 0.6rem;
-    border-radius: 0.5rem;
-    color: var(--sl-color-gray-2);
-    font-size: var(--sl-text-sm);
+    padding: 0.45rem 0.6rem;
+    color: var(--dw-ink-2);
+    font-size: 0.9375rem;
     font-weight: 500;
-    line-height: 1.5;
+    line-height: 1.4;
     text-decoration: none;
     white-space: nowrap;
+    transition: color var(--dw-fast);
+  }
+
+  /* The mark of the section that the page is in: a line under its name, drawn from the left on hover */
+  .sections a::after {
+    content: '';
+    position: absolute;
+    inset: auto 0.6rem 0.2rem;
+    height: 2px;
+    background: currentColor;
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform var(--dw-slow) var(--dw-ease);
   }
 
   .sections a:hover {
-    color: var(--sl-color-white);
-    background-color: var(--sl-color-gray-5);
+    color: var(--dw-ink);
+  }
+
+  .sections a:hover::after {
+    transform: scaleX(1);
   }
 
   .sections a.current {
-    color: var(--sl-color-text-accent);
-    background-color: var(--sl-color-accent-low);
+    color: var(--dw-ink);
+    font-weight: 650;
+  }
+
+  .sections a.current::after {
+    transform: scaleX(1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sections a::after {
+      transition: none;
+    }
   }
 
   .right-group,
@@ -115,8 +167,8 @@ const { hasSidebar } = Astro.locals.starlightRoute;
 
   .social-icons:not(:empty)::after {
     content: '';
-    height: 2rem;
-    border-inline-end: 1px solid var(--sl-color-gray-5);
+    height: 1.5rem;
+    border-inline-end: 1px solid var(--dw-hair);
   }
 
   @media (min-width: 50rem) {
@@ -142,7 +194,7 @@ const { hasSidebar } = Astro.locals.starlightRoute;
     .sections,
     :global([data-has-sidebar]) .sections {
       order: 0;
-      margin-inline: 0.5rem 0;
+      margin-inline: 1rem 0;
     }
   }
 </style>

@@ -1,78 +1,175 @@
 /*
- * Colours of the site, dark by default and light under [data-theme='light'].
- * Starlight reads the --sl-* variables; the figures read the --dw-* ones.
+ * The design tokens of the site (DESIGN.md says why they are what they are).
+ *
+ * Paper and ink, and three pigments. The interface is drawn in ink; the pigments belong to the
+ * mathematics: blue is what a map gives, green a velocity to the right (and what went well),
+ * red a velocity to the left (and what went wrong). Dark by default, as Starlight is, and
+ * light under [data-theme='light']: the same page on night paper and on day paper.
+ *
+ * Starlight reads the --sl-* variables; everything of the site reads the --dw-* ones.
  */
 :root {
-  --sl-color-accent-low: #231a52;
-  --sl-color-accent: #7c6cf2;
-  --sl-color-accent-high: #cdc6ff;
-  --sl-color-white: #ffffff;
-  --sl-color-gray-1: #eceef4;
-  --sl-color-gray-2: #c2c5d0;
-  --sl-color-gray-3: #8b8fa0;
-  --sl-color-gray-4: #555969;
-  --sl-color-gray-5: #353846;
-  --sl-color-gray-6: #232531;
-  --sl-color-black: #14151d;
+  /* Paper and ink */
+  --dw-paper: #10131a; /* the page */
+  --dw-well: #181c26; /* what is set into the page: code, fields, the head of a table */
+  --dw-ink: #ece8dd; /* text, lines */
+  --dw-ink-2: #b9b5aa; /* text that comes second */
+  --dw-ink-3: #918e85; /* labels, captions */
+  --dw-hair: #2c313e; /* hairlines */
+  --dw-hair-2: #1f232d; /* the faintest lines */
 
-  --dw-ink: #eceef4; /* lines and text of a figure */
-  --dw-muted: #a3a7b6; /* its labels */
-  --dw-rule: #353846; /* axes and guides */
-  --dw-surface: #1a1c26; /* its background */
-  --dw-border: #2e3140;
-  --dw-orig: #8b8fa0; /* what is there before the map */
-  --dw-warped: #9d8ffb; /* what the map gives */
-  --dw-pos: #2fc4a8; /* a velocity to the right */
-  --dw-neg: #f08a63; /* a velocity to the left */
+  /* The three pigments */
+  --dw-blue: #8fa6ff;
+  --dw-green: #45cfa3;
+  --dw-red: #ff8058;
+
+  /* What the figures call them */
+  --dw-muted: var(--dw-ink-3); /* labels of a figure */
+  --dw-rule: var(--dw-hair); /* axes and guides */
+  --dw-surface: var(--dw-paper); /* what is behind a figure: marks are ringed with it */
+  --dw-border: var(--dw-hair);
+  --dw-orig: #8b887f; /* what is there before the map */
+  --dw-warped: var(--dw-blue); /* what the map gives */
+  --dw-pos: var(--dw-green); /* a velocity to the right */
+  --dw-neg: var(--dw-red); /* a velocity to the left */
 
   /* The series of a chart, in this order: neighbours stay apart for colour-blind readers too */
-  --dw-c1: #9887ef;
+  --dw-c1: #338ced;
   --dw-c2: #e76624;
   --dw-c3: #00a888;
   --dw-c4: #d28e05;
   --dw-c5: #e24d8b;
   --dw-c6: #0aac23;
-  --dw-c7: #338ced;
+  --dw-c7: #9887ef;
   --dw-c8: #eb6263;
-  /* Series in an order (mild, medium, strong): one hue, further from the background for more */
-  --dw-o1: #5b49b8;
-  --dw-o2: #9887ef;
-  --dw-o3: #d3ccfb;
+  /* Series in an order (mild, medium, strong): one hue, further from the paper for more */
+  --dw-o1: #2a62b8;
+  --dw-o2: #519ced;
+  --dw-o3: #b5d3f8;
+
+  /* Type: a grotesque with a width axis, a text serif, a narrow monospace */
+  --dw-font-sans: 'Archivo Variable', 'Archivo', system-ui, -apple-system, 'Segoe UI', 'Helvetica Neue', sans-serif;
+  --dw-font-serif: 'Newsreader Variable', 'Newsreader', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --dw-font-mono: 'Inconsolata Variable', 'Inconsolata', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --dw-text-prose: 1.1875rem; /* running text, in the serif */
+  --dw-text-label: 0.71875rem; /* labels in capitals */
+  --dw-leading-prose: 1.6;
+  --dw-measure: 40rem; /* the longest line of running text */
+
+  /* Space, in steps of a quarter of a rem */
+  --dw-s1: 0.25rem;
+  --dw-s2: 0.5rem;
+  --dw-s3: 0.75rem;
+  --dw-s4: 1rem;
+  --dw-s6: 1.5rem;
+  --dw-s8: 2rem;
+  --dw-s12: 3rem;
+  --dw-s16: 4rem;
+  --dw-s24: 6rem;
+
+  /* Corners are almost square, and nothing casts a shadow */
+  --dw-radius: 2px;
+
+  /* Motion: short for what answers a pointer, longer for what changes state */
+  --dw-fast: 120ms;
+  --dw-slow: 420ms;
+  --dw-ease: cubic-bezier(0.3, 0, 0.2, 1);
+
+  /* --- Starlight --- */
+  --sl-font: var(--dw-font-sans);
+  --sl-font-mono: var(--dw-font-mono);
+
+  --sl-color-white: #f6f2e8;
+  --sl-color-gray-1: #ece8dd;
+  --sl-color-gray-2: #cfcbc0;
+  --sl-color-gray-3: #918e85;
+  --sl-color-gray-4: #555a68;
+  --sl-color-gray-5: #2c313e;
+  --sl-color-gray-6: #181c26;
+  --sl-color-black: #10131a;
+
+  --sl-color-accent-low: #1b2547;
+  --sl-color-accent: #8fa6ff;
+  --sl-color-accent-high: #b9c6ff;
+
+  --sl-color-text: var(--dw-ink);
+  --sl-color-text-accent: var(--dw-blue);
+  --sl-color-text-invert: var(--dw-paper);
+  --sl-color-bg: var(--dw-paper);
+  --sl-color-bg-nav: var(--dw-paper);
+  --sl-color-bg-sidebar: var(--dw-paper);
+  --sl-color-bg-inline-code: var(--dw-well);
+  --sl-color-bg-accent: var(--dw-ink);
+  --sl-color-hairline-light: var(--dw-hair);
+  --sl-color-hairline: var(--dw-hair);
+  --sl-color-hairline-shade: var(--dw-hair);
+  --sl-color-backdrop-overlay: rgb(8 10 15 / 0.72);
+
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: none;
+
+  --sl-text-h1: clamp(2.25rem, 1.4rem + 3.2vw, 3.25rem);
+  --sl-text-h2: 1.625rem;
+  --sl-text-h3: 1.25rem;
+  --sl-text-h4: 1.0625rem;
+  --sl-text-h5: 1rem;
+  --sl-line-height: 1.6;
+  --sl-line-height-headings: 1.1;
+
+  --sl-content-width: 46rem;
+  --sl-sidebar-width: 17.5rem;
 }
 
 :root[data-theme='light'] {
-  --sl-color-accent-low: #dcd7ff;
-  --sl-color-accent: #5a45d6;
-  --sl-color-accent-high: #2a1f73;
-  --sl-color-white: #14151d;
-  --sl-color-gray-1: #232531;
-  --sl-color-gray-2: #353846;
-  --sl-color-gray-3: #555969;
-  --sl-color-gray-4: #8b8fa0;
-  --sl-color-gray-5: #c2c5d0;
-  --sl-color-gray-6: #eceef4;
-  --sl-color-gray-7: #f6f7fa;
-  --sl-color-black: #ffffff;
+  --dw-paper: #f6f3ec;
+  --dw-well: #eeeae0;
+  --dw-ink: #191813;
+  --dw-ink-2: #55524a;
+  --dw-ink-3: #6b685e;
+  --dw-hair: #d8d3c5;
+  --dw-hair-2: #e6e2d6;
 
-  --dw-ink: #14151d;
-  --dw-muted: #555969;
-  --dw-rule: #dfe2ea;
-  --dw-surface: #ffffff;
-  --dw-border: #d5d9e3;
-  --dw-orig: #7a7e8f;
-  --dw-warped: #5a45d6;
-  --dw-pos: #0e8f7a;
-  --dw-neg: #c8502a;
+  --dw-blue: #2440d0;
+  --dw-green: #0a7558;
+  --dw-red: #bd3810;
 
-  --dw-c1: #6a4ce2;
+  --dw-orig: #8a867b;
+
+  --dw-c1: #257de0;
   --dw-c2: #f47230;
   --dw-c3: #00b894;
   --dw-c4: #f2a600;
   --dw-c5: #ee7fac;
   --dw-c6: #008a17;
-  --dw-c7: #257de0;
+  --dw-c7: #6a4ce2;
   --dw-c8: #ec4647;
-  --dw-o1: #b3a6f5;
-  --dw-o2: #6a4ce2;
-  --dw-o3: #3b2a8c;
+  --dw-o1: #6ba5ec;
+  --dw-o2: #2370cd;
+  --dw-o3: #0f4a96;
+
+  --sl-color-white: #12110d;
+  --sl-color-gray-1: #191813;
+  --sl-color-gray-2: #3a3832;
+  --sl-color-gray-3: #6b685e;
+  --sl-color-gray-4: #a39f92;
+  --sl-color-gray-5: #d8d3c5;
+  --sl-color-gray-6: #eeeae0;
+  --sl-color-gray-7: #f6f3ec;
+  --sl-color-black: #f6f3ec;
+
+  --sl-color-accent-low: #dfe4fb;
+  --sl-color-accent: #2440d0;
+  --sl-color-accent-high: #15277e;
+
+  --sl-color-backdrop-overlay: rgb(246 243 236 / 0.8);
+}
+
+/* On a phone a line holds few words: the running text is a little smaller */
+@media (max-width: 40rem) {
+  :root {
+    --dw-text-prose: 1.09375rem;
+    --dw-leading-prose: 1.55;
+  }
 }

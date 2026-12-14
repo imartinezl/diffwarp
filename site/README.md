@@ -1,6 +1,6 @@
 # The site of diffwarp
 
-A static site made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build): the pages are Markdown, and the figures are JavaScript with no framework.
+A static site made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build): the pages are Markdown, and the figures are JavaScript with no framework. [DESIGN.md](DESIGN.md) says what it looks like and why.
 
 ```bash
 npm install        # once; `.npmrc` takes the packages from the public npm registry
@@ -18,16 +18,18 @@ It needs Node 22 or later.
 | `src/content/docs/` | the pages: one folder per section of the menu (`learn`, `guide`, `api`, `benchmarks`, `about`), and `index.mdx` for the home page |
 | `astro.config.mjs` | the title, and the sidebar of each section |
 | `src/sections.ts` | the sections of the menu at the top |
-| `src/components/` | `Header.astro` (the bar at the top, with the sections), `Hero.astro` (the top of the home page), `Figure.astro`, which puts a figure in a page (`<Figure name="one-cell" />`), `Chart.astro`, which puts a chart of the benchmarks in a page with its table (`<Chart name="families-cost" />`), and `MarkdownContent.astro`, which gives the pages of Learn, Guide and Benchmarks the entries of the glossary |
+| `src/components/` | `Header.astro` (the bar at the top, with the sections), `Hero.astro` (the top of the home page), `PageTitle.astro` and `Footer.astro` (the top and the foot of every other page), `WarpRule.astro` and `Mark.astro` (the rule of a page and the logo, both computed from a flow), `Ledger.astro`, `LedgerItem.astro` and `StartIndex.astro` (the rows and the index of the home page), `Figure.astro`, which puts a figure in a page (`<Figure name="one-cell" />`), `Chart.astro`, which puts a chart of the benchmarks in a page with its table (`<Chart name="families-cost" />`), and `MarkdownContent.astro`, which gives the pages of Learn, Guide and Benchmarks the entries of the glossary |
 | `src/routeData.ts` | makes each page show only the sidebar of its section |
 | `src/lib/` | the mathematics, with no DOM: `warp-core.js` (the closed-form flow), `families.js` (the other families and the bases), `box-core.js` and `triangle-core.js` (the maps of a square), `alignment.js` (reading signals through warps, and the losses), `optimise.js` (Adam, least squares and the targets of the studies) and `playground-model.js` (the states of the playground and the Python that it writes) |
 | `src/lib/figures/` | the figures, one file per page; each is a custom element built on `figure-kit.js`, `panels.js`, `field-panel.js` and `plane-panel.js`. `chart.js` draws every chart of the benchmarks |
 | `src/data/benchmarks.json` | the numbers of the charts, written by `scripts/build_benchmarks.py`; `src/lib/chart-scale.js` writes a number and the ticks of an axis |
+| `src/lib/marks.js` | the fields and the lines of the rules and of the logo, with no DOM |
 | `src/lib/glossary.js`, `glossary-tips.js` | read the entries of the page of the glossary, and show the definition of a word next to it the first time that a page uses it |
-| `scripts/` | `build_api.py` writes the pages of `src/content/docs/api/` from the docstrings of the library; `build_benchmarks.py` writes the numbers of the charts from `benchmarks/results/` |
+| `scripts/` | `build_api.py` writes the pages of `src/content/docs/api/` from the docstrings of the library; `build_benchmarks.py` writes the numbers of the charts from `benchmarks/results/`; `build_marks.mjs` writes the icon of the site (`public/favicon.svg`) from the lines of the logo |
 | `tests/` | what `npm test` runs, the script that exports the reference numbers from the library, and the checks of the playground, of the examples and of the links of a build |
 | `../.github/workflows/site.yml` | tests and builds the site on every change to it, and publishes it on GitHub Pages (see Publishing, below) |
-| `src/styles/` | `theme.css` (colours), `site.css` (layout), `figures.css` (figures) |
+| `src/styles/` | `theme.css` (the variables: colours, typefaces, sizes), `site.css` (the page and its text), `figures.css` (figures, their controls and charts) |
+| `DESIGN.md` | what the site looks like and why: the idea, the colours and what each means, the typefaces, and what a new page or figure should follow |
 
 ## The rules
 
@@ -94,4 +96,5 @@ To stop publishing, delete the variable. To take the site down, unpublish it in 
 ## When something looks broken
 
 - **After a page is renamed** (`.md` to `.mdx`, to put a figure or a chart in it), `npm run dev` answers with `UnknownContentCollectionError` until it is started again. A build is not affected.
+- **Code blocks with the colours of an old theme**, or a page without styles, after a change to `astro.config.mjs`: `npm run dev` keeps what it had rendered. `npm run dev -- --force` renders everything again. A build is not affected.
 - **A figure that does not move** in a window that is in the background is not broken: browsers stop the animation frames of a page that is not in front.

@@ -1,12 +1,22 @@
 /**
- * <dw-hero-demo>: the figure of the home page.
+ * <dw-hero-demo>: the figure of the home page, and the title over it.
  *
  * A velocity field on [0, 1], given at the vertices of eight cells, that the reader shapes by
  * dragging its values up and down. Every point of the axis is carried by the field for a time
- * t, in closed form (`warp-core.js`), and a signal is drawn riding on those points. Time runs
- * forwards and then backwards, which brings everything back: the inverse is the same flow.
+ * t, in closed form (`warp-core.js`). Three things ride on those points, one over the other
+ * and on the same axis:
  *
- * The element builds its own content, so a page only needs the tag and this module.
+ *   the title of the page: each letter is where the flow has taken the place it was set at,
+ *     and as wide as the flow has made that place (the stretch of the map there);
+ *   the lines under it: the paths of 49 points, from where they started (the lower edge) to
+ *     where they are now (the upper one). They bunch and spread and never cross;
+ *   a signal, dashed at the start and solid where the flow has carried it.
+ *
+ * Time runs forwards and then backwards, which brings everything back: the inverse is the
+ * same flow. Without JavaScript the title is plain text and the figure says that it needs it.
+ *
+ * The element builds its own content, so a page only needs the tag and this module. It looks
+ * for the title in the element with the class `hero` that holds it.
  */
 import { cpaFlow, linspace, uniformVertices } from './warp-core.js';
 
@@ -14,14 +24,21 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const N_CELLS = 8;
 const V_MAX = 0.3; // the handles move within [-V_MAX, V_MAX]
 const N_CURVE = 220; // samples of the signal
-const N_TICKS = 33; // points of the axis drawn in the middle strip
-const START = [0, 0.09, 0.14, 0.06, -0.05, -0.12, -0.06, 0.07, 0];
+const N_LINES = 49; // points of the axis whose paths are drawn
+const LINE_STEPS = 8; // pieces of each path
+const START = [0, 0.075, 0.115, 0.05, -0.04, -0.1, -0.05, 0.06, 0];
+// The widths that the typeface of the title has (its `wdth` axis), and how far a letter is
+// stretched or squeezed beyond them by a plain change of scale
+const WIDTH_MIN = 62;
+const WIDTH_MAX = 125;
+const SCALE_MIN = 0.3;
+const SCALE_MAX = 3;
 
 // Seconds of each part of the loop: time forwards, a rest, time backwards, a rest
 const UP = 2.8;
 const HOLD = 0.9;
 const DOWN = 2.8;
-const REST = 0.6;
+const REST = 0.9;
 const CYCLE = UP + HOLD + DOWN + REST;
 
 const bump = (x, mean, width) => Math.exp(-0.5 * ((x - mean) / width) ** 2);
@@ -62,49 +79,49 @@ class HeroDemo extends HTMLElement {
     this.V = Float64Array.from(START);
     this.xs = linspace(0, 1, N_CURVE);
     this.heights = Float64Array.from(this.xs, signal);
-    this.ticks = linspace(0, 1, N_TICKS);
+    this.starts = linspace(0, 1, N_LINES);
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.playing = !this.reducedMotion;
-    this.clock = this.reducedMotion ? UP : 0;
-    this.t = this.reducedMotion ? 1 : 0;
+    // Without motion the flow is shown halfway: the title is stretched and can still be read
+    this.t = this.reducedMotion ? 0.5 : 0;
+    this.clock = UP * unease(this.t);
     this.tween = null;
     this.visible = true;
     this.raf = 0;
+    this.glyphs = [];
     this.build();
+    this.buildTitle();
     new ResizeObserver(() => this.layout()).observe(this.stage);
     new IntersectionObserver(([entry]) => {
       this.visible = entry.isIntersecting;
       this.schedule();
     }).observe(this);
     this.layout();
+    // The letters are measured again once the typeface of the title has arrived
+    document.fonts?.ready.then(() => this.layout());
     this.schedule();
   }
 
   build() {
     this.textContent = '';
-    this.classList.add('dw-figure');
-
-    const legend = html('div', { className: 'dw-legend' }, this);
-    html('span', { className: 'dw-key dw-key-orig', textContent: 'signal at the start' }, legend);
-    html('span', { className: 'dw-key dw-key-warped', textContent: 'carried by the flow' }, legend);
+    this.classList.add('dw-figure', 'dw-hero-figure');
 
     this.stage = html('div', { className: 'dw-stage' }, this);
-    const root = (this.svg = svg('svg', { role: 'group', 'aria-label': 'A signal carried by the flow of a velocity field' }, this.stage));
+    const root = (this.svg = svg('svg', { role: 'group', 'aria-label': 'The paths of the points of an axis, and a signal, carried by the flow of a velocity field' }, this.stage));
 
+    this.lines = svg('path', { class: 'dw-comb' }, root);
+    this.linesMajor = svg('path', { class: 'dw-comb dw-comb-major' }, root);
+    this.startRail = svg('line', { class: 'dw-rule' }, root);
+
+    this.signalLabel = svg('text', { class: 'dw-label' }, root);
+    this.signalLabel.textContent = 'A signal: at the start, dashed, and carried by the flow';
     this.baseline = svg('line', { class: 'dw-rule' }, root);
     this.area = svg('path', { class: 'dw-warped-area' }, root);
     this.orig = svg('path', { class: 'dw-orig' }, root);
     this.warped = svg('path', { class: 'dw-warped' }, root);
 
-    this.combLabel = svg('text', { class: 'dw-label' }, root);
-    this.combLabel.textContent = 'Where each point of the axis goes';
-    this.comb = svg('path', { class: 'dw-comb' }, root);
-    this.combMajor = svg('path', { class: 'dw-comb dw-comb-major' }, root);
-    this.combTopLine = svg('line', { class: 'dw-rule' }, root);
-    this.combBottomLine = svg('line', { class: 'dw-rule' }, root);
-
     this.fieldLabel = svg('text', { class: 'dw-label' }, root);
-    this.fieldLabel.textContent = 'Velocity field: drag the dots';
+    this.fieldLabel.textContent = 'The velocity field: drag the dots';
     this.rightLabel = svg('text', { class: 'dw-label dw-label-pos', 'text-anchor': 'end' }, root);
     this.rightLabel.textContent = 'pushes right →';
     this.leftLabel = svg('text', { class: 'dw-label dw-label-neg', 'text-anchor': 'end' }, root);
@@ -114,7 +131,7 @@ class HeroDemo extends HTMLElement {
     this.areaPos = svg('path', { class: 'dw-area-pos' }, root);
     this.areaNeg = svg('path', { class: 'dw-area-neg' }, root);
     this.field = svg('path', { class: 'dw-field' }, root);
-    this.pins = [svg('rect', { class: 'dw-pin', width: 8, height: 8, rx: 1.5 }, root), svg('rect', { class: 'dw-pin', width: 8, height: 8, rx: 1.5 }, root)];
+    this.pins = [svg('rect', { class: 'dw-pin', width: 7, height: 7 }, root), svg('rect', { class: 'dw-pin', width: 7, height: 7 }, root)];
 
     this.handles = [];
     for (let k = 1; k < N_CELLS; k++) {
@@ -124,7 +141,7 @@ class HeroDemo extends HTMLElement {
       handle.setAttribute('aria-valuemax', V_MAX);
       svg('circle', { class: 'dw-hit', r: 20 }, handle);
       if (k === 2) svg('circle', { class: 'dw-hint', r: 7 }, handle);
-      svg('circle', { class: 'dw-dot', r: 7 }, handle);
+      svg('circle', { class: 'dw-dot', r: 6.5 }, handle);
       handle.addEventListener('pointerdown', (event) => this.grab(event, k));
       handle.addEventListener('pointermove', (event) => this.drag(event, k));
       handle.addEventListener('pointerup', (event) => this.release(event));
@@ -152,47 +169,117 @@ class HeroDemo extends HTMLElement {
     reset.addEventListener('click', () => this.moveTo(START));
   }
 
+  /**
+   * The title of the page, one element per letter, so that each can be moved and made wider
+   * or narrower. Its words are kept for a screen reader, which does not see the letters.
+   */
+  buildTitle() {
+    // (`title` is taken: it is the tooltip of an element)
+    const title = (this.heading = this.closest('.hero')?.querySelector('h1') ?? null);
+    if (!title) return;
+    const text = title.textContent.trim().replace(/\s+/g, ' ');
+    title.setAttribute('aria-label', text);
+    title.textContent = '';
+    const holder = html('span', { className: 'dw-title-letters' }, title);
+    holder.setAttribute('aria-hidden', 'true');
+    text.split(' ').forEach((word, i) => {
+      if (i) holder.append(' ');
+      const group = html('span', { className: 'dw-title-word' }, holder);
+      for (const letter of word) {
+        const box = html('span', { className: 'dw-title-box' }, group);
+        this.glyphs.push({ box, ink: html('span', { className: 'dw-title-letter', textContent: letter }, box) });
+      }
+    });
+    title.classList.add('dw-title-live');
+  }
+
+  /**
+   * Where each letter of the title is on the axis and how wide it is, with the letters as the
+   * page sets them. Their boxes are then held at that width: what the flow does to a letter
+   * does not move its neighbours.
+   */
+  measureTitle() {
+    if (!this.heading || !this.glyphs.length) return;
+    for (const { box, ink } of this.glyphs) {
+      box.style.width = '';
+      ink.style.transform = '';
+      ink.style.fontVariationSettings = '';
+    }
+    const axis = this.stage.getBoundingClientRect();
+    const boxes = this.glyphs.map(({ box }) => box.getBoundingClientRect());
+    this.glyphs.forEach((glyph, i) => {
+      glyph.x = (boxes[i].left + boxes[i].width / 2 - axis.left) / axis.width;
+      glyph.box.style.width = `${boxes[i].width.toFixed(2)}px`;
+    });
+    // How much wider and narrower the letters of this typeface get along its width axis.
+    // A typeface without that axis (the one of the system, before the site's arrives) gives 1 and 1
+    const probe = html('span', { className: 'dw-title-probe', textContent: 'Stretch and squeeze signals' }, this.heading);
+    const widthAt = (width) => {
+      probe.style.fontVariationSettings = `'wdth' ${width}`;
+      return probe.getBoundingClientRect().width;
+    };
+    const normal = widthAt(100) || 1;
+    this.narrowest = Math.min(1, widthAt(WIDTH_MIN) / normal);
+    this.widest = Math.max(1, widthAt(WIDTH_MAX) / normal);
+    probe.remove();
+  }
+
+  /** The width of the typeface that makes a letter `stretch` times as wide, and what is left for a change of scale. */
+  letterWidth(stretch) {
+    let width = 100;
+    let made = 1;
+    if (stretch < 1 && this.narrowest < 1) {
+      made = Math.max(stretch, this.narrowest);
+      width = 100 - ((1 - made) / (1 - this.narrowest)) * (100 - WIDTH_MIN);
+    } else if (stretch > 1 && this.widest > 1) {
+      made = Math.min(stretch, this.widest);
+      width = 100 + ((made - 1) / (this.widest - 1)) * (WIDTH_MAX - 100);
+    }
+    return { width, scale: clamp(stretch / made, SCALE_MIN, SCALE_MAX) };
+  }
+
   /** Sizes in pixels, from the width that the figure has on the page. */
   layout() {
     const W = Math.max(280, Math.round(this.stage.clientWidth));
-    const small = W < 480;
-    const pad = small ? 14 : 22;
-    const sigTop = 8;
-    const sigH = small ? 112 : 150;
-    const combTop = sigTop + sigH + 34;
-    const combH = small ? 26 : 32;
-    const fieldTop = combTop + combH + 38;
-    const fieldH = small ? 108 : 128;
+    const small = W < 520;
+    const linesTop = 2;
+    const linesH = small ? 46 : 68;
+    const sigTop = linesTop + linesH + (small ? 30 : 34);
+    const sigH = small ? 92 : 118;
+    const fieldTop = sigTop + sigH + 38;
+    const fieldH = small ? 104 : 118;
     const H = fieldTop + fieldH + 6;
     const g = (this.g = {
-      W, H, pad, sigTop, sigH, combTop, combBottom: combTop + combH, fieldTop, fieldH,
+      W, H, linesTop, linesBottom: linesTop + linesH, sigTop, sigH, fieldTop, fieldH,
       zeroY: fieldTop + fieldH / 2,
       vScale: (fieldH / 2 - 10) / V_MAX,
-      px: (x) => pad + x * (W - 2 * pad),
+      px: (x) => 1 + x * (W - 2),
       sy: (h) => sigTop + sigH - 4 - h * (sigH - 14),
     }); // prettier-ignore
     const set = (node, attrs) => Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
 
     set(this.svg, { viewBox: `0 0 ${W} ${H}`, height: H });
+    set(this.startRail, { x1: g.px(0), x2: g.px(1), y1: g.linesBottom, y2: g.linesBottom });
+
+    set(this.signalLabel, { x: g.px(0), y: sigTop - 10 });
+    this.signalLabel.textContent = small ? 'A signal, carried by the flow' : 'A signal: at the start, dashed, and carried by the flow';
     set(this.baseline, { x1: g.px(0), x2: g.px(1), y1: g.sy(0), y2: g.sy(0) });
     let d = '';
     for (let i = 0; i < N_CURVE; i++) d += `${i ? 'L' : 'M'}${g.px(this.xs[i]).toFixed(1)} ${g.sy(this.heights[i]).toFixed(1)}`;
     set(this.orig, { d });
 
-    set(this.combLabel, { x: g.px(0), y: combTop - 10 });
-    set(this.combTopLine, { x1: g.px(0), x2: g.px(1), y1: combTop, y2: combTop });
-    set(this.combBottomLine, { x1: g.px(0), x2: g.px(1), y1: g.combBottom, y2: g.combBottom });
-
     set(this.fieldLabel, { x: g.px(0), y: fieldTop - 12 });
-    set(this.rightLabel, { x: g.px(1), y: fieldTop + 4 });
-    set(this.leftLabel, { x: g.px(1), y: fieldTop + fieldH - 2 });
-    this.rightLabel.style.display = this.leftLabel.style.display = small ? 'none' : '';
+    set(this.rightLabel, { x: g.px(1), y: fieldTop - 12 });
+    set(this.leftLabel, { x: g.px(1), y: fieldTop + fieldH + 2 });
+    this.leftLabel.style.display = small ? 'none' : '';
+    this.rightLabel.style.display = small ? 'none' : '';
     set(this.zero, { x1: g.px(0), x2: g.px(1), y1: g.zeroY, y2: g.zeroY });
     let cells = '';
     for (let k = 0; k <= N_CELLS; k++) cells += `M${g.px(this.X[k]).toFixed(1)} ${fieldTop + 10}V${fieldTop + fieldH - 10}`;
     set(this.cells, { d: cells });
-    set(this.pins[0], { x: g.px(0) - 4, y: g.zeroY - 4 });
-    set(this.pins[1], { x: g.px(1) - 4, y: g.zeroY - 4 });
+    set(this.pins[0], { x: g.px(0) - 3.5, y: g.zeroY - 3.5 });
+    set(this.pins[1], { x: g.px(1) - 3.5, y: g.zeroY - 3.5 });
+    this.measureTitle();
     this.render();
   }
 
@@ -201,6 +288,31 @@ class HeroDemo extends HTMLElement {
     const { X, V, t, g } = this;
     if (!g) return;
 
+    // The letters of the title: each one at the place the flow has taken it to, as wide as the
+    // flow has made that place
+    for (const glyph of this.glyphs) {
+      const { y, logDerivative } = cpaFlow(glyph.x, X, V, t);
+      const { width, scale } = this.letterWidth(Math.exp(logDerivative));
+      glyph.ink.style.fontVariationSettings = `'wdth' ${width.toFixed(1)}`;
+      glyph.ink.style.transform = `translateX(calc(-50% + ${((y - glyph.x) * g.W).toFixed(2)}px)) scaleX(${scale.toFixed(3)})`;
+    }
+
+    // The paths of the points: where each started, at the lower edge, to where it is now
+    let minor = '';
+    let major = '';
+    for (let i = 0; i < N_LINES; i++) {
+      let path = '';
+      for (let k = 0; k <= LINE_STEPS; k++) {
+        const x = k === 0 ? this.starts[i] : cpaFlow(this.starts[i], X, V, (t * k) / LINE_STEPS).y;
+        const y = g.linesBottom - (k / LINE_STEPS) * (g.linesBottom - g.linesTop);
+        path += `${k ? 'L' : 'M'}${g.px(x).toFixed(1)} ${y.toFixed(1)}`;
+      }
+      if (i % 8 === 0) major += path;
+      else minor += path;
+    }
+    this.lines.setAttribute('d', minor);
+    this.linesMajor.setAttribute('d', major);
+
     let curve = '';
     for (let i = 0; i < N_CURVE; i++) {
       const y = cpaFlow(this.xs[i], X, V, t).y;
@@ -208,17 +320,6 @@ class HeroDemo extends HTMLElement {
     }
     this.warped.setAttribute('d', curve);
     this.area.setAttribute('d', `${curve}L${g.px(1)} ${g.sy(0)}L${g.px(0)} ${g.sy(0)}Z`);
-
-    let comb = '';
-    let major = '';
-    for (let i = 0; i < N_TICKS; i++) {
-      const y = cpaFlow(this.ticks[i], X, V, t).y;
-      const segment = `M${g.px(this.ticks[i]).toFixed(1)} ${g.combTop}L${g.px(y).toFixed(1)} ${g.combBottom}`;
-      if (i % 4 === 0) major += segment;
-      else comb += segment;
-    }
-    this.comb.setAttribute('d', comb);
-    this.combMajor.setAttribute('d', major);
 
     const vy = (v) => g.zeroY - v * g.vScale;
     let line = '';
