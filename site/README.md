@@ -79,7 +79,7 @@ The fifth step is off until the repository says so, in two places of its setting
 
 Until both are done the workflow tests and builds, and publishes nothing. With an account on GitHub Free, Pages needs the repository to be public; and a site on Pages is public even when its repository is private.
 
-The site is then at `https://<owner>.github.io/diffwarp/`. The workflow tells the build three things, which nothing else sets:
+The site is then at `https://inigo.tech/diffwarp/`: the account has a domain of its own on GitHub Pages, and `https://<owner>.github.io/diffwarp/` redirects to it. The workflow tells the build three things, which nothing else sets:
 
 | | |
 |---|---|
@@ -87,7 +87,7 @@ The site is then at `https://<owner>.github.io/diffwarp/`. The workflow tells th
 | `SITE_BASE` | the path under which it is served: `/diffwarp` |
 | `SITE_REPO` | the address of the repository, only while the repository is public: the bar at the top and the home page then link to it |
 
-With a domain of its own, `SITE_URL` and `SITE_BASE` are the two lines of the workflow to change.
+If the domain changes, `SITE_URL` and `SITE_BASE` are the two lines of the workflow to change. `SITE_URL` has to be the address people end up at, not one that redirects to it: the canonical address of a page should be the page itself.
 
 What the workflow does not check is what needs the library, and so PyTorch: that the pages of the API are those of the docstrings, and that the examples and the playground run. Those are the commands of "What follows the library", run by hand before a push.
 

@@ -40,9 +40,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      # Where GitHub Pages serves the site of a repository: https://<owner>.github.io/<repository>/.
-      # With a domain of its own these are the two lines to change.
-      SITE_URL: https://${{ github.repository_owner }}.github.io
+      # The address the site is read at, for its sitemap and for the canonical address of each
+      # page. GitHub Pages serves the site of a repository under its name, and the account has a
+      # domain of its own: https://<owner>.github.io/<repository>/ redirects to
+      # https://inigo.tech/<repository>/. If the domain changes, these are the two lines to change.
+      SITE_URL: https://inigo.tech
       SITE_BASE: /${{ github.event.repository.name }}
       # The link to the repository in the bar at the top, only while the repository is public
       SITE_REPO: ${{ !github.event.repository.private && format('{0}/{1}', github.server_url, github.repository) || '' }}
