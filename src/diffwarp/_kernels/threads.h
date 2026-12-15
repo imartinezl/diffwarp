@@ -16,6 +16,10 @@
 #include <thread>
 #include <vector>
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 #if !defined(_WIN32)
 #include <pthread.h>
 #include <unistd.h>
@@ -28,9 +32,17 @@ const int64_t FEWEST = 4096;  // points, or cells, that are worth a thread
 namespace detail {
 
 inline void cpu_pause() {
-#if defined(__aarch64__) || defined(__ARM_NEON)
+#if defined(_MSC_VER)
+#if defined(_M_X64) || defined(_M_IX86)
+    _mm_pause();
+#elif defined(_M_ARM64)
+    __yield();
+#else
+    std::this_thread::yield();
+#endif
+#elif defined(__aarch64__)
     __asm__ __volatile__("yield" ::: "memory");
-#elif defined(__x86_64__) || defined(_M_X64)
+#elif defined(__x86_64__) || defined(__i386__)
     __asm__ __volatile__("pause" ::: "memory");
 #else
     std::this_thread::yield();

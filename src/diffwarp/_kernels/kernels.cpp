@@ -75,7 +75,7 @@ std::vector<at::Tensor> flow_cpu(
     T* out = y.data_ptr<T>();
     T* out_log = log_derivative ? log_d.data_ptr<T>() : nullptr;
 
-#if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(DIFFWARP_NO_NEON)
+#if defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
     bool shared_sorted = false;
     if constexpr (std::is_same<T, float>::value) {
         if (x_rows == 1) shared_sorted = diffwarp::is_nondecreasing_f32(x, n_points);
@@ -103,7 +103,7 @@ std::vector<at::Tensor> flow_cpu(
                         const T* x_row = x + (x_rows == 1 ? 0 : first);
                         T* y_row = out + first;
                         T* l_row = LOG_D ? (out_log + first) : nullptr;
-#if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(DIFFWARP_NO_NEON)
+#if defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
                         if constexpr (std::is_same<T, float>::value) {
                             diffwarp::flow_row_neon_f32<LOG_D>(x_row, j - first, row_end - first, f, y_row, l_row, shared_sorted);
                         } else {
@@ -130,7 +130,7 @@ std::vector<at::Tensor> flow_cpu(
                 const T* x_row = x + (x_rows == 1 ? 0 : first);
                 T* y_row = out + first;
                 T* l_row = LOG_D ? (out_log + first) : nullptr;
-#if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(DIFFWARP_NO_NEON)
+#if defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
                 if constexpr (std::is_same<T, float>::value) {
                     diffwarp::flow_row_neon_f32<LOG_D>(x_row, start, stop, f, y_row, l_row, shared_sorted);
                 } else {
@@ -196,7 +196,7 @@ std::vector<at::Tensor> gradients_cpu(
     Partial* p_meta = partials_meta.data();
     T* p_pdata = partials_data.data();
 
-#if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(DIFFWARP_NO_NEON)
+#if defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
     bool shared_sorted = false;
     if constexpr (std::is_same<T, float>::value) {
         if (x_rows == 1) shared_sorted = diffwarp::is_nondecreasing_f32(x, n_points);
@@ -241,7 +241,7 @@ std::vector<at::Tensor> gradients_cpu(
                 T* dx_row = NEED_X ? (p_dx + first) : nullptr;
                 double weight_acc = 0.0;
 
-#if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(DIFFWARP_NO_NEON)
+#if defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
                 if constexpr (std::is_same<T, float>::value) {
                     diffwarp::gradients_row_neon_f32<HAS_GY, HAS_GL, NEED_X>(
                         x_row, gy_row, gl_row, j - first, row_end - first, f, dV_b, ends_b, weight_acc, dx_row, shared_sorted);
@@ -446,7 +446,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("gradients_scalar", &gradients_scalar, "CPU gradients with scalar time and optional synthesized uniform vertices");
     m.def("all_finite", &all_finite, "Zero-allocation finiteness check for two contiguous CPU tensors");
     diffwarp::bind_steps(m);
-#if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(DIFFWARP_NO_NEON)
+#if defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
     m.attr("use_neon") = true;
 #else
     m.attr("use_neon") = false;

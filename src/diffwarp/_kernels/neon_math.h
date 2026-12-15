@@ -14,7 +14,7 @@
 // intrinsics provide exact single-rounding FMA for Cody-Waite range reduction and polynomials.
 #pragma once
 
-#if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(DIFFWARP_NO_NEON)
+#if defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
 #include <arm_neon.h>
 
 namespace diffwarp {
@@ -471,4 +471,4 @@ static inline float32x4_t gamma_small_f32(const float32x4_t u) {
 }  // namespace neon
 }  // namespace diffwarp
 
-#endif  // defined(__aarch64__) || defined(__ARM_NEON)
+#endif  // defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
