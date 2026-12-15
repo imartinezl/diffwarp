@@ -548,6 +548,12 @@ DW_FN void tri_exit(
     const T horizon = stops ? first : left;
 
     // Instant exit if already on an edge and going out
+    if (left <= T(0)) {
+        *out_tau = T(0);
+        *out_edge = -1;
+        *out_turning = -1;
+        return;
+    }
     for (int k = 0; k < 3; ++k) {
         if (rising[k] && g0[k] >= T(0)) {
             *out_tau = T(0);

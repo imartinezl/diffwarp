@@ -456,22 +456,23 @@ def _exit(m, delta, rho, g0, alpha, beta, live, barred, left, degree, det=None, 
     first, which = turn.min(0)
     stops = first < left
     horizon = torch.where(stops, first, left)
-    # a point on an edge and going out is across it already
-    there = rising & (g0 >= 0)
+    # a point on an edge and going out is across it already (only when time left > 0)
+    moving = left > 0
+    there = rising & (g0 >= 0) & moving
     instant = there.any(0)
     edge = torch.where(instant, there.to(torch.uint8).argmax(0), -1)
     tau = torch.where(instant, 0, horizon)
     # a monotone approach to a sink on or inside an edge (g_inf <= 0, no turning point) never crosses it
     if fp_ctx is not None:
         use_fp, fp_row, fp_x0, fp_x1, fp_d, fp_a01, fp_a10, fp_c0, fp_c1, lam_star_d, x_star_d = fp_ctx
-        can_cross = rising
+        can_cross = rising & moving
         fp_only = use_fp.nonzero().squeeze(1)
         if fp_only.numel():
             g_inf_sub = -lam_star_d.index_select(0, fp_row[fp_only]).T
-            can_cross = rising.clone()
-            can_cross[:, fp_only] = rising[:, fp_only] & ~((g_inf_sub <= 0) & ~turns[:, fp_only])
+            can_cross = can_cross.clone()
+            can_cross[:, fp_only] = can_cross[:, fp_only] & ~((g_inf_sub <= 0) & ~turns[:, fp_only])
     else:
-        can_cross = rising
+        can_cross = rising & moving
     search = (~instant & can_cross.any(0)).nonzero().squeeze(1)
     if search.numel():
         pick = lambda each: each[..., search]

@@ -184,11 +184,13 @@ DW_FN T crossing_ld_step(
         T s_min = T(2);
         int f_best = 0;
         for (int f = 0; f < dp1; ++f) {
-            T la = co_c[f], lb = co_c[f];
-            for (int j = 0; j < D; ++j) {
+            T la = sl_c[f * D] * xa[0], lb = sl_c[f * D] * xb[0];
+            for (int j = 1; j < D; ++j) {
                 la = la + sl_c[f * D + j] * xa[j];
                 lb = lb + sl_c[f * D + j] * xb[j];
             }
+            la = la + co_c[f];
+            lb = lb + co_c[f];
             const T dl = la - lb;
             if (nb_c[f] >= 0 && f != entry_f && dl > eps && lb < T(0)) {
                 const T sc = la / dl;
@@ -277,11 +279,13 @@ DW_DEVICE_FN void crossing_ld_step_adj(
         T s_min = T(2), dl_best = T(1);
         int f_best = 0;
         for (int f = 0; f < dp1; ++f) {
-            T la = co_c[f], lb = co_c[f];
-            for (int j = 0; j < D; ++j) {
+            T la = sl_c[f * D] * xa[0], lb = sl_c[f * D] * xb[0];
+            for (int j = 1; j < D; ++j) {
                 la = la + sl_c[f * D + j] * xa[j];
                 lb = lb + sl_c[f * D + j] * xb[j];
             }
+            la = la + co_c[f];
+            lb = lb + co_c[f];
             const T dl = la - lb;
             if (nb_c[f] >= 0 && f != entry_f && dl > eps && lb < T(0)) {
                 const T sc = la / dl;
