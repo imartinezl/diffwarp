@@ -38,6 +38,7 @@ import torch
 from torch import nn
 
 from .box import _as_time
+from .functional import _no_graph
 
 __all__ = ["TriangleWarp", "triangle_flow", "triangle_mesh", "triangle_velocity"]
 
@@ -119,6 +120,45 @@ def _affine(velocities, mesh):
     return torch.cat([A.flatten(2), at[:, :, 2]], -1).reshape(-1, 6)
 
 
+def _fixed_points(velocities, mesh):
+    """Barycentric and Cartesian coordinates of the fixed point v(x*) = 0 of each triangle, via
+    Cramer's rule on the three vertex velocities (exact zeros on corners and boundary sides).
+    Returns (lam_star [n_batch * n_tri, 3], x_star [n_batch * n_tri, 2], valid [n_batch * n_tri])."""
+    n_batch = velocities.shape[0]
+    at = velocities[:, mesh.triangles].reshape(-1, 3, 2)
+    v0, v1, v2 = at[:, 0], at[:, 1], at[:, 2]
+    cr0 = v1[:, 0] * v2[:, 1] - v1[:, 1] * v2[:, 0]
+    cr1 = v2[:, 0] * v0[:, 1] - v2[:, 1] * v0[:, 0]
+    cr2 = v0[:, 0] * v1[:, 1] - v0[:, 1] * v1[:, 0]
+    denom = cr0 + cr1 + cr2
+    tiny_d = torch.finfo(velocities.dtype).tiny * 1e6
+    cr_max = torch.maximum(torch.maximum(cr0.abs(), cr1.abs()), cr2.abs())
+    valid = (denom.abs() > tiny_d) & (cr_max <= 2.0 * denom.abs())
+    safe_d = torch.where(valid, denom, torch.ones_like(denom))
+    lam_star = torch.stack(
+        [
+            torch.where(valid, cr0, torch.zeros_like(cr0)) / safe_d,
+            torch.where(valid, cr1, torch.zeros_like(cr1)) / safe_d,
+            torch.where(valid, cr2, torch.zeros_like(cr2)) / safe_d,
+        ],
+        -1,
+    )
+    corners = mesh.vertices[mesh.triangles].unsqueeze(0).expand(n_batch, -1, -1, -1).reshape(-1, 3, 2)
+    x_star = torch.einsum("tk,tki->ti", lam_star, corners)
+    return lam_star, x_star, valid
+
+
+def _phi1(z):
+    """(exp(z) - 1) / z, accurate near zero via Horner and away from zero via expm1."""
+    small = z.abs() < (0.1 if z.dtype == torch.float32 else 0.01)
+    zs = torch.where(small, z, torch.zeros_like(z))
+    zl = torch.where(small, torch.ones_like(z), z)
+    p = _INVERSE_FACTORIAL[8] + zs * _INVERSE_FACTORIAL[9]
+    for k in range(7, 0, -1):
+        p = _INVERSE_FACTORIAL[k] + zs * p
+    return torch.where(small, p, torch.expm1(zl) / zl)
+
+
 def _doublings(rho, t):
     reach = float((rho * t).amax()) if t.numel() else 0.0
     if not reach > _REACH:
@@ -126,27 +166,112 @@ def _doublings(rho, t):
     return min(math.ceil(math.log2(reach / _REACH)), 64) if math.isfinite(reach) else 64
 
 
-def _pair(m, delta, t, doublings, degree):
+def _pair(m, delta, t, doublings=0, degree=12, det=None):
     """exp(t A) = ec I + es B and its integral from 0 to t, ic I + is B, for A = m I + B with
     B B = delta I (m is half the trace of A and delta a quarter of its discriminant).
 
-    The series of (exp(X) - 1) / X on t / 2^doublings and then the doublings: sums and products
-    only, with no case for a repeated, a null or a complex eigenvalue.
+    Evaluated directly per point without batch-coupled repeated squaring: Taylor series for
+    small reach (<= 0.5), two doublings for moderate near-repeated reach (<= 1.5), and closed
+    forms using exp/expm1/phi1/cos/sin elsewhere so float32 keeps machine precision even under
+    strong contraction (m * t << -1).
     """
-    s = t * 0.5**doublings
-    xm, xd = m * s, delta * s
-    pa, pb = _INVERSE_FACTORIAL[degree + 1] + 0 * s, 0 * s
+    if det is None:
+        det = m * m - delta
+    zm = m * t
+    zd = delta * t * t
+    omega_t = zd.abs().sqrt()
+    rho_t = zm.abs() + omega_t
+
+    # Region 0: rho_t <= 0.5 -> direct Taylor series, 0 doublings
+    small = rho_t <= _REACH
+    s0 = torch.where(small, t, torch.zeros_like(t))
+    xm0, xd0 = m * s0, delta * s0
+    pa, pb = _INVERSE_FACTORIAL[degree + 1] + 0 * s0, 0 * s0
     for k in range(degree, 0, -1):
-        pa, pb = _INVERSE_FACTORIAL[k] + xm * pa + xd * pb, xm * pb + s * pa
-    ec, es = 1 + xm * pa + xd * pb, xm * pb + s * pa
-    ic, is_ = s * pa, s * pb
-    for _ in range(doublings):
-        ic, is_ = ic + ec * ic + delta * (es * is_), is_ + ec * is_ + es * ic
-        ec, es = ec * ec + delta * (es * es), 2 * ec * es
+        pa, pb = _INVERSE_FACTORIAL[k] + xm0 * pa + xd0 * pb, xm0 * pb + s0 * pa
+    ec0, es0 = 1 + xm0 * pa + xd0 * pb, xm0 * pb + s0 * pa
+    ic0, is0 = s0 * pa, s0 * pb
+
+    # Region 1: omega_t <= 0.5 and |m * t| <= 1.0 (rho_t in (0.5, 1.5]) -> 2 doublings
+    near_mod = (~small) & (omega_t <= _REACH) & (zm.abs() <= 1.0)
+    s1 = torch.where(near_mod, 0.25 * t, torch.zeros_like(t))
+    xm1, xd1 = m * s1, delta * s1
+    pa1, pb1 = _INVERSE_FACTORIAL[degree + 1] + 0 * s1, 0 * s1
+    for k in range(degree, 0, -1):
+        pa1, pb1 = _INVERSE_FACTORIAL[k] + xm1 * pa1 + xd1 * pb1, xm1 * pb1 + s1 * pa1
+    ec1, es1 = 1 + xm1 * pa1 + xd1 * pb1, xm1 * pb1 + s1 * pa1
+    ic1, is1 = s1 * pa1, s1 * pb1
+    for _ in range(2):
+        ic1, is1 = ic1 + ec1 * ic1 + delta * (es1 * is1), is1 + ec1 * is1 + es1 * ic1
+        ec1, es1 = ec1 * ec1 + delta * (es1 * es1), 2 * ec1 * es1
+
+    # Region 2: omega_t <= 0.5 and |m * t| > 1.0 (well-conditioned A, det >= 0.75 m^2)
+    near_big = (~small) & (omega_t <= _REACH) & (zm.abs() > 1.0)
+    zm2 = torch.where(near_big, zm, torch.ones_like(zm))
+    zd2 = torch.where(near_big, zd, torch.zeros_like(zd))
+    t2 = torch.where(near_big, t, torch.ones_like(t))
+    m2 = torch.where(near_big, m, torch.ones_like(m))
+    d2 = torch.where(near_big, delta, torch.zeros_like(delta))
+    det2 = torch.where(near_big, det, torch.ones_like(det))
+    terms = 4 if t.dtype == torch.float32 else 7
+    c_tail = zd2 * _INVERSE_FACTORIAL[2 * terms]
+    s_ser = _INVERSE_FACTORIAL[2 * terms + 1] + 0 * zd2
+    for k in range(terms - 1, 0, -1):
+        c_tail = zd2 * (_INVERSE_FACTORIAL[2 * k] + c_tail)
+        s_ser = _INVERSE_FACTORIAL[2 * k + 1] + zd2 * s_ser
+    s_ser = 1 + zd2 * s_ser
+    e2, em2 = torch.exp(zm2), torch.expm1(zm2)
+    ec2, es2 = e2 * (1 + c_tail), t2 * e2 * s_ser
+    ecm1_2 = em2 + e2 * c_tail
+    ic2 = (m2 * ecm1_2 - d2 * es2) / det2
+    is2 = (m2 * es2 - ecm1_2) / det2
+
+    # Region 3: delta > 0 and omega_t > 0.5 (real distinct eigenvalues)
+    real_pos = (~small) & (omega_t > _REACH) & (delta > 0)
+    t3 = torch.where(real_pos, t, torch.ones_like(t))
+    m3 = torch.where(real_pos, m, torch.zeros_like(m))
+    d3 = torch.where(real_pos, delta, torch.ones_like(delta))
+    det3 = torch.where(real_pos, det, -torch.ones_like(det))
+    w3 = d3.sqrt()
+    lam_big = torch.where(m3 >= 0, m3 + w3, m3 - w3)
+    lam_sml = det3 / lam_big
+    lam1 = torch.where(m3 >= 0, lam_big, lam_sml)
+    lam2 = torch.where(m3 >= 0, lam_sml, lam_big)
+    z1, z2 = lam1 * t3, lam2 * t3
+    e3_1, e3_2 = torch.exp(z1), torch.exp(z2)
+    ec3 = 0.5 * (e3_1 + e3_2)
+    es3 = (e3_1 - e3_2) / (2 * w3)
+    p1, p2 = _phi1(z1), _phi1(z2)
+    ic3 = 0.5 * t3 * (p1 + p2)
+    both_neg = z1 <= -2.0
+    det3_neg = torch.where(both_neg, det3, torch.ones_like(det3))
+    is3_neg = (1 + (z2 * e3_1 - z1 * e3_2) / (2 * w3 * t3)) / det3_neg
+    is3_gen = 0.5 * t3 * (p1 - p2) / w3
+    is3 = torch.where(both_neg, is3_neg, is3_gen)
+
+    # Region 4: delta < 0 and omega_t > 0.5 (complex conjugate eigenvalues)
+    spiral = (~small) & (omega_t > _REACH) & (delta < 0)
+    t4 = torch.where(spiral, t, torch.ones_like(t))
+    m4 = torch.where(spiral, m, torch.zeros_like(m))
+    d4 = torch.where(spiral, delta, -torch.ones_like(delta))
+    w4 = (-d4).sqrt()
+    wt4, zm4 = w4 * t4, m4 * t4
+    e4, em4 = torch.exp(zm4), torch.expm1(zm4)
+    ec4, es4 = e4 * torch.cos(wt4), e4 * torch.sin(wt4) / w4
+    sh4 = torch.sin(0.5 * wt4)
+    ecm1_4 = em4 - 2 * e4 * sh4 * sh4
+    det4 = m4 * m4 - d4
+    ic4 = (m4 * ecm1_4 - d4 * es4) / det4
+    is4 = (m4 * es4 - ecm1_4) / det4
+
+    ec = torch.where(small, ec0, torch.where(near_mod, ec1, torch.where(near_big, ec2, torch.where(real_pos, ec3, ec4))))
+    es = torch.where(small, es0, torch.where(near_mod, es1, torch.where(near_big, es2, torch.where(real_pos, es3, es4))))
+    ic = torch.where(small, ic0, torch.where(near_mod, ic1, torch.where(near_big, ic2, torch.where(real_pos, ic3, ic4))))
+    is_ = torch.where(small, is0, torch.where(near_mod, is1, torch.where(near_big, is2, torch.where(real_pos, is3, is4))))
     return ec, es, ic, is_
 
 
-def _first_root(m, delta, rho, g0, alpha, beta, rising, horizon, degree):
+def _first_root(m, delta, det, rho, g0, alpha, beta, rising, horizon, degree, use_fp=None, g_inf=None, fp_p=None, fp_q=None):
     """The first time before `horizon` at which one of the rising edge functions
     g_k(t) = g0_k + alpha_k ic(t) + beta_k is(t) reaches zero, and which one (-1 if none does).
 
@@ -170,15 +295,22 @@ def _first_root(m, delta, rho, g0, alpha, beta, rising, horizon, degree):
     t = torch.where(t < horizon, t, horizon)
     lo, hi = torch.zeros_like(t), horizon.clone()
     found, active, remaining = torch.zeros_like(t, dtype=torch.bool), torch.ones_like(t, dtype=torch.bool), n
+    has_fp = use_fp is not None
     for _ in range(_MAX_ITERATIONS):
-        ec, es, ic, is_ = _pair(m, delta, t, _doublings(rho, t), degree)
-        g, slopes = g0 + alpha * ic + beta * is_, alpha * ec + beta * es
+        ec, es, ic, is_ = _pair(m, delta, t, 0, degree, det)
+        g_std = g0 + alpha * ic + beta * is_
+        if has_fp:
+            fp_here = use_fp & (m * t <= -0.5)
+            g = torch.where(fp_here, g_inf + fp_p * ec + fp_q * es, g_std)
+        else:
+            g = g_std
+        slopes = alpha * ec + beta * es
         top, k = torch.where(rising, g, -math.inf).max(0)
         k = k[None]
         alpha_k, beta_k = alpha.gather(0, k)[0], beta.gather(0, k)[0]
         slope = slopes.gather(0, k)[0]
         curve = alpha_k * (m * ec + delta * es) + beta_k * (ec + m * es)
-        above = top >= 0
+        above = (top > 0) | ((top == 0) & (slope > 0))
         found = found | above
         hi, lo = torch.where(above, t, hi), torch.where(above, lo, t)
         missing = ~found & (t >= horizon)
@@ -191,7 +323,11 @@ def _first_root(m, delta, rho, g0, alpha, beta, rising, horizon, degree):
         new = torch.where(inside, new, torch.where(found, 0.5 * (lo + hi), horizon))
         jump = new - t
         tight = 4 * eps * hi
-        rounding = top.abs() <= 4 * eps * (g0.gather(0, k)[0].abs() + (alpha_k * ic).abs() + (beta_k * is_).abs())
+        scale = g0.gather(0, k)[0].abs() + (alpha_k * ic).abs() + (beta_k * is_).abs()
+        if has_fp:
+            scale_fp = g_inf.gather(0, k)[0].abs() + (fp_p.gather(0, k)[0] * ec).abs() + (fp_q.gather(0, k)[0] * es).abs()
+            scale = torch.where(fp_here, scale_fp, scale)
+        rounding = (slope > 0) & (top.abs() <= 4 * eps * scale)
         # what a step of third order leaves, and the other edges still below zero after it
         leaves = (curve * curve / (slope * slope) + rho * rho) * jump.abs() ** 3
         alone = torch.where(rising & (edges != k), g + slopes * jump, -math.inf).amax(0) < 0
@@ -208,10 +344,13 @@ def _first_root(m, delta, rho, g0, alpha, beta, rising, horizon, degree):
             active = active & ~finished
             if 4 * remaining <= 3 * rows.numel():
                 keep = active.nonzero().squeeze(1)
-                rows, m, delta, rho, horizon, lo, hi, found, new, active = (
-                    each[keep] for each in (rows, m, delta, rho, horizon, lo, hi, found, new, active)
+                rows, m, delta, det, rho, horizon, lo, hi, found, new, active = (
+                    each[keep] for each in (rows, m, delta, det, rho, horizon, lo, hi, found, new, active)
                 )
                 g0, alpha, beta, rising = (each[:, keep] for each in (g0, alpha, beta, rising))
+                if has_fp:
+                    use_fp = use_fp[keep]
+                    g_inf, fp_p, fp_q = (each[:, keep] for each in (g_inf, fp_p, fp_q))
         t = new
     # the interval that holds the root is as good as the iterations got
     rows, found, hi, horizon = rows[active], found[active], hi[active], horizon[active]
@@ -221,7 +360,7 @@ def _first_root(m, delta, rho, g0, alpha, beta, rising, horizon, degree):
 
 
 @torch.no_grad()
-def _exit(m, delta, rho, g0, alpha, beta, live, barred, left, degree):
+def _exit(m, delta, rho, g0, alpha, beta, live, barred, left, degree, det=None, use_fp=None, g_inf=None, fp_p=None, fp_q=None):
     """How long each point stays on its piece of trajectory and how the piece ends.
 
     The edge function k is g0_k + alpha_k ic(t) + beta_k is(t): negative inside the triangle,
@@ -232,6 +371,8 @@ def _exit(m, delta, rho, g0, alpha, beta, live, barred, left, degree):
     crossed on this piece.
     [n] and [3, n] -> tau [n], the edge crossed [n] (-1: none), the edge that turns [n] (-1: none).
     """
+    if det is None:
+        det = m * m - delta
     rising = live & ~barred & ((alpha > 0) | ((alpha == 0) & (beta > 0)))
     omega = delta.abs().sqrt()
     t0 = -alpha / beta
@@ -257,16 +398,86 @@ def _exit(m, delta, rho, g0, alpha, beta, live, barred, left, degree):
     instant = there.any(0)
     edge = torch.where(instant, there.to(torch.uint8).argmax(0), -1)
     tau = torch.where(instant, 0, horizon)
-    search = (~instant & rising.any(0)).nonzero().squeeze(1)
+    # a monotone approach to a sink on or inside an edge (g_inf <= 0, no turning point) never crosses it
+    can_cross = rising & ~(use_fp[None] & (g_inf <= 0) & ~turns) if use_fp is not None else rising
+    search = (~instant & can_cross.any(0)).nonzero().squeeze(1)
     if search.numel():
         pick = lambda each: each[..., search]
         tau[search], edge[search] = _first_root(
-            pick(m), pick(delta), pick(rho), pick(g0), pick(alpha), pick(beta), pick(rising), pick(horizon), degree
+            pick(m), pick(delta), pick(det), pick(rho), pick(g0), pick(alpha), pick(beta), pick(can_cross), pick(horizon), degree,
+            pick(use_fp) if use_fp is not None else None,
+            pick(g_inf) if g_inf is not None else None,
+            pick(fp_p) if fp_p is not None else None,
+            pick(fp_q) if fp_q is not None else None,
         )
     return tau, edge, torch.where(stops & (edge < 0), which, -1)
 
 
-def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None):
+def _tri_inputs(x, table):
+    shared = table.shape[0] > 1 and x.stride(0) == 0
+    return (x[:1] if shared else x).contiguous(), table.contiguous()
+
+
+class _TriangleKernel(torch.autograd.Function):
+    """The exact flow of `triangle_flow`, run per point in compiled C++ / CUDA (`_kernels`):
+    forward keeps only the outputs; backward replays each point's trajectory with O(1) stack
+    checkpointing and computes the exact adjoint (including the implicit crossing-time derivative
+    on `log_det`, with zero differentiation through root-finding)."""
+
+    @staticmethod
+    def forward(x, table, t_abs, lam_star, x_star, fp_valid, geometry, neighbours, n_cells, max_crossings):
+        from . import _kernels
+
+        x_in, table_in = _tri_inputs(x, table)
+        y, log_det = _kernels.module(table.device, "autograd").triangle_flow(
+            x_in, table_in, lam_star.contiguous(), x_star.contiguous(), fp_valid.contiguous(),
+            geometry.contiguous(), neighbours.contiguous(), t_abs.contiguous(),
+            n_cells[0], n_cells[1], max_crossings,
+        )
+        return y, log_det
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        x, table, t_abs, lam_star, x_star, fp_valid, geometry, neighbours, n_cells, max_crossings = inputs
+        ctx.save_for_backward(x, table, t_abs, lam_star, x_star, fp_valid, geometry, neighbours)
+        ctx.set_materialize_grads(False)
+        ctx.options = (n_cells, max_crossings)
+
+    @staticmethod
+    @_no_graph("kernel")
+    def backward(ctx, gy, gl):
+        from . import _kernels
+
+        x, table, t_abs, lam_star, x_star, fp_valid, geometry, neighbours = ctx.saved_tensors
+        n_cells, max_crossings = ctx.options
+        need_x, need_table, need_t = ctx.needs_input_grad[:3]
+        has_gy, has_gl = gy is not None, gl is not None
+        if (not has_gy and not has_gl) or not (need_x or need_table or need_t):
+            return (None,) * 10
+        tensors = [t for t in (gy, gl, x, table, t_abs) if t is not None]
+        if any(torch._C._functorch.is_functorch_wrapped_tensor(a) for a in tensors):
+            raise RuntimeError("gradient='kernel' has no gradients under the transforms of torch.func: use gradient='autograd' there")
+        x_in, table_in = _tri_inputs(x, table)
+        empty = table.new_empty(0)
+        d_table, d_t, dx = _kernels.module(table.device, "autograd").triangle_back(
+            x_in, table_in, lam_star.contiguous(), x_star.contiguous(), fp_valid.contiguous(),
+            geometry.contiguous(), neighbours.contiguous(), t_abs.contiguous(),
+            n_cells[0], n_cells[1], max_crossings,
+            gy.contiguous() if has_gy else empty, has_gy,
+            gl.contiguous() if has_gl else empty, has_gl,
+            need_x, need_table, need_t,
+        )
+        if need_t and d_t.shape != t_abs.shape:
+            d_t = d_t.sum(0, keepdim=True)
+        return (
+            dx if need_x else None,
+            d_table if need_table else None,
+            d_t if need_t else None,
+            None, None, None, None, None, None, None,
+        )
+
+
+def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None, gradient="autograd"):
     """The points after a time t along the field: its exact flow, triangle by triangle.
 
     points: [n_batch, n_points, 2], in the unit square.
@@ -278,22 +489,46 @@ def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None):
     max_crossings: pieces of trajectory a point may need (a triangle crossed, or a stretch up to
         where the trajectory turns with respect to an edge). By default a bound that grows with
         the speed, the time and the number of cells; reaching it raises an error.
+    gradient: "autograd" (default, pure PyTorch tensor loop) or "kernel" (compiled per-point
+        C++/CUDA kernel with O(1)-memory exact adjoint).
     Returns (image [n_batch, n_points, 2], log of the determinant of its Jacobian [n_batch,
     n_points]). Differentiable in points, velocities and t.
     """
+    if gradient not in ("autograd", "kernel"):
+        raise ValueError("gradient must be 'autograd' or 'kernel', got %r" % (gradient,))
     n_batch, n_points = points.shape[:2]
     dtype, device = points.dtype, points.device
     mesh = triangle_mesh(n_cells, dtype, device)
     degree = _DEGREE[dtype]
     t = _as_time(t, points, n_batch)
-    table = _affine(torch.where((t < 0).reshape(-1, 1, 1), -velocities, velocities), mesh)
+    signed_v = torch.where((t < 0).reshape(-1, 1, 1), -velocities, velocities)
+    table = _affine(signed_v, mesh)
     if max_crossings is None:
         fastest, longest = torch.stack([velocities.detach().abs().amax(), t.detach().abs().amax()]).tolist()
         max_crossings = 64 + int(32 * fastest * longest * max(n_cells))
 
-    start = points.reshape(-1, 2)
-    if start.shape[0] == 0:
+    if n_batch * n_points == 0:
         return points, points.new_zeros(n_batch, n_points)
+
+    if gradient == "kernel":
+        n_tri = mesh.triangles.shape[0]
+        with torch.no_grad():
+            lam_star, x_star, fp_valid = _fixed_points(signed_v.detach(), mesh)
+        return _TriangleKernel.apply(
+            points,
+            table.reshape(n_batch, n_tri, 6),
+            t.abs().reshape(-1),
+            lam_star.reshape(n_batch, n_tri, 3),
+            x_star.reshape(n_batch, n_tri, 2),
+            fp_valid.reshape(n_batch, n_tri).to(torch.uint8),
+            mesh.geometry,
+            mesh.neighbours,
+            mesh.n_cells,
+            max_crossings,
+        )
+
+    lam_star, x_star, fp_valid = _fixed_points(signed_v, mesh)
+    start = points.reshape(-1, 2)
     x0, x1 = start.unbind(-1)
     left = t.abs().expand(n_batch, n_points).reshape(-1)
     ids = torch.arange(start.shape[0], device=device)
@@ -307,7 +542,11 @@ def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None):
     done = []
 
     for _ in range(max_crossings + 1):
-        a00, a01, a10, a11, u0, u1 = table.index_select(0, shift + triangle).unbind(-1)
+        row = shift + triangle
+        a00, a01, a10, a11, u0, u1 = table.index_select(0, row).unbind(-1)
+        ls = lam_star.index_select(0, row).T  # [3, n]
+        xs0, xs1 = x_star.index_select(0, row).unbind(-1)
+        valid_fp = fp_valid.index_select(0, row)
         geometry = mesh.geometry.index_select(0, triangle).unbind(-1)
         neighbours = mesh.neighbours.index_select(0, triangle).T  # [3, n]
         c0, c1 = torch.stack(geometry[0:6:2]), torch.stack(geometry[1:6:2])  # [3, n]
@@ -316,6 +555,7 @@ def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None):
         v0, v1 = u0 + a00 * d0 + a01 * d1, u1 + a10 * d0 + a11 * d1
         m, d = 0.5 * (a00 + a11), 0.5 * (a00 - a11)
         delta = d * d + a01 * a10
+        det = a00 * a11 - a01 * a10
         # What rounding can make of a zero counts as zero. A velocity within it is none: the
         # point is where the field vanishes (a vertex that does not move, say) and stays, when
         # an unstable field would otherwise blow the rounding up.
@@ -323,8 +563,11 @@ def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None):
             size0 = u0.abs() + (a00 * d0).abs() + (a01 * d1).abs()
             size1 = u1.abs() + (a10 * d0).abs() + (a11 * d1).abs()
             still = (v0.abs() <= tiny * size0) & (v1.abs() <= tiny * size1)
+            use_fp = valid_fp & (m < 0) & (det > 0)
         v0, v1 = torch.where(still, v0 - v0.detach(), v0), torch.where(still, v1 - v1.detach(), v1)
         w0, w1 = d * v0 + a01 * v1, a10 * v0 - d * v1  # (A - m I) v
+        dx0, dx1 = x0 - xs0, x1 - xs1
+        bx0, bx1 = d * dx0 + a01 * dx1, a10 * dx0 - d * dx1
 
         with torch.no_grad():
             g0 = -(c0 * d0 + c1 * d1 + mesh.third)
@@ -343,17 +586,24 @@ def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None):
             # a point sent back at once through the edge it came in by stays on this side
             barred = came & bounced
             rho = m.abs() + delta.abs().sqrt()
-            tau, edge, turning = _exit(m, delta, rho, g0, seen, curved, neighbours >= 0, barred, left, degree)
+            g_inf = -ls
+            fp_p = -(c0 * dx0 + c1 * dx1)
+            fp_q = -(c0 * bx0 + c1 * bx1)
+            tau, edge, turning = _exit(
+                m, delta, rho, g0, seen, curved, neighbours >= 0, barred, left, degree,
+                det=det, use_fp=use_fp, g_inf=g_inf, fp_p=fp_p, fp_q=fp_q,
+            )
             crossing = edge >= 0
             frozen = stalled > _AROUND  # going round a vertex at no time: the velocity there is rounding
             ending = (~crossing & (turning < 0)) | frozen
             across = edge.clamp(min=0)[None]
-            doublings = _doublings(rho, torch.where(ending, left, tau))
 
         time = torch.where(ending, left, tau)
         time = torch.where(frozen, torch.zeros_like(time), time)
-        ec, es, ic, is_ = _pair(m, delta, time, doublings, degree)
-        x0, x1 = x0 + ic * v0 + is_ * w0, x1 + ic * v1 + is_ * w1
+        ec, es, ic, is_ = _pair(m, delta, time, 0, degree, det)
+        fp_step = use_fp & (m.detach() * time.detach() <= -0.5) & ~still
+        x0 = torch.where(fp_step, xs0 + ec * dx0 + es * bx0, x0 + ic * v0 + is_ * w0)
+        x1 = torch.where(fp_step, xs1 + ec * dx1 + es * bx1, x1 + ic * v1 + is_ * w1)
         # the moment of the crossing as a function of what is differentiated: the root of the
         # coordinate of the edge, which is zero there, over its slope
         zero = c0.gather(0, across)[0] * (x0 - r0) + c1.gather(0, across)[0] * (x1 - r1)
@@ -425,7 +675,7 @@ class TriangleWarp(nn.Module):
     first coordinate is the row.
     """
 
-    def __init__(self, n_cells, domain=None, validate=True, max_crossings=None):
+    def __init__(self, n_cells, domain=None, validate=True, max_crossings=None, gradient="autograd"):
         super().__init__()
         n_cells = tuple(int(n) for n in n_cells) if not isinstance(n_cells, int) else (n_cells,)
         if len(n_cells) != 2 or any(n < 1 for n in n_cells):
@@ -435,15 +685,17 @@ class TriangleWarp(nn.Module):
             raise ValueError("domain must be ((lo, hi), (lo, hi)) with hi > lo, got %s" % (domain,))
         if max_crossings is not None and (isinstance(max_crossings, bool) or not isinstance(max_crossings, int) or max_crossings < 1):
             raise ValueError("max_crossings must be a number of pieces, at least 1, got %r" % (max_crossings,))
+        if gradient not in ("autograd", "kernel"):
+            raise ValueError("gradient must be 'autograd' or 'kernel', got %r" % (gradient,))
         self.n_cells, self.n_dims, self.domain = n_cells, 2, domain
-        self.validate, self.max_crossings = bool(validate), max_crossings
+        self.validate, self.max_crossings, self.gradient = bool(validate), max_crossings, gradient
         n0, n1 = n_cells
         self._sizes = [(n0 - 1) * (n1 + 1), (n0 + 1) * (n1 - 1), 2 * n0 * n1]
         self.n_params = sum(self._sizes)
         self.n_vertices = (n0 + 1) * (n1 + 1) + n0 * n1
 
     def extra_repr(self):
-        return "n_cells=%s, n_params=%d, domain=%s" % (self.n_cells, self.n_params, self.domain)
+        return "n_cells=%s, n_params=%d, gradient=%r, domain=%s" % (self.n_cells, self.n_params, self.gradient, self.domain)
 
     def identity_params(self, n_batch=1, dtype=torch.float32, device=None):
         """Parameters of the identity map: zeros. `n_batch` can be a tuple of leading dimensions."""
@@ -515,7 +767,7 @@ class TriangleWarp(nn.Module):
         unit, velocities, lead = self._prepare(points, theta, t)
         if torch.is_tensor(t) and t.numel() > 1:
             t = t.expand(*lead, 1).reshape(-1, 1) if t.dim() == len(lead) + 1 else t.expand(lead).reshape(-1, 1)
-        y, log_det = triangle_flow(unit, velocities, self.n_cells, t, self.max_crossings)
+        y, log_det = triangle_flow(unit, velocities, self.n_cells, t, self.max_crossings, self.gradient)
         lo = y.new_tensor([lo for lo, _ in self.domain])
         side = y.new_tensor([hi - lo for lo, hi in self.domain])
         return (lo + y * side).reshape(*lead, -1, 2), log_det.reshape(*lead, -1)

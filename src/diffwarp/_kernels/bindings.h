@@ -71,4 +71,20 @@ struct StepInputs {
 at::Tensor steps_cuda(const StepInputs& in);
 std::vector<at::Tensor> steps_back_cuda(const StepInputs& in, const at::Tensor& gy, bool need_x, bool need_table);
 
+// The exact flow on triangles of `triangle_flow`: points [1 or n_batch, n_points, 2],
+// affine table [n_batch, n_tri, 6], fixed points lam_star [n_batch, n_tri, 3],
+// x_star [n_batch, n_tri, 2], fp_valid [n_batch, n_tri] (uint8),
+// mesh geometry [n_tri, 8], mesh neighbours [n_tri, 3] (int64), t_abs [1 or n_batch]
+struct TriangleInputs {
+    at::Tensor x, table, lam_star, x_star, fp_valid, geometry, neighbours, t_abs;
+    int n0, n1;
+    int max_crossings;
+};
+
+// Defined in triangle.cu
+std::vector<at::Tensor> triangle_flow_cuda(const TriangleInputs& in);
+std::vector<at::Tensor> triangle_back_cuda(
+    const TriangleInputs& in, const at::Tensor& gy, bool has_gy, const at::Tensor& gl, bool has_gl,
+    bool need_x, bool need_table, bool need_t);
+
 }  // namespace diffwarp

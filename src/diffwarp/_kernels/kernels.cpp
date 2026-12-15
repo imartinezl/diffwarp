@@ -21,7 +21,8 @@
 #include "threads.h"
 
 namespace diffwarp {
-void bind_steps(pybind11::module& m);  // steps.cpp
+void bind_steps(pybind11::module& m);     // steps.cpp
+void bind_triangle(pybind11::module& m);  // triangle.cpp
 }
 
 namespace {
@@ -215,6 +216,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("flow", &flow, "The flow of every point: y, and the log-derivative if asked");
     m.def("gradients", &gradients, "The gradients of the flow: dV, dt, dx");
     diffwarp::bind_steps(m);
+    diffwarp::bind_triangle(m);
 #ifdef DIFFWARP_WITH_CUDA
     m.attr("with_cuda") = true;
 #else

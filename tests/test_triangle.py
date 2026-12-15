@@ -8,7 +8,8 @@ from scipy.integrate import solve_ivp
 from scipy.ndimage import map_coordinates
 
 from diffwarp import TriangleWarp
-from diffwarp.triangle import _BACK, _locate, triangle_flow, triangle_mesh, triangle_velocity
+from diffwarp.triangle import _BACK, _DEGREE, _locate, _pair, triangle_flow, triangle_mesh, triangle_velocity
+from families import kernel_missing
 
 D = torch.float64
 SHAPES = [(4, 4), (3, 5)]
@@ -344,6 +345,10 @@ def test_what_is_refused():
         TriangleWarp((4, 4), domain=((0, 1), (1, 1)))
     with pytest.raises(ValueError, match="max_crossings"):
         TriangleWarp((4, 4), max_crossings=0)
+    with pytest.raises(ValueError, match="gradient"):
+        TriangleWarp((4, 4), gradient="closed_form")
+    with pytest.raises(ValueError, match="gradient"):
+        triangle_flow(random_points(5), TriangleWarp((4, 4)).velocities(TriangleWarp((4, 4)).identity_params(1, D)), (4, 4), gradient="bad")
     warp = TriangleWarp((4, 4))
     theta, points = warp.identity_params(2, D), random_points(5)
     with pytest.raises(TypeError, match="tensors"):
@@ -371,3 +376,197 @@ def test_what_is_refused():
     y, log_det = triangle_flow(torch.zeros(2, 0, 2, dtype=D), warp.velocities(theta), (4, 4))
     assert y.shape == (2, 0, 2) and log_det.shape == (2, 0)
     assert triangle_velocity(torch.zeros(2, 0, 2, dtype=D), warp.velocities(theta), (4, 4)).shape == (2, 0, 2)
+
+
+# ---------------------------------------------------------------- float32 strong contraction
+
+
+def _sink_theta(warp, target=(0.37, 0.19), rate=8.0):
+    n0, n1 = warp.n_cells
+    at = warp.vertices(D)
+    V = -rate * (at - torch.tensor(target, dtype=D))
+    for i in range(len(at)):
+        if at[i, 0] in (0.0, 1.0):
+            V[i, 0] = 0.0
+        if at[i, 1] in (0.0, 1.0):
+            V[i, 1] = 0.0
+    corners = V[: (n0 + 1) * (n1 + 1)].reshape(n0 + 1, n1 + 1, 2)
+    return torch.cat([corners[1:-1, :, 0].reshape(-1), corners[:, 1:-1, 1].reshape(-1), V[(n0 + 1) * (n1 + 1) :].reshape(-1)])[None]
+
+
+def test_pair_float32_accuracy_in_contracting_regimes():
+    cases = [
+        (-10.0, 0.0, 5.0),
+        (-10.0, 0.0, 20.0),
+        (-10.0, 81.0, 5.0),
+        (-10.0, 99.0, 10.0),
+        (-10.0, 1e-6, 10.0),
+        (-5.0, -100.0, 5.0),
+        (-5.0, -100.0, 20.0),
+        (-0.5, -400.0, 10.0),
+        (-50.0, 2400.0, 2.0),
+    ]
+    for m, delta, t in cases:
+        m64 = torch.tensor([m], dtype=D)
+        d64 = torch.tensor([delta], dtype=D)
+        t64 = torch.tensor([t], dtype=D)
+        det64 = m64 * m64 - d64
+        ec64, es64, ic64, is64 = _pair(m64, d64, t64, 0, _DEGREE[D], det64)
+        ec32, es32, ic32, is32 = _pair(m64.float(), d64.float(), t64.float(), 0, _DEGREE[torch.float32], det64.float())
+        for a, b in ((ic64, ic32), (is64, is32)):
+            rel = abs(b.double().item() - a.item()) / max(abs(a.item()), 1e-30)
+            assert rel < 5e-6, f"case {(m, delta, t)} rel={rel}"
+
+
+@pytest.mark.parametrize("t", [5.0, 10.0, 20.0])
+def test_float32_strongly_contracting_sink_matches_float64(t):
+    warp = TriangleWarp((2, 2))
+    theta = _sink_theta(warp)
+    points = random_points(400, seed=1)
+    y64, ld64 = warp.forward_with_log_determinant(points, theta, t=t)
+    y32, ld32 = warp.forward_with_log_determinant(points.float(), theta.float(), t=t)
+    assert torch.isfinite(y32).all() and torch.isfinite(ld32).all()
+    torch.testing.assert_close(y32.double(), y64, rtol=0, atol=1e-6)
+    torch.testing.assert_close(ld32.double(), ld64, rtol=0, atol=1e-3)
+
+
+@pytest.mark.parametrize("cells,strength,t", [((4, 4), 1.0, 5.0), ((4, 4), 2.0, 10.0), ((4, 4), 3.0, 10.0), ((8, 8), 2.0, 5.0)])
+def test_float32_strong_random_fields_no_false_crossings_or_nans(cells, strength, t):
+    warp = TriangleWarp(cells)
+    theta = random_theta(warp, strength, seed=7 if strength != 3.0 else 0)
+    points = random_points(400, seed=7 if strength != 3.0 else 0)
+    y64, ld64 = warp.forward_with_log_determinant(points, theta, t=t)
+    y32, ld32 = warp.forward_with_log_determinant(points.float(), theta.float(), t=t)
+    assert torch.isfinite(y32).all() and torch.isfinite(ld32).all()
+    torch.testing.assert_close(y32.double(), y64, rtol=0, atol=1e-4)
+    torch.testing.assert_close(ld32.double(), ld64, rtol=0, atol=2e-2)
+
+
+# ---------------------------------------------------------------- compiled kernels
+
+
+@pytest.fixture
+def compiled():
+    if kernel_missing():
+        pytest.skip("the C++ kernel cannot be compiled here: %s" % kernel_missing())
+
+
+def _assert_kernel_parity(n_cells, points, theta, t, dtype, atol_y, atol_ld, rtol_g):
+    pa = points.to(dtype).clone().requires_grad_(True)
+    tha = theta.to(dtype).clone().requires_grad_(True)
+    ta = t.to(dtype).clone().requires_grad_(True)
+    pk = points.to(dtype).clone().requires_grad_(True)
+    thk = theta.to(dtype).clone().requires_grad_(True)
+    tk = t.to(dtype).clone().requires_grad_(True)
+    ya, lda = TriangleWarp(n_cells, gradient="autograd").forward_with_log_determinant(pa, tha, ta)
+    yk, ldk = TriangleWarp(n_cells, gradient="kernel").forward_with_log_determinant(pk, thk, tk)
+    torch.testing.assert_close(yk, ya, rtol=0, atol=atol_y)
+    torch.testing.assert_close(ldk, lda, rtol=1e-11 if dtype == D else 2e-5, atol=atol_ld)
+    gen = torch.Generator().manual_seed(99)
+    wy = torch.randn(ya.shape, dtype=dtype, generator=gen)
+    wld = torch.randn(lda.shape, dtype=dtype, generator=gen)
+    ga = torch.autograd.grad((ya * wy).sum() + (lda * wld).sum(), (pa, tha, ta))
+    gk = torch.autograd.grad((yk * wy).sum() + (ldk * wld).sum(), (pk, thk, tk))
+    for a, k in zip(ga, gk):
+        torch.testing.assert_close(k, a, rtol=rtol_g, atol=rtol_g * max(1.0, float(a.abs().max())))
+
+
+@pytest.mark.parametrize("dtype,ay,ald,rg", [(D, 1e-13, 1e-12, 1e-11), (torch.float32, 5e-6, 5e-5, 2e-4)], ids=["float64", "float32"])
+def test_kernel_matches_autograd_across_regimes(compiled, dtype, ay, ald, rg):
+    w = TriangleWarp((4, 5))
+    theta = random_theta(w, 0.4, seed=1, lead=(3,))
+    pts = random_points(300, seed=2, lead=(3,))
+    t = torch.tensor([[1.0], [-0.7], [1.4]], dtype=D)
+    _assert_kernel_parity((4, 5), pts, theta, t, dtype, ay, ald, rg)
+    # shared points + scalar t
+    _assert_kernel_parity((4, 5), random_points(300, seed=3)[0], theta, torch.tensor(0.85, dtype=D), dtype, ay, ald, rg)
+    # strongly contracting sink
+    w2 = TriangleWarp((2, 2))
+    _assert_kernel_parity((2, 2), random_points(200, seed=4), _sink_theta(w2, rate=6.0), torch.tensor([5.0], dtype=D), dtype, ay, ald, rg)
+    # high-crossing vortex (>32 crossings, exercises multi-level checkpointing)
+    wv = TriangleWarp((6, 6))
+    _assert_kernel_parity((6, 6), 0.1 + 0.8 * random_points(150, seed=5), vortex_theta(wv, 4), torch.tensor([1.0], dtype=D), dtype, ay, ald, rg)
+    # lattice vertices and edges (in float32, a boundary point at x=0/1 can round to +/-1e-9 across clamp's 0-subgradient)
+    grid = w.grid((13, 16), D)
+    if dtype == D:
+        _assert_kernel_parity((4, 5), grid, theta[:1], torch.tensor([1.0], dtype=D), dtype, ay, ald, rg)
+    else:
+        interior = ((grid > 0) & (grid < 1)).all(-1)
+        _assert_kernel_parity((4, 5), grid[interior], theta[:1], torch.tensor([1.0], dtype=D), dtype, ay, ald, rg)
+        yk, ldk = TriangleWarp((4, 5), gradient="kernel").forward_with_log_determinant(grid.float(), theta[:1].float())
+        ya, lda = TriangleWarp((4, 5), gradient="autograd").forward_with_log_determinant(grid.float(), theta[:1].float())
+        torch.testing.assert_close(yk, ya, rtol=0, atol=ay)
+        torch.testing.assert_close(ldk, lda, rtol=2e-5, atol=ald)
+
+
+def test_kernel_gradcheck(compiled):
+    warp = TriangleWarp((2, 3), gradient="kernel")
+    theta = random_theta(warp, 0.4, lead=(2,)).requires_grad_()
+    points = (0.05 + 0.9 * random_points(4, lead=(2,))).requires_grad_()
+    t = torch.tensor([0.8, 1.2], dtype=D, requires_grad=True)
+    for call in (warp.forward_with_log_determinant, warp.inverse_with_log_determinant):
+        assert torch.autograd.gradcheck(lambda p, th, time: call(p, th, time), (points, theta, t), eps=1e-7, atol=1e-5, rtol=1e-4)
+
+
+def test_kernel_partial_grads_zero_points_and_max_crossings(compiled):
+    wa = TriangleWarp((3, 3), gradient="autograd")
+    wk = TriangleWarp((3, 3), gradient="kernel")
+    theta = random_theta(wa, 0.3, lead=(2,))
+    points = random_points(50, lead=(2,))
+    # y-only and log_det-only gradients
+    for which in ("y", "ld"):
+        pa, tha = points.clone().requires_grad_(True), theta.clone().requires_grad_(True)
+        pk, thk = points.clone().requires_grad_(True), theta.clone().requires_grad_(True)
+        ya, lda = wa.forward_with_log_determinant(pa, tha)
+        yk, ldk = wk.forward_with_log_determinant(pk, thk)
+        la = ya.square().sum() if which == "y" else lda.sum()
+        lk = yk.square().sum() if which == "y" else ldk.sum()
+        for a, k in zip(torch.autograd.grad(la, (pa, tha)), torch.autograd.grad(lk, (pk, thk))):
+            torch.testing.assert_close(k, a, rtol=1e-11, atol=1e-12)
+    # zero points
+    y, ld = wk.forward_with_log_determinant(torch.empty(2, 0, 2, dtype=D), theta.clone().requires_grad_(True))
+    assert y.shape == (2, 0, 2) and ld.shape == (2, 0)
+    # max_crossings error
+    short = TriangleWarp((8, 8), max_crossings=2, gradient="kernel")
+    with pytest.raises(RuntimeError, match="max_crossings"):
+        short(random_points(200), vortex_theta(short, 1))
+
+
+def test_kernel_refuses_second_derivatives_torch_func_and_mps(compiled):
+    warp = TriangleWarp((3, 3), gradient="kernel")
+    theta = random_theta(warp, 0.3).requires_grad_(True)
+    points = random_points(20)
+    (first,) = torch.autograd.grad(warp(points, theta).square().sum(), theta, create_graph=True)
+    with pytest.raises(RuntimeError, match="first derivatives only"):
+        first.sum().backward()
+    with pytest.raises(RuntimeError, match="torch.func"):
+        torch.func.grad(lambda p: warp(points, p).square().sum())(theta.detach())
+    if torch.backends.mps.is_available():
+        with pytest.raises(RuntimeError, match="autograd"):
+            warp(points.float().to("mps"), theta.detach().float().to("mps"))
+
+
+@pytest.mark.parametrize("dtype", [D, torch.float32], ids=["float64", "float32"])
+def test_cuda_triangle_kernel_matches_cpu(dtype):
+    if not torch.cuda.is_available():
+        pytest.skip("no cuda device")
+    warp = TriangleWarp((5, 4), gradient="kernel")
+    theta = random_theta(warp, 0.3, lead=(3,)).to(dtype)
+    points = random_points(1000, lead=(3,)).to(dtype)
+    t = torch.tensor([[1.0], [-0.6], [1.2]], dtype=dtype)
+    wy = torch.randn(3, 1000, 2, dtype=dtype, generator=torch.Generator().manual_seed(2))
+    wld = torch.randn(3, 1000, dtype=dtype, generator=torch.Generator().manual_seed(3))
+    tol = 1e-11 if dtype == D else 2e-4
+    results = []
+    for device in ("cpu", "cuda"):
+        p = points.to(device).requires_grad_(True)
+        th = theta.to(device).requires_grad_(True)
+        tm = t.to(device).requires_grad_(True)
+        y, ld = warp.forward_with_log_determinant(p, th, tm)
+        grads = torch.autograd.grad((y * wy.to(device)).sum() + (ld * wld.to(device)).sum(), (p, th, tm))
+        results.append((y.detach().cpu(), ld.detach().cpu(), [g.cpu() for g in grads]))
+    (yc, ldc, gc), (yg, ldg, gg) = results
+    torch.testing.assert_close(yg, yc, rtol=tol, atol=tol)
+    torch.testing.assert_close(ldg, ldc, rtol=tol, atol=tol)
+    for a, b in zip(gc, gg):
+        torch.testing.assert_close(b, a, rtol=tol, atol=tol * max(1.0, float(a.abs().max())))

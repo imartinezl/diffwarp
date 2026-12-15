@@ -35,7 +35,7 @@ def _build(with_cuda):
     from torch.utils.cpp_extension import load
 
     _find_ninja()
-    sources = [str(_HERE / name) for name in ["kernels.cpp", "steps.cpp"] + (["kernels.cu", "steps.cu"] if with_cuda else [])]
+    sources = [str(_HERE / name) for name in ["kernels.cpp", "steps.cpp", "triangle.cpp"] + (["kernels.cu", "steps.cu", "triangle.cu"] if with_cuda else [])]
     return load(
         name="diffwarp_kernels_cuda" if with_cuda else "diffwarp_kernels_cpu",
         sources=sources,
