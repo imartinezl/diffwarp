@@ -434,8 +434,20 @@ smooth and drawn at random. The fixed steps are this library's tensors and not t
 libcpab or FG-CPAB (FG-CPAB runs on CUDA only), so their times are not those. The run shared
 the machine: an earlier one under a heavier load gave 176 / 195 ms for `TriangleWarp` and 166 /
 233 for 50 fixed steps in the first block, so the ratios between rows are good to a factor of
-one and a half, not better. No compiled version or kernel of `TriangleWarp` has been written,
-and it has not been timed on an NVIDIA GPU. The fixed steps have both since: the next section.
+one and a half, not better.
+
+`TriangleWarp` also has a compiled kernel (`TriangleWarp(n_cells, gradient="kernel")`, C++ on
+the CPU and CUDA on an NVIDIA GPU, built in its own module so using `CPAWarp` or `SimplexWarp`
+does not compile it). Each point is followed from triangle to triangle in compiled code and the
+backward pass replays the trajectory with O(1)-stack checkpointing, keeping nothing per crossing.
+On the CPU of this Mac (512 x 512 pixels, 8 x 8 cells, strength 0.3, `benchmarks/results/triangle_kernel_cpu.txt`):
+in float32 it takes 55.7 ms forward and 119.9 ms forward and backward, against 1,387.8 and
+2,043.5 ms as tensor operations (24.9 and 17.0 times faster); in float64, 66.8 and 146.2 ms
+against 1,892.5 and 2,748.3 ms (28.3 and 18.8 times faster), agreeing with autograd to 6e-15 in
+float64 and 2e-6 in float32. On a Tesla T4 (15 December 2026) it compiled and ran in 3.1 to 4.3 ms
+forward against 343 to 429 ms as tensor operations, agreeing with the CPU to 3e-7 in float32. In
+autograd mode, float32 trajectories into strong contracting sinks keep precision via per-point
+fixed-point coordinates without slowing float64 or weak fields.
 
 ### The same field in fixed steps, compiled
 
@@ -467,9 +479,14 @@ What that gives, against the maps above:
   double (`tests/test_simplex.py` measures it against `TriangleWarp` in the plane and against
   an ODE solver in space);
 - no exact inverse: the same steps backwards undo the map up to that error;
-- no log of the Jacobian determinant. Summed over the steps it converges to that of the flow,
-  but its gradient does not: it misses what the crossings give. `BoxWarp` and `TriangleWarp`
-  have exact ones;
+- a log of the Jacobian determinant via `forward_with_log_determinant` and
+  `inverse_with_log_determinant`, in both `gradient="autograd"` and `gradient="kernel"`. Summing
+  the piecewise-constant divergence over the steps alone converges to the flow's log-determinant
+  but its gradient does not (it stays off by 6 to 39 % because it misses where steps cross faces).
+  With the default `crossing_term=True`, each step segment is walked through the faces it crosses
+  using differentiable barycentric crossing fractions; gradient error falls below 1 % in 2 to 8
+  steps in 2D and 4 to 32 steps in 3D (`benchmarks/results/simplex_crossing_steps.txt`). `BoxWarp`
+  and `TriangleWarp` still give an exact determinant of their map without steps;
 - a map that is not continuous: two pieces that share a side move its points to places that
   differ by something of the order of the square of the step, so the end of a trajectory jumps
   when one of its steps starts on the other side;
@@ -567,10 +584,33 @@ for it. What the table says:
   the plane it takes 1.5 s forward, 0.56 s backward and 4.1 to 5.4 GiB; with 2 and 5 in space,
   2.4 s, 2.1 s and 8.6 GiB. That is not its fastest path, so these say little about it.
 
-Not measured: FG-CPAB, which runs on CUDA only, and the kernel on an NVIDIA GPU. The script
-has a row that gives the fields that FG-CPAB draws to the steps of diffwarp and says how far
-the two maps and the two gradients are; it has not been run, because no GPU could be had
-after it was written (see "On an NVIDIA GPU").
+Not measured in that first run: FG-CPAB, which runs on CUDA only. Two later updates change the
+CPU and GPU picture:
+
+- **ARM64 NEON kernel and low-memory `exp` table on the CPU** (15 December 2026, Apple M5 Max,
+  6 threads, 16 maps x 125,000 points, float32, 50 steps, `benchmarks/results/simplex_cpu_neon.txt`).
+  Vectorising the float32 step loop 4-wide in NEON (without FMA, staying bit-for-bit identical to
+  the tensor operations forward) and replacing the 4 x 4 padded series with a chunked
+  block-triangular custom autograd function brings `gradient="kernel"` to **39.4 / 39.1 / 42.3 ms**
+  forward and **157.2 / 156.0 / 163.8 ms** backward on triangles (2 / 10 / 30 cells, 4.6–4.8 times
+  faster forward and 2.4 times faster backward than the scalar kernel above) and **63.1 / 73.8 /
+  134.7 ms** forward and **235.6 / 257.2 / 396.4 ms** backward on tetrahedra (2 / 10 / 20 cells,
+  2.9–4.3 times faster forward and 1.9–2.5 times faster backward), while cutting 20 x 20 x 20 peak
+  process RSS from 907 to 538 MiB. Regular-grid points run within a few per cent of uniform ones
+  (35.9 / 38.9 / 43.1 ms forward in 2D; 58.6 / 73.4 / 127.0 ms in 3D).
+- **First Tesla T4 measurement against FG-CPAB** (15 December 2026, before the chunked
+  block-triangular `exp` table; 16 maps x 125,000 points, float32, 50 steps, one session): FG-CPAB
+  was faster forward at every size (2.2–9.1 ms vs 5.3–14.2 ms in 2D; 9.7–30.5 ms vs 11.3–82.9 ms
+  in 3D) and used 3 to 5 times less memory (16–20 / 23–114 MiB vs 49–67 / 70–570 MiB). Backward,
+  diffwarp won on coarse meshes (8.8–23.6 vs 11.8–24.9 ms up to 10 cells in 2D; 27.3–54.7 vs
+  31.7–58.3 ms up to 5 cells in 3D) and tied or won across all 2D sizes with `step="midpoint"`
+  (9.0–32.5 vs 11.8–32.7 ms), while losing on fine 3D meshes (up to 354.8 vs 82.0 ms at 20 cells).
+  On FG-CPAB's own fields the maps agreed to 2e-6 in the median and the gradients differed by
+  1e-4 to 4e-4 (1e-5 to 1e-4 with midpoint steps). A fresh T4 run with the chunked `exp` table,
+  the compiled log-determinant kernel, and central finite-difference gradient accuracy
+  (`benchmarks/t4_suite.py`, `benchmarks/gradient_accuracy_nd.py`, where diffwarp's float64
+  gradients match central differences to 1e-10–1e-9 across 2D 2..30 and 3D 2..20) has not yet
+  been run on a GPU.
 
 ## Install
 
@@ -826,6 +866,18 @@ The result alone takes 7.6 MiB. What the table says:
 diffwarp agrees with difw to 3e-7 on the maps of this measurement (`diffwarp, fields of difw`
 in the results).
 
+On Apple Silicon (ARM64 NEON, without `-ffast-math`; certified to <= 1–3 ULP across all float32
+inputs in `benchmarks/results/neon_ulp_cert.txt`), the 1D CPU kernel has since been vectorised
+and separates two point regimes (`16 x 125,000`, `nc=50`, float32, 6 threads, 10-pair alternating
+subprocesses in `benchmarks/results/cpa_cpu_sorted_vs_unsorted.txt`):
+
+| 1D CPU kernel (`16 x 125,000`, 50 cells, float32) | forward, ms | `backward()`, ms | against scalar kernel |
+|---|---|---|---|
+| shared sorted grid (`warp.grid(...)`) | 0.37 | 1.57 | 18.7x forward, 9.5x backward (1.41x of 0.26 ms NEON floor) |
+| unsorted random points (`torch.rand(...)`) | 2.98 | 7.87 | 4.4x forward, 2.9x backward (2.16x of 1.38 ms unsorted floor) |
+
+Setting `DIFFWARP_NO_NEON=1` at build time selects the portable scalar C++ path.
+
 ## On an NVIDIA GPU
 
 `colab/diffwarp_cuda.ipynb` runs the tests, the memory measurement and the comparison with the
@@ -934,20 +986,21 @@ an NVIDIA GPU (see "On an NVIDIA GPU"). Not yet run with older versions of PyTor
 
 Known limits:
 
-- `TriangleWarp` is for two dimensions, runs as plain tensor operations only and is the slowest
-  map of the library (see "The flow itself, on triangles"). In float32 its accuracy falls with
-  the strength of the field: a point that stays long in a triangle that contracts strongly
-  loses digits. It has been compared with other integrators, not used to fit anything.
+- `TriangleWarp` is for two dimensions. As plain tensor operations it is slow; its compiled
+  `gradient="kernel"` path (C++ and CUDA) is 17–28x faster on CPU and ran at 3.1–4.3 ms forward on
+  a Tesla T4, but has not yet been benchmarked end-to-end on a T4 in the full protocol or used to
+  fit real images.
 - `BoxWarp` is slower than scaling and squaring unless compiled, and on a GPU also compiled
   (see "Two and three dimensions"); it has been measured on synthetic images only, and
   `compiled=True` only on this machine.
-- `SimplexWarp` is an approximation with a step: no exact inverse, no log-determinant, a map
-  that jumps across the sides of the pieces, and points that leave the domain when the steps
-  are long for the field (see "The same field in fixed steps, compiled"). Its kernels have
-  been timed on the CPU of an Apple laptop only. On an NVIDIA GPU they compiled and passed
-  their tests on 13 December 2026, before the last changes to the tensor operations that
-  prepare the steps, and were not timed. It has not been compared with FG-CPAB on the same
-  fields, and nothing has been fitted with it.
+- `SimplexWarp` is an approximation with a step: no exact inverse, a map that jumps across the
+  sides of the pieces, and points that leave the domain when the steps are long for the field
+  (see "The same field in fixed steps, compiled"). Its `forward_with_log_determinant` now runs
+  with a differentiable crossing term in both `gradient="autograd"` and `gradient="kernel"` (2D
+  and 3D). On a Tesla T4 before the chunked `exp` table, FG-CPAB was faster forward at every size
+  and used 3 to 5x less memory, while diffwarp won backward on coarse meshes and across 2D with
+  midpoint steps; the updated branch (`nd-kernels`) awaits a T4 re-run (`benchmarks/t4_suite.py`).
+  Nothing has been fitted on real data with it yet.
 - Memory per point is high when training with the gradients of autograd (see above).
   `gradient="closed_form"` lowers it and is slower, on the CPU and on an NVIDIA GPU.
   `gradient="kernel"` lowers it to that of the result and is faster, but has to be compiled

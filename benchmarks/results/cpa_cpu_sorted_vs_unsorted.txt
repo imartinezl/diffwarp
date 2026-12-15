@@ -1,0 +1,4 @@
+[32x1000_nc16_unsorted   ] FWD main=0.345 | 47d5e12=0.150 -> ronda2=0.128 ms (1.29x vs 47d5e12 [0.693,1.029], 2.75x vs main) | BWD main=0.451 | 47d5e12=0.214 -> ronda2=0.149 ms (1.39x vs 47d5e12 [0.628,0.850], 3.05x vs main)
+[16x125000_nc50_unsorted ] FWD main=13.119 | 47d5e12=6.452 -> ronda2=2.977 ms (2.17x vs 47d5e12 [0.457,0.473], 4.41x vs main) | BWD main=22.666 | 47d5e12=11.634 -> ronda2=7.865 ms (1.48x vs 47d5e12 [0.663,0.696], 2.87x vs main)
+[64x250000_nc50_unsorted ] FWD main=90.866 | 47d5e12=47.100 -> ronda2=22.917 ms (2.04x vs 47d5e12 [0.481,0.497], 3.96x vs main) | BWD main=181.181 | 47d5e12=97.216 -> ronda2=65.067 ms (1.49x vs 47d5e12 [0.664,0.674], 2.78x vs main)
+[16x125000_nc50_sorted   ] FWD main=6.892 | 47d5e12=0.351 -> ronda2=0.368 ms (0.97x vs 47d5e12 [0.948,1.177], 18.67x vs main) | BWD main=14.702 | 47d5e12=1.480 -> ronda2=1.565 ms (0.99x vs 47d5e12 [0.973,1.060], 9.48x vs main)

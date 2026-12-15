@@ -1,0 +1,29 @@
+Axis 4 Gradient Accuracy | torch 2.15.0, cpu, 4 maps x 4096 points, 50 steps, 8 directions
+FD steps: float64 eps=1e-6 (halving 5e-7); float32 eps=1e-3 (halving 5e-4)
+
+library                        dim  nc   str     eps  med_rel_err  max_rel_err   fd_halving
+--------------------------------------------------------------------------------------------
+diffwarp (exp, float64)         2D   2   0.1 1.0e-06    2.748e-10    1.198e-09    6.610e-10
+diffwarp (exp, float32)         2D   2   0.1 1.0e-03    1.496e-03    7.895e-03    1.199e-03
+diffwarp (midpoint, float64)    2D   2   0.1 1.0e-06    1.560e-10    5.411e-10    3.184e-10
+diffwarp (midpoint, float32)    2D   2   0.1 1.0e-03    1.470e-03    8.009e-03    1.520e-03
+diffwarp (exp, float64)         2D  10   0.1 1.0e-06    1.746e-10    6.546e-10    1.987e-10
+diffwarp (exp, float32)         2D  10   0.1 1.0e-03    1.365e-02    5.926e-02    5.373e-03
+diffwarp (midpoint, float64)    2D  10   0.1 1.0e-06    9.284e-11    4.933e-10    2.616e-10
+diffwarp (midpoint, float32)    2D  10   0.1 1.0e-03    1.203e-02    5.745e-02    1.382e-02
+diffwarp (exp, float64)         2D  30   0.1 1.0e-06    3.986e-10    2.187e-09    7.109e-10
+diffwarp (exp, float32)         2D  30   0.1 1.0e-03    5.081e-01    1.195e+00    2.176e-01
+diffwarp (midpoint, float64)    2D  30   0.1 1.0e-06    1.037e-09    1.618e-09    1.082e-09
+diffwarp (midpoint, float32)    2D  30   0.1 1.0e-03    4.669e-01    7.668e-01    2.628e-01
+diffwarp (exp, float64)         3D   2   0.1 1.0e-06    1.917e-10    3.712e-10    3.236e-10
+diffwarp (exp, float32)         3D   2   0.1 1.0e-03    1.173e-03    5.314e-03    1.011e-03
+diffwarp (midpoint, float64)    3D   2   0.1 1.0e-06    2.143e-10    4.914e-10    5.184e-10
+diffwarp (midpoint, float32)    3D   2   0.1 1.0e-03    1.006e-03    5.205e-03    1.840e-03
+diffwarp (exp, float64)         3D  10   0.1 1.0e-06    1.842e-10    4.876e-10    2.906e-10
+diffwarp (exp, float32)         3D  10   0.1 1.0e-03    1.535e-02    1.069e-01    1.751e-02
+diffwarp (midpoint, float64)    3D  10   0.1 1.0e-06    2.002e-10    5.030e-10    5.392e-10
+diffwarp (midpoint, float32)    3D  10   0.1 1.0e-03    1.515e-02    1.223e-01    1.628e-02
+diffwarp (exp, float64)         3D  20   0.1 1.0e-06    2.180e-10    8.630e-10    2.857e-10
+diffwarp (exp, float32)         3D  20   0.1 1.0e-03    9.321e-02    5.391e-01    8.251e-02
+diffwarp (midpoint, float64)    3D  20   0.1 1.0e-06    2.464e-10    4.059e-01    1.196e-09
+diffwarp (midpoint, float32)    3D  20   0.1 1.0e-03    1.136e-01    5.573e-01    8.981e-02
