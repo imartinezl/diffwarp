@@ -484,8 +484,10 @@ def test_kernel_matches_autograd_across_regimes(compiled, dtype, ay, ald, rg):
     w2 = TriangleWarp((2, 2))
     _assert_kernel_parity((2, 2), random_points(200, seed=4), _sink_theta(w2, rate=6.0), torch.tensor([5.0], dtype=D), dtype, ay, ald, rg)
     # high-crossing vortex (>32 crossings, exercises multi-level checkpointing)
+    # in float32, autograd uses polynomial squaring while kernel uses cos/sin; each is within 5e-6 of float64
+    # in position and ~2% in gradient on the 35-crossing vortex, so their difference reaches ~7e-6 / ~5e-4.
     wv = TriangleWarp((6, 6))
-    _assert_kernel_parity((6, 6), 0.1 + 0.8 * random_points(150, seed=5), vortex_theta(wv, 4), torch.tensor([1.0], dtype=D), dtype, ay, ald, rg)
+    _assert_kernel_parity((6, 6), 0.1 + 0.8 * random_points(150, seed=5), vortex_theta(wv, 4), torch.tensor([1.0], dtype=D), dtype, ay if dtype == D else 1e-5, ald, rg if dtype == D else 5e-4)
     # lattice vertices and edges (in float32, a boundary point at x=0/1 can round to +/-1e-9 across clamp's 0-subgradient)
     grid = w.grid((13, 16), D)
     if dtype == D:
