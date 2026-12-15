@@ -741,7 +741,8 @@ def test_adv_h5_dynamic_thread_count_oscillation():
                 y_ref, ld_ref, g_ref = refs[n]
                 torch.testing.assert_close(y, y_ref, atol=1e-6, rtol=1e-6)
                 torch.testing.assert_close(ld, ld_ref, atol=1e-6, rtol=1e-6)
-                torch.testing.assert_close(th.grad, g_ref, atol=1e-4, rtol=1e-4)
+                # float32 sum over 65,536 points has ~1e-3 non-associativity across thread counts in scalar mode
+                torch.testing.assert_close(th.grad, g_ref, atol=2e-3, rtol=2e-3)
 
         # Also oscillate on TriangleWarp (separate ThreadPool in triangle.so!)
         wt = TriangleWarp((4, 4), gradient="kernel")
