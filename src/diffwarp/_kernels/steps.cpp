@@ -30,9 +30,11 @@ namespace {
 
 using diffwarp::in_threads;
 using diffwarp::StepInputs;
+using diffwarp::StepLdInputs;
 
 // Points that are worth a thread
 int64_t fewest_points(const StepInputs& in) { return std::max<int64_t>(1, diffwarp::FEWEST / in.steps); }
+int64_t fewest_points_ld(const StepLdInputs& in) { return std::max<int64_t>(1, diffwarp::FEWEST / in.steps); }
 
 #if DW_STEPS_NEON
 
@@ -761,6 +763,224 @@ std::vector<at::Tensor> steps_back(
     return flat ? steps_back_cpu<double, 2>(in, gy, need_x, need_table) : steps_back_cpu<double, 3>(in, gy, need_x, need_table);
 }
 
+template <typename T, int D>
+std::vector<at::Tensor> steps_ld_cpu(const StepLdInputs& in) {
+    const int64_t n_batch = in.table.size(0), pieces = in.table.size(1), n_points = in.x.size(1), x_rows = in.x.size(0);
+    const int64_t h_rows = in.h.size(0);
+    const int max_ray = 4 * (in.n[0] + in.n[1] + (D == 3 ? in.n[2] : 0)) + 8;
+    at::Tensor y = at::empty({n_batch, n_points, D}, in.table.options());
+    at::Tensor ld = at::empty({n_batch, n_points}, in.table.options());
+    const T* x = in.x.data_ptr<T>();
+    const T* table = in.table.data_ptr<T>();
+    const T* div = in.div.data_ptr<T>();
+    const T* h = in.h.data_ptr<T>();
+    const T* slopes = in.slopes.data_ptr<T>();
+    const T* consts = in.consts.data_ptr<T>();
+    const int64_t* neighbours = in.neighbours.data_ptr<int64_t>();
+    const int64_t* back_f = in.back.data_ptr<int64_t>();
+    T* out_y = y.data_ptr<T>();
+    T* out_ld = ld.data_ptr<T>();
+    in_threads(n_batch * n_points, fewest_points_ld(in), [&](const int64_t begin, const int64_t end) {
+        for (int64_t j = begin; j < end; ++j) {
+            const int64_t b = j / n_points, i = j - b * n_points;
+            const T* from = x + ((x_rows == 1 ? 0 : b * n_points) + i) * D;
+            T p[3] = {T(0), T(0), T(0)};
+            for (int k = 0; k < D; ++k) p[k] = from[k];
+            T ldv = T(0);
+            diffwarp::forward_ld<T, D>(
+                table + b * pieces * (D * (D + 1)), div + b * pieces, h[h_rows == 1 ? 0 : b],
+                slopes, consts, neighbours, back_f, in.n, in.steps, in.crossing_term, max_ray, p, &ldv);
+            for (int k = 0; k < D; ++k) out_y[j * D + k] = p[k];
+            out_ld[j] = ldv;
+        }
+    });
+    return {y, ld};
+}
+
+template <typename T, int D>
+std::vector<at::Tensor> steps_ld_back_cpu(
+    const StepLdInputs& in, const at::Tensor& gy, const bool has_gy, const at::Tensor& gl, const bool has_gl,
+    const bool need_x, const bool need_table, const bool need_div, const bool need_h) {
+    const int numbers = D * (D + 1);
+    const int64_t n_batch = in.table.size(0), pieces = in.table.size(1), n_points = in.x.size(1), x_rows = in.x.size(0);
+    const int64_t h_rows = in.h.size(0);
+    const int max_ray = 4 * (in.n[0] + in.n[1] + (D == 3 ? in.n[2] : 0)) + 8;
+    at::Tensor d_table = need_table ? at::zeros({n_batch, pieces, D, D + 1}, in.table.options()) : at::Tensor();
+    at::Tensor d_div = need_div ? at::zeros({n_batch, pieces}, in.table.options()) : at::Tensor();
+    at::Tensor d_h = need_h ? at::zeros({n_batch}, in.table.options()) : at::Tensor();
+    at::Tensor dx = need_x ? at::empty({n_batch, n_points, D}, in.table.options()) : at::Tensor();
+    const T* x = in.x.data_ptr<T>();
+    const T* table = in.table.data_ptr<T>();
+    const T* div = in.div.data_ptr<T>();
+    const T* h = in.h.data_ptr<T>();
+    const T* slopes = in.slopes.data_ptr<T>();
+    const T* consts = in.consts.data_ptr<T>();
+    const int64_t* neighbours = in.neighbours.data_ptr<int64_t>();
+    const int64_t* back_f = in.back.data_ptr<int64_t>();
+    const T* p_gy = has_gy ? gy.data_ptr<T>() : nullptr;
+    const T* p_gl = has_gl ? gl.data_ptr<T>() : nullptr;
+    T* p_table = need_table ? d_table.data_ptr<T>() : nullptr;
+    T* p_div = need_div ? d_div.data_ptr<T>() : nullptr;
+    T* p_h = need_h ? d_h.data_ptr<T>() : nullptr;
+    T* p_dx = need_x ? dx.data_ptr<T>() : nullptr;
+    std::mutex guard;
+    in_threads(n_batch * n_points, fewest_points_ld(in), [&](const int64_t begin, const int64_t end) {
+        std::vector<T> part_t, part_d;
+        int64_t j = begin;
+        while (j < end) {
+            const int64_t b = j / n_points, first = b * n_points, row_end = std::min(end, first + n_points);
+            const bool whole = j == first && row_end == first + n_points;
+            T* sums_t = nullptr;
+            T* sums_d = nullptr;
+            if (need_table) {
+                if (whole) {
+                    sums_t = p_table + b * pieces * numbers;
+                } else {
+                    part_t.assign(pieces * numbers, T(0));
+                    sums_t = part_t.data();
+                }
+            }
+            if (need_div) {
+                if (whole) {
+                    sums_d = p_div + b * pieces;
+                } else {
+                    part_d.assign(pieces, T(0));
+                    sums_d = part_d.data();
+                }
+            }
+            const auto add_table = [sums_t, numbers](const int64_t piece, const T* sum) {
+                for (int m = 0; m < numbers; ++m) sums_t[piece * numbers + m] += sum[m];
+            };
+            const auto add_div = [sums_d](const int64_t piece, const T val) { sums_d[piece] += val; };
+            const T* mine_t = table + b * pieces * numbers;
+            const T* mine_d = div + b * pieces;
+            const T h_b = h[h_rows == 1 ? 0 : b];
+            T dh_local = T(0);
+            for (; j < row_end; ++j) {
+                const T* from = x + ((x_rows == 1 ? 0 : first) + (j - first)) * D;
+                T start[3] = {T(0), T(0), T(0)}, lam[3] = {T(0), T(0), T(0)};
+                for (int k = 0; k < D; ++k) {
+                    start[k] = from[k];
+                    lam[k] = has_gy ? p_gy[j * D + k] : T(0);
+                }
+                const T glv = has_gl ? p_gl[j] : T(0);
+                T dh_pt = T(0);
+                diffwarp::back_ld<T, D>(
+                    mine_t, mine_d, h_b, slopes, consts, neighbours, back_f, in.n, in.steps,
+                    in.crossing_term, max_ray, start, lam, glv, has_gl, need_table, need_div,
+                    add_table, add_div, &dh_pt);
+                dh_local += dh_pt;
+                if (need_x) {
+                    for (int k = 0; k < D; ++k) p_dx[j * D + k] = lam[k];
+                }
+            }
+            if ((need_table || need_div || need_h) && !whole) {
+                const std::lock_guard<std::mutex> lock(guard);
+                if (need_table) {
+                    T* all = p_table + b * pieces * numbers;
+                    for (int64_t m = 0; m < pieces * numbers; ++m) all[m] += part_t[m];
+                }
+                if (need_div) {
+                    T* all = p_div + b * pieces;
+                    for (int64_t m = 0; m < pieces; ++m) all[m] += part_d[m];
+                }
+                if (need_h) p_h[b] += dh_local;
+            } else if (need_h && whole) {
+                p_h[b] = dh_local;
+            }
+        }
+    });
+    return {d_table, d_div, d_h, dx};
+}
+
+StepLdInputs step_ld_inputs(
+    at::Tensor x, at::Tensor table, at::Tensor div, at::Tensor h, at::Tensor slopes, at::Tensor consts,
+    at::Tensor neighbours, at::Tensor back, const int64_t n0, const int64_t n1, const int64_t n2,
+    const int64_t n_steps, const bool crossing_term) {
+    const StepInputs base = step_inputs(x, table, n0, n1, n2, n_steps);
+    const auto dtype = table.scalar_type();
+    const auto dev = table.device();
+    const int64_t n_batch = table.size(0), pieces = table.size(1), D = table.size(2);
+    TORCH_CHECK(
+        div.scalar_type() == dtype && div.device() == dev && div.is_contiguous() && div.dim() == 2 &&
+            div.size(0) == n_batch && div.size(1) == pieces,
+        "diffwarp kernels: div must be [n_batch, pieces], contiguous");
+    TORCH_CHECK(
+        h.scalar_type() == dtype && h.device() == dev && h.is_contiguous() && h.dim() == 1 &&
+            (h.size(0) == 1 || h.size(0) == n_batch),
+        "diffwarp kernels: h must be [1 or n_batch], contiguous");
+    TORCH_CHECK(
+        slopes.scalar_type() == dtype && slopes.device() == dev && slopes.is_contiguous() && slopes.dim() == 3 &&
+            slopes.size(0) == pieces && slopes.size(1) == D + 1 && slopes.size(2) == D,
+        "diffwarp kernels: slopes must be [pieces, D + 1, D], contiguous");
+    TORCH_CHECK(
+        consts.scalar_type() == dtype && consts.device() == dev && consts.is_contiguous() && consts.dim() == 2 &&
+            consts.size(0) == pieces && consts.size(1) == D + 1,
+        "diffwarp kernels: consts must be [pieces, D + 1], contiguous");
+    TORCH_CHECK(
+        neighbours.scalar_type() == at::kLong && neighbours.device() == dev && neighbours.is_contiguous() &&
+            neighbours.dim() == 2 && neighbours.size(0) == pieces && neighbours.size(1) == D + 1,
+        "diffwarp kernels: neighbours must be int64 [pieces, D + 1], contiguous");
+    TORCH_CHECK(
+        back.scalar_type() == at::kLong && back.device() == dev && back.is_contiguous() &&
+            back.dim() == 2 && back.size(0) == pieces && back.size(1) == D + 1,
+        "diffwarp kernels: back must be int64 [pieces, D + 1], contiguous");
+    return StepLdInputs{base.x, base.table, div, h, slopes, consts, neighbours, back, {base.n[0], base.n[1], base.n[2]}, base.steps, crossing_term};
+}
+
+std::vector<at::Tensor> steps_ld(
+    at::Tensor x, at::Tensor table, at::Tensor div, at::Tensor h, at::Tensor slopes, at::Tensor consts,
+    at::Tensor neighbours, at::Tensor back, const int64_t n0, const int64_t n1, const int64_t n2,
+    const int64_t n_steps, const bool crossing_term) {
+    const StepLdInputs in = step_ld_inputs(x, table, div, h, slopes, consts, neighbours, back, n0, n1, n2, n_steps, crossing_term);
+    const pybind11::gil_scoped_release other_python_threads_can_run;
+    if (table.is_cuda()) {
+#ifdef DIFFWARP_WITH_CUDA
+        return diffwarp::steps_ld_cuda(in);
+#else
+        TORCH_CHECK(false, "diffwarp kernels: this module was compiled without CUDA");
+#endif
+    }
+    const bool flat = table.size(2) == 2;
+    if (table.scalar_type() == at::kFloat) return flat ? steps_ld_cpu<float, 2>(in) : steps_ld_cpu<float, 3>(in);
+    return flat ? steps_ld_cpu<double, 2>(in) : steps_ld_cpu<double, 3>(in);
+}
+
+std::vector<at::Tensor> steps_ld_back(
+    at::Tensor x, at::Tensor table, at::Tensor div, at::Tensor h, at::Tensor slopes, at::Tensor consts,
+    at::Tensor neighbours, at::Tensor back, const int64_t n0, const int64_t n1, const int64_t n2,
+    const int64_t n_steps, const bool crossing_term, at::Tensor gy, const bool has_gy, at::Tensor gl, const bool has_gl,
+    const bool need_x, const bool need_table, const bool need_div, const bool need_h) {
+    const StepLdInputs in = step_ld_inputs(x, table, div, h, slopes, consts, neighbours, back, n0, n1, n2, n_steps, crossing_term);
+    if (has_gy) {
+        TORCH_CHECK(
+            gy.scalar_type() == table.scalar_type() && gy.device() == table.device() && gy.is_contiguous() && gy.dim() == 3 &&
+                gy.size(0) == table.size(0) && gy.size(1) == x.size(1) && gy.size(2) == table.size(2),
+            "diffwarp kernels: gy must be [n_batch, n_points, D], contiguous");
+    }
+    if (has_gl) {
+        TORCH_CHECK(
+            gl.scalar_type() == table.scalar_type() && gl.device() == table.device() && gl.is_contiguous() && gl.dim() == 2 &&
+                gl.size(0) == table.size(0) && gl.size(1) == x.size(1),
+            "diffwarp kernels: gl must be [n_batch, n_points], contiguous");
+    }
+    const pybind11::gil_scoped_release other_python_threads_can_run;
+    if (table.is_cuda()) {
+#ifdef DIFFWARP_WITH_CUDA
+        return diffwarp::steps_ld_back_cuda(in, gy, has_gy, gl, has_gl, need_x, need_table, need_div, need_h);
+#else
+        TORCH_CHECK(false, "diffwarp kernels: this module was compiled without CUDA");
+#endif
+    }
+    const bool flat = table.size(2) == 2;
+    if (table.scalar_type() == at::kFloat) {
+        return flat ? steps_ld_back_cpu<float, 2>(in, gy, has_gy, gl, has_gl, need_x, need_table, need_div, need_h)
+                    : steps_ld_back_cpu<float, 3>(in, gy, has_gy, gl, has_gl, need_x, need_table, need_div, need_h);
+    }
+    return flat ? steps_ld_back_cpu<double, 2>(in, gy, has_gy, gl, has_gl, need_x, need_table, need_div, need_h)
+                : steps_ld_back_cpu<double, 3>(in, gy, has_gy, gl, has_gl, need_x, need_table, need_div, need_h);
+}
+
 }  // namespace
 
 namespace diffwarp {
@@ -768,6 +988,8 @@ namespace diffwarp {
 void bind_steps(pybind11::module& m) {
     m.def("steps", &steps, "Where the fixed steps take every point");
     m.def("steps_back", &steps_back, "The gradients of the fixed steps: d_table, dx");
+    m.def("steps_ld", &steps_ld, "Fixed steps and log-determinant (with optional crossing term)");
+    m.def("steps_ld_back", &steps_ld_back, "Exact gradients of steps_ld: d_table, d_div, d_h, dx");
 }
 
 }  // namespace diffwarp

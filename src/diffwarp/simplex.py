@@ -477,6 +477,64 @@ class _StepKernel(torch.autograd.Function):
         return dx if need_x else None, d_table if need_table else None, None, None
 
 
+class _StepLogDetKernel(torch.autograd.Function):
+    """Compiled fixed-step forward + log-determinant (with optional differentiable crossing term)
+    and its O(1)-memory checkpointed reverse-mode adjoint."""
+
+    @staticmethod
+    def forward(x, table, div, h_1d, slopes, consts, neighbours, back, n_cells, n_steps, crossing_term):
+        from . import _kernels
+
+        x_in, table_in = _step_inputs(x, table)
+        y, ld = _kernels.module(table.device, "autograd").steps_ld(
+            x_in, table_in, div.contiguous(), h_1d.contiguous(),
+            slopes.contiguous(), consts.contiguous(), neighbours.contiguous(), back.contiguous(),
+            *_boxes(n_cells), n_steps, bool(crossing_term),
+        )
+        return y, ld
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        x, table, div, h_1d, slopes, consts, neighbours, back, n_cells, n_steps, crossing_term = inputs
+        ctx.save_for_backward(x, table, div, h_1d, slopes, consts, neighbours, back)
+        ctx.set_materialize_grads(False)
+        ctx.options = (n_cells, n_steps, bool(crossing_term))
+
+    @staticmethod
+    @_no_graph("kernel")
+    def backward(ctx, gy, gl):
+        from . import _kernels
+
+        x, table, div, h_1d, slopes, consts, neighbours, back = ctx.saved_tensors
+        n_cells, n_steps, crossing_term = ctx.options
+        need_x, need_table, need_div, need_h = ctx.needs_input_grad[:4]
+        has_gy, has_gl = gy is not None, gl is not None
+        if (not has_gy and not has_gl) or not (need_x or need_table or need_div or need_h):
+            return (None,) * 11
+        tensors = [t for t in (gy, gl, x, table, div, h_1d) if t is not None]
+        if any(torch._C._functorch.is_functorch_wrapped_tensor(a) for a in tensors):
+            raise RuntimeError("gradient='kernel' has no gradients under the transforms of torch.func: use gradient='autograd' there")
+        x_in, table_in = _step_inputs(x, table)
+        empty = table.new_empty(0)
+        d_table, d_div, d_h, dx = _kernels.module(table.device, "autograd").steps_ld_back(
+            x_in, table_in, div.contiguous(), h_1d.contiguous(),
+            slopes.contiguous(), consts.contiguous(), neighbours.contiguous(), back.contiguous(),
+            *_boxes(n_cells), n_steps, crossing_term,
+            gy.contiguous() if has_gy else empty, has_gy,
+            gl.contiguous() if has_gl else empty, has_gl,
+            need_x, need_table, need_div, need_h,
+        )
+        if need_h and d_h.shape != h_1d.shape:
+            d_h = d_h.sum(0, keepdim=True)
+        return (
+            dx if need_x else None,
+            d_table if need_table else None,
+            d_div if need_div else None,
+            d_h if need_h else None,
+            None, None, None, None, None, None, None,
+        )
+
+
 def _crossing_log_det(x, x_next, piece, piece_next, shift, h_pt, div, mesh):
     """Exact integral of the piecewise-constant divergence along each straight step [x, x_next].
 
@@ -574,10 +632,6 @@ def simplex_flow(points, velocities, n_cells, t=1.0, n_steps=50, step="exp", gra
         raise ValueError("step must be 'exp' or 'midpoint', got %r" % (step,))
     if gradient not in ("autograd", "kernel"):
         raise ValueError("gradient must be 'autograd' or 'kernel', got %r" % (gradient,))
-    if gradient == "kernel" and log_determinant:
-        raise ValueError(
-            "simplex_flow(..., log_determinant=True) has no compiled kernel yet: use gradient='autograd'"
-        )
     if gradient == "kernel" and n_steps > MAX_KERNEL_STEPS:
         raise ValueError("gradient='kernel' takes %d steps at most, got %d" % (MAX_KERNEL_STEPS, n_steps))
     mesh = simplex_mesh(n_cells, velocities.dtype, velocities.device)
@@ -585,6 +639,16 @@ def simplex_flow(points, velocities, n_cells, t=1.0, n_steps=50, step="exp", gra
     table = _steps(velocities, mesh, h_vec, step, low_mem=(gradient == "kernel"))
     if gradient == "kernel" and not log_determinant:
         return _StepKernel.apply(points, table, mesh.n_cells, n_steps)
+    if gradient == "kernel" and log_determinant:
+        if n_batch * n_points == 0:
+            return points, points.new_zeros(n_batch, n_points)
+        A, _ = _field(velocities, mesh)
+        div = A.diagonal(dim1=-2, dim2=-1).sum(-1)  # [n_batch, n_pieces]
+        return _StepLogDetKernel.apply(
+            points, table, div, h_vec.reshape(-1),
+            mesh.slopes, mesh.consts, mesh.neighbours, mesh.back,
+            mesh.n_cells, n_steps, crossing_term,
+        )
     rows = table.reshape(-1, d * (d + 1))
     shift = (torch.arange(n_batch, device=points.device) * mesh.cells.shape[0]).repeat_interleave(n_points)
     x = points.reshape(-1, d)

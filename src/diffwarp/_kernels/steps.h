@@ -155,4 +155,250 @@ DW_DEVICE_FN void back(const T* table, const int* n, const int steps, const T* s
     if (sums && piece >= 0) add(piece, sum);
 }
 
+// Machine epsilon matching torch.finfo(dtype).eps
+template <typename T>
+DW_FN T step_eps();
+template <>
+DW_FN float step_eps<float>() { return 1.1920928955078125e-7f; }
+template <>
+DW_FN double step_eps<double>() { return 2.2204460492503131e-16; }
+
+// Exact integral of piecewise-constant divergence along one straight step [xa, xb], matching
+// `_crossing_log_det` in simplex.py.
+template <typename T, int D>
+DW_FN T crossing_ld_step(
+    const T* xa, const T* xb, const int64_t piece, const int64_t piece_next, const T h_b,
+    const T* div, const T* slopes, const T* consts, const int64_t* neighbours, const int64_t* back,
+    const bool crossing_term, const int max_ray) {
+    if (!crossing_term || piece_next == piece) return h_b * div[piece];
+    const int dp1 = D + 1;
+    const T eps = step_eps<T>();
+    int64_t cur_c = piece;
+    int64_t entry_f = -1;
+    T s_cur = T(0);
+    T acc = T(0);
+    for (int iter = 0; iter < max_ray; ++iter) {
+        const T* sl_c = slopes + cur_c * dp1 * D;
+        const T* co_c = consts + cur_c * dp1;
+        const int64_t* nb_c = neighbours + cur_c * dp1;
+        T s_min = T(2);
+        int f_best = 0;
+        for (int f = 0; f < dp1; ++f) {
+            T la = co_c[f], lb = co_c[f];
+            for (int j = 0; j < D; ++j) {
+                la = la + sl_c[f * D + j] * xa[j];
+                lb = lb + sl_c[f * D + j] * xb[j];
+            }
+            const T dl = la - lb;
+            if (nb_c[f] >= 0 && f != entry_f && dl > eps && lb < T(0)) {
+                const T sc = la / dl;
+                if (sc < s_min) {
+                    s_min = sc;
+                    f_best = f;
+                }
+            }
+        }
+        const bool exits = (cur_c != piece_next) && (s_min < T(1));
+        const T s_next = s_min > s_cur ? s_min : s_cur;
+        acc = acc + h_b * (exits ? (s_next - s_cur) : (T(1) - s_cur)) * div[cur_c];
+        if (!exits) return acc;
+        entry_f = back[cur_c * dp1 + f_best];
+        cur_c = nb_c[f_best];
+        s_cur = s_next;
+    }
+    return acc + h_b * (T(1) - s_cur) * div[cur_c];
+}
+
+// Forward pass of fixed steps + log-determinant for one point.
+template <typename T, int D>
+DW_FN void forward_ld(
+    const T* table, const T* div, const T h_b, const T* slopes, const T* consts,
+    const int64_t* neighbours, const int64_t* back, const int* n, const int steps,
+    const bool crossing_term, const int max_ray, T* x, T* ld_out) {
+    T u[3];
+    int64_t piece = locate<T, D>(x, n, u);
+    T ld = T(0);
+    for (int s = 0; s < steps; ++s) {
+        const T xa[3] = {x[0], x[1], x[2]};
+        const T* row = table + piece * (D * (D + 1));
+        T add[3];
+        for (int k = 0; k < D; ++k) {
+            const T* r = row + k * (D + 1);
+            T total = r[0] * u[0];
+            for (int j = 1; j < D; ++j) total = total + r[j] * u[j];
+            add[k] = total + r[D];
+        }
+        for (int k = 0; k < D; ++k) x[k] = x[k] + add[k];
+        const int64_t piece_next = locate<T, D>(x, n, u);
+        ld = ld + crossing_ld_step<T, D>(xa, x, piece, piece_next, h_b, div, slopes, consts, neighbours, back, crossing_term, max_ray);
+        piece = piece_next;
+    }
+    *ld_out = ld;
+}
+
+// Exact reverse-mode adjoint of `crossing_ld_step`: accumulates gradients into g_xa, g_xb,
+// *d_h_acc, and add_div(piece, val) with O(1) registers.
+template <typename T, int D, typename AddDiv>
+DW_DEVICE_FN void crossing_ld_step_adj(
+    const T* xa, const T* xb, const int64_t piece, const int64_t piece_next, const T h_b, const T gl,
+    const T* div, const T* slopes, const T* consts, const int64_t* neighbours, const int64_t* back,
+    const bool crossing_term, const int max_ray, T* g_xa, T* g_xb, T* d_h_acc,
+    const bool need_div, const AddDiv& add_div) {
+    if (!crossing_term || piece_next == piece) {
+        *d_h_acc += gl * div[piece];
+        if (need_div) add_div(piece, gl * h_b);
+        return;
+    }
+    const int dp1 = D + 1;
+    const T eps = step_eps<T>();
+    int64_t cur_c = piece;
+    int64_t entry_f = -1;
+    T s_cur = T(0);
+    // Active unclamped crossing fraction state for exact telescoping adjoint
+    bool has_act = false;
+    T act_s = T(0), act_dl = T(1), act_w = T(0);
+    T act_sl[3] = {T(0), T(0), T(0)};
+
+    auto flush_act = [&]() {
+        if (!has_act) return;
+        const T ca = act_w * (T(1) - act_s) / act_dl;
+        const T cb = act_w * act_s / act_dl;
+        for (int j = 0; j < D; ++j) {
+            g_xa[j] += ca * act_sl[j];
+            g_xb[j] += cb * act_sl[j];
+        }
+        has_act = false;
+    };
+
+    for (int iter = 0; iter < max_ray; ++iter) {
+        const T* sl_c = slopes + cur_c * dp1 * D;
+        const T* co_c = consts + cur_c * dp1;
+        const int64_t* nb_c = neighbours + cur_c * dp1;
+        T s_min = T(2), dl_best = T(1);
+        int f_best = 0;
+        for (int f = 0; f < dp1; ++f) {
+            T la = co_c[f], lb = co_c[f];
+            for (int j = 0; j < D; ++j) {
+                la = la + sl_c[f * D + j] * xa[j];
+                lb = lb + sl_c[f * D + j] * xb[j];
+            }
+            const T dl = la - lb;
+            if (nb_c[f] >= 0 && f != entry_f && dl > eps && lb < T(0)) {
+                const T sc = la / dl;
+                if (sc < s_min) {
+                    s_min = sc;
+                    dl_best = dl;
+                    f_best = f;
+                }
+            }
+        }
+        const bool exits = (cur_c != piece_next) && (s_min < T(1));
+        const T div_c = div[cur_c];
+        if (!exits) {
+            const T ds = T(1) - s_cur;
+            *d_h_acc += gl * ds * div_c;
+            if (need_div) add_div(cur_c, gl * h_b * ds);
+            if (has_act) {
+                act_w -= gl * h_b * div_c;
+                flush_act();
+            }
+            return;
+        }
+        if (s_min > s_cur) {
+            const T ds = s_min - s_cur;
+            *d_h_acc += gl * ds * div_c;
+            if (need_div) add_div(cur_c, gl * h_b * ds);
+            if (has_act) {
+                act_w -= gl * h_b * div_c;
+                flush_act();
+            }
+            has_act = true;
+            act_s = s_min;
+            act_dl = dl_best;
+            act_w = gl * h_b * div_c;
+            for (int j = 0; j < D; ++j) act_sl[j] = sl_c[f_best * D + j];
+            s_cur = s_min;
+        }
+        // If s_min <= s_cur, s_next = s_cur so (s_next - s_cur) == 0: zero contribution from cur_c,
+        // and the previous active crossing stays active with its current weight.
+        entry_f = back[cur_c * dp1 + f_best];
+        cur_c = nb_c[f_best];
+    }
+    const T ds = T(1) - s_cur;
+    *d_h_acc += gl * ds * div[cur_c];
+    if (need_div) add_div(cur_c, gl * h_b * ds);
+    if (has_act) {
+        act_w -= gl * h_b * div[cur_c];
+        flush_act();
+    }
+}
+
+// Checkpointed reverse-mode adjoint of fixed steps + log-determinant for one point.
+template <typename T, int D, typename AddTable, typename AddDiv>
+DW_DEVICE_FN void back_ld(
+    const T* table, const T* div, const T h_b, const T* slopes, const T* consts,
+    const int64_t* neighbours, const int64_t* back_f, const int* n, const int steps,
+    const bool crossing_term, const int max_ray, const T* start, T* lam, const T gl, const bool has_gl,
+    const bool need_table, const bool need_div, const AddTable& add_table, const AddDiv& add_div, T* d_h_out) {
+    const int numbers = D * (D + 1);
+    const int stretch = stretch_of(steps);
+    const int stretches = (steps + stretch - 1) / stretch;
+    T kept[STEP_STRETCH][3];
+    T x[3] = {T(0), T(0), T(0)};
+    for (int k = 0; k < D; ++k) x[k] = start[k];
+    for (int g = 0; g < stretches; ++g) {
+        for (int k = 0; k < D; ++k) kept[g][k] = x[k];
+        if (g + 1 < stretches) {
+            for (int i = 0; i < stretch; ++i) step<T, D>(table, n, x);
+        }
+    }
+    T path[STEP_STRETCH + 1][3];
+    T sum[12];
+    int64_t piece_acc = -1;
+    T d_h_acc = T(0);
+    for (int g = stretches - 1; g >= 0; --g) {
+        const int count = g + 1 < stretches ? stretch : steps - g * stretch;
+        for (int k = 0; k < D; ++k) x[k] = kept[g][k];
+        for (int i = 0; i < count; ++i) {
+            for (int k = 0; k < 3; ++k) path[i][k] = x[k];
+            step<T, D>(table, n, x);
+        }
+        for (int k = 0; k < 3; ++k) path[count][k] = x[k];
+        for (int i = count - 1; i >= 0; --i) {
+            T u[3], u_next[3];
+            const int64_t here = locate<T, D>(path[i], n, u);
+            const T* row = table + here * numbers;
+            T g_xa[3] = {T(0), T(0), T(0)};
+            if (has_gl) {
+                const int64_t next_c = locate<T, D>(path[i + 1], n, u_next);
+                T g_xb[3] = {T(0), T(0), T(0)};
+                crossing_ld_step_adj<T, D>(
+                    path[i], path[i + 1], here, next_c, h_b, gl, div, slopes, consts, neighbours, back_f,
+                    crossing_term, max_ray, g_xa, g_xb, &d_h_acc, need_div, add_div);
+                for (int j = 0; j < D; ++j) lam[j] += g_xb[j];
+            }
+            if (need_table) {
+                if (here != piece_acc) {
+                    if (piece_acc >= 0) add_table(piece_acc, sum);
+                    for (int m = 0; m < numbers; ++m) sum[m] = T(0);
+                    piece_acc = here;
+                }
+                for (int k = 0; k < D; ++k) {
+                    for (int j = 0; j < D; ++j) sum[k * (D + 1) + j] += lam[k] * u[j];
+                    sum[k * (D + 1) + D] += lam[k];
+                }
+            }
+            T more[3];
+            for (int j = 0; j < D; ++j) {
+                T total = lam[0] * row[j];
+                for (int k = 1; k < D; ++k) total += lam[k] * row[k * (D + 1) + j];
+                more[j] = T(n[j]) * total;
+            }
+            for (int j = 0; j < D; ++j) lam[j] += more[j] + g_xa[j];
+        }
+    }
+    if (need_table && piece_acc >= 0) add_table(piece_acc, sum);
+    *d_h_out = d_h_acc;
+}
+
 }  // namespace diffwarp

@@ -67,9 +67,21 @@ struct StepInputs {
     int steps;
 };
 
+// Same as StepInputs, plus per-piece divergence and mesh ray-walking tables for log_determinant
+struct StepLdInputs {
+    at::Tensor x, table, div, h, slopes, consts, neighbours, back;
+    int n[3];
+    int steps;
+    bool crossing_term;
+};
+
 // Defined in steps.cu
 at::Tensor steps_cuda(const StepInputs& in);
 std::vector<at::Tensor> steps_back_cuda(const StepInputs& in, const at::Tensor& gy, bool need_x, bool need_table);
+std::vector<at::Tensor> steps_ld_cuda(const StepLdInputs& in);
+std::vector<at::Tensor> steps_ld_back_cuda(
+    const StepLdInputs& in, const at::Tensor& gy, bool has_gy, const at::Tensor& gl, bool has_gl,
+    bool need_x, bool need_table, bool need_div, bool need_h);
 
 // The exact flow on triangles of `triangle_flow`: points [1 or n_batch, n_points, 2],
 // affine table [n_batch, n_tri, 6], fixed points lam_star [n_batch, n_tri, 3],

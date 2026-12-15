@@ -848,25 +848,32 @@ def test_simplex_mesh_mps_pointer_sharing_and_isolation_from_cpu():
 
 @pytest.mark.parametrize("crossing_term", [False, True])
 @pytest.mark.parametrize("step", ["exp", "midpoint"])
-def test_3d_simplex_kernel_log_det_always_raises(crossing_term, step):
+def test_3d_simplex_kernel_log_det_matches_autograd(crossing_term, step):
     """3D SimplexWarp((2, 2, 2), gradient='kernel') with crossing_term=False and True on BOTH
-    forward_with_log_determinant and inverse_with_log_determinant MUST raise ValueError."""
-    w = SimplexWarp((2, 2, 2), n_steps=4, step=step, gradient="kernel")
-    pts = w.grid((3, 3, 3), dtype=torch.float32)
-    theta = torch.zeros(1, w.n_params, dtype=torch.float32, requires_grad=True)
+    forward_with_log_determinant and inverse_with_log_determinant matches gradient='autograd'."""
+    wa = SimplexWarp((2, 2, 2), n_steps=4, step=step, gradient="autograd")
+    wk = SimplexWarp((2, 2, 2), n_steps=4, step=step, gradient="kernel")
+    pts = wa.grid((3, 3, 3), dtype=torch.float32)
+    torch.manual_seed(0)
+    theta = 0.1 * torch.randn(1, wa.n_params, dtype=torch.float32)
 
-    with pytest.raises(ValueError, match="autograd"):
-        w.forward_with_log_determinant(pts, theta, crossing_term=crossing_term)
+    ya, lda = wa.forward_with_log_determinant(pts, theta, crossing_term=crossing_term)
+    yk, ldk = wk.forward_with_log_determinant(pts, theta, crossing_term=crossing_term)
+    torch.testing.assert_close(yk, ya, rtol=0, atol=2e-6)
+    torch.testing.assert_close(ldk, lda, rtol=1e-4, atol=5e-5)
 
-    with pytest.raises(ValueError, match="autograd"):
-        w.inverse_with_log_determinant(pts, theta, crossing_term=crossing_term)
+    ya_i, lda_i = wa.inverse_with_log_determinant(pts, theta, crossing_term=crossing_term)
+    yk_i, ldk_i = wk.inverse_with_log_determinant(pts, theta, crossing_term=crossing_term)
+    torch.testing.assert_close(yk_i, ya_i, rtol=0, atol=2e-6)
+    torch.testing.assert_close(ldk_i, lda_i, rtol=1e-4, atol=5e-5)
 
-    vel = w.velocities(theta)
-    with pytest.raises(ValueError, match="autograd"):
-        simplex.simplex_flow(
-            pts[None], vel, (2, 2, 2), n_steps=4, step=step,
-            gradient="kernel", log_determinant=True, crossing_term=crossing_term,
-        )
+    vel = wa.velocities(theta)
+    yf, ldf = simplex.simplex_flow(
+        pts[None], vel, (2, 2, 2), n_steps=4, step=step,
+        gradient="kernel", log_determinant=True, crossing_term=crossing_term,
+    )
+    torch.testing.assert_close(yf, ya, rtol=0, atol=2e-6)
+    torch.testing.assert_close(ldf, lda, rtol=1e-4, atol=5e-5)
 
 
 # ================================================================================================
