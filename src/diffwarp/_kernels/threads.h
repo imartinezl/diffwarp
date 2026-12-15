@@ -8,11 +8,17 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <mutex>
 #include <thread>
 #include <vector>
+
+#if !defined(_WIN32)
+#include <pthread.h>
+#include <unistd.h>
+#endif
 
 namespace diffwarp {
 
@@ -30,18 +36,36 @@ inline void cpu_pause() {
 #endif
 }
 
+inline int64_t current_pid() {
+#if !defined(_WIN32)
+    return static_cast<int64_t>(::getpid());
+#else
+    return 0;
+#endif
+}
+
 // Persistent spin+condvar thread pool with < 1 us wakeup latency when hot and zero idle CPU burn.
-// Resizes automatically if at::get_num_threads() grows; uses only `active_threads` workers per call.
+// Fork-safe on POSIX via pthread_atfork + PID verification: a forked child never waits on
+// non-existent parent worker threads and lazily constructs its own fresh pool on first use.
 class ThreadPool {
 public:
     using TaskFn = void (*)(void* ctx, int tid, int n_threads, int64_t begin, int64_t end);
 
     static ThreadPool& instance() {
-        static ThreadPool pool;
-        return pool;
+        const int64_t pid = current_pid();
+        ThreadPool* p = g_pool_.load(std::memory_order_acquire);
+        if (p != nullptr && p->owner_pid_ == pid) return *p;
+        return create_for_current_process(pid);
     }
 
     ~ThreadPool() {
+        if (owner_pid_ != current_pid()) {
+            // Never join or destroy threads inherited from a parent across fork().
+            for (auto& w : workers_) {
+                if (w.joinable()) w.detach();
+            }
+            return;
+        }
         {
             std::lock_guard<std::mutex> lk(mu_);
             stop_.store(true, std::memory_order_release);
@@ -109,8 +133,7 @@ public:
             if (!failure_) failure_ = std::current_exception();
         }
 
-        // Spin-wait for ALL workers to observe this epoch (prevents stale workers from seeing
-        // the next call's task_ctx_/active_threads_ before the next epoch increment!)
+        // Wait for ALL workers to observe this epoch
         const int expected = (int)workers_.size();
         while (done_.load(std::memory_order_acquire) < expected) {
             cpu_pause();
@@ -120,7 +143,72 @@ public:
     }
 
 private:
-    ThreadPool() = default;
+    explicit ThreadPool(const int64_t pid) : owner_pid_(pid) {}
+
+    static void shutdown_at_exit() {
+        ThreadPool* p = g_pool_.exchange(nullptr, std::memory_order_acq_rel);
+        if (p != nullptr && p->owner_pid_ == current_pid()) {
+            delete p;
+        }
+    }
+
+#if !defined(_WIN32)
+    static void atfork_prepare() {
+        pthread_mutex_lock(&g_init_mu_);
+        ThreadPool* p = g_pool_.load(std::memory_order_acquire);
+        if (p != nullptr && p->owner_pid_ == current_pid()) {
+            p->dispatch_mu_.lock();
+            g_atfork_locked_pool_ = p;
+        } else {
+            g_atfork_locked_pool_ = nullptr;
+        }
+    }
+
+    static void atfork_parent() {
+        if (g_atfork_locked_pool_ != nullptr) {
+            g_atfork_locked_pool_->dispatch_mu_.unlock();
+            g_atfork_locked_pool_ = nullptr;
+        }
+        pthread_mutex_unlock(&g_init_mu_);
+    }
+
+    static void atfork_child() {
+        // Drop the parent's pool pointer without touching dead parent threads or mutexes.
+        g_pool_.store(nullptr, std::memory_order_release);
+        g_atfork_locked_pool_ = nullptr;
+        pthread_mutex_init(&g_init_mu_, nullptr);
+    }
+#endif
+
+    static ThreadPool& create_for_current_process(const int64_t pid) {
+#if !defined(_WIN32)
+        static std::once_flag hooks_once;
+        std::call_once(hooks_once, []() {
+            pthread_atfork(&ThreadPool::atfork_prepare, &ThreadPool::atfork_parent, &ThreadPool::atfork_child);
+            std::atexit(&ThreadPool::shutdown_at_exit);
+        });
+        pthread_mutex_lock(&g_init_mu_);
+        ThreadPool* p = g_pool_.load(std::memory_order_acquire);
+        if (p == nullptr || p->owner_pid_ != pid) {
+            // If pid changed via raw syscall bypassing atfork, abandon old parent pool safely.
+            p = new ThreadPool(pid);
+            g_pool_.store(p, std::memory_order_release);
+        }
+        pthread_mutex_unlock(&g_init_mu_);
+        return *p;
+#else
+        static std::mutex init_mu;
+        static std::once_flag exit_once;
+        std::call_once(exit_once, []() { std::atexit(&ThreadPool::shutdown_at_exit); });
+        std::lock_guard<std::mutex> lk(init_mu);
+        ThreadPool* p = g_pool_.load(std::memory_order_acquire);
+        if (p == nullptr) {
+            p = new ThreadPool(pid);
+            g_pool_.store(p, std::memory_order_release);
+        }
+        return *p;
+#endif
+    }
 
     void ensure_workers(const int needed) {
         if (needed <= (int)workers_.size()) return;
@@ -138,7 +226,6 @@ private:
     void worker_loop(const int tid, uint64_t my_epoch) {
         constexpr int SPIN_ITERS = 250000;  // ~250 us hot spin for back-to-back fwd/bwd, then sleep
         while (true) {
-            // Fast spin phase for back-to-back calls
             uint64_t ep = epoch_.load(std::memory_order_acquire);
             if (ep == my_epoch) {
                 int spins = 0;
@@ -173,6 +260,13 @@ private:
         }
     }
 
+    inline static std::atomic<ThreadPool*> g_pool_{nullptr};
+#if !defined(_WIN32)
+    inline static pthread_mutex_t g_init_mu_ = PTHREAD_MUTEX_INITIALIZER;
+    inline static ThreadPool* g_atfork_locked_pool_ = nullptr;
+#endif
+
+    int64_t owner_pid_ = 0;
     std::mutex dispatch_mu_;
     std::mutex mu_;
     std::mutex err_mu_;
