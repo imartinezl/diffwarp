@@ -64,6 +64,28 @@ __all__ = ["SimplexWarp", "simplex_flow", "simplex_mesh", "simplex_velocity"]
 MAX_KERNEL_STEPS = 256  # of the compiled kernels: STEP_LIMIT in _kernels/steps.h
 _MAX_HALVINGS = 64  # of `_exp_minus_one`: beyond a row sum of 2^63 the result is not a number anyway
 _MESHES = {}
+_NEIGHBOURS = {}  # (n_cells, device) -> (neighbours, back), computed lazily on first access
+
+
+class _SimplexMesh:
+    """Mesh data returned by `simplex_mesh`, computing face adjacency lazily when first needed."""
+
+    def __init__(self, n_cells, vertices, cells, slopes, consts, at_corner, sides):
+        self.n_cells = n_cells
+        self.vertices = vertices
+        self.cells = cells
+        self.slopes = slopes
+        self.consts = consts
+        self.at_corner = at_corner
+        self.sides = sides
+
+    @property
+    def neighbours(self):
+        return _simplex_neighbours(self.n_cells, self.cells)[0]
+
+    @property
+    def back(self):
+        return _simplex_neighbours(self.n_cells, self.cells)[1]
 
 
 def _tetrahedra(n_cells):
@@ -92,22 +114,48 @@ def _tetrahedra(n_cells):
 def _build_neighbours(cells):
     """(neighbours [n_pieces, d + 1], back [n_pieces, d + 1]) of the mesh: across face f
     (opposite vertex f) lies `neighbours[c, f]` (-1 on the boundary), whose face `back[c, f]`
-    is the same face."""
+    is the same face. Vectorized via stable lexicographic sort (zero Python loops, no int64 overflow)."""
     n_pieces, dp1 = cells.shape
-    nbrs = torch.full((n_pieces, dp1), -1, dtype=torch.long)
-    back = torch.full((n_pieces, dp1), -1, dtype=torch.long)
-    face_map = {}
-    for c, verts in enumerate(cells.tolist()):
-        for f in range(dp1):
-            key = tuple(sorted(verts[k] for k in range(dp1) if k != f))
-            other = face_map.get(key)
-            if other is None:
-                face_map[key] = (c, f)
+    c_cpu = cells.detach().cpu()
+    # Extract the d vertices of each face f (opposite vertex f) and sort each face's vertices
+    faces = torch.stack([torch.cat([c_cpu[:, :f], c_cpu[:, f + 1 :]], dim=1) for f in range(dp1)], dim=1)  # [n_pieces, dp1, d]
+    faces = faces.sort(dim=-1).values.reshape(-1, dp1 - 1)  # [n_pieces * dp1, d]
+    order = torch.arange(faces.shape[0], dtype=torch.long)
+    for col in range(dp1 - 2, -1, -1):
+        sub = faces[order, col].argsort(stable=True)
+        order = order[sub]
+    sorted_faces = faces[order]
+    same = (sorted_faces[1:] == sorted_faces[:-1]).all(dim=-1)
+    idx_a = order[:-1][same]
+    idx_b = order[1:][same]
+    nbrs = torch.full((n_pieces * dp1,), -1, dtype=torch.long)
+    back = torch.full((n_pieces * dp1,), -1, dtype=torch.long)
+    nbrs[idx_a] = idx_b // dp1
+    nbrs[idx_b] = idx_a // dp1
+    back[idx_a] = idx_b % dp1
+    back[idx_b] = idx_a % dp1
+    return nbrs.reshape(n_pieces, dp1), back.reshape(n_pieces, dp1)
+
+
+def _simplex_neighbours(n_cells, cells):
+    """Cached (neighbours, back) keyed by (n_cells, device), independent of dtype."""
+    dev = cells.device
+    key = (n_cells, dev)
+    if key not in _NEIGHBOURS:
+        cpu_key = (n_cells, torch.device("cpu"))
+        if cpu_key not in _NEIGHBOURS:
+            if len(n_cells) == 2:
+                flat = triangle_mesh(n_cells, torch.float64)
+                nbrs = flat.neighbours
+                back = torch.tensor([1, 0, 2], dtype=torch.long).expand_as(nbrs).clone()
+                back = torch.where(nbrs >= 0, back, -1)
+                _NEIGHBOURS[cpu_key] = (nbrs, back)
             else:
-                oc, of = other
-                nbrs[c, f], nbrs[oc, of] = oc, c
-                back[c, f], back[oc, of] = of, f
-    return nbrs, back
+                _NEIGHBOURS[cpu_key] = _build_neighbours(cells)
+        if dev.type != "cpu":
+            n_cpu, b_cpu = _NEIGHBOURS[cpu_key]
+            _NEIGHBOURS[key] = (n_cpu.to(dev), b_cpu.to(dev))
+    return _NEIGHBOURS[key]
 
 
 def simplex_mesh(n_cells, dtype=torch.float64, device=None):
@@ -137,13 +185,9 @@ def simplex_mesh(n_cells, dtype=torch.float64, device=None):
             flat = triangle_mesh(n_cells, torch.float64)
             vertices, cells = flat.vertices, flat.triangles
             boxes = torch.stack(torch.meshgrid(torch.arange(n_cells[0]), torch.arange(n_cells[1]), indexing="ij"), -1).reshape(-1, 2)
-            neighbours = flat.neighbours
-            back = torch.tensor([1, 0, 2], dtype=torch.long).expand_as(neighbours).clone()
-            back = torch.where(neighbours >= 0, back, -1)
         else:
             vertices, cells = _tetrahedra(n_cells)
             boxes = torch.stack(torch.meshgrid(*(torch.arange(n) for n in n_cells), indexing="ij"), -1).reshape(-1, 3)
-            neighbours, back = _build_neighbours(cells)
         per_box = cells.shape[0] // boxes.shape[0]
         corner = (boxes.double() / torch.tensor(n_cells, dtype=torch.float64)).repeat_interleave(per_box, 0)
         system = torch.cat([vertices[cells], torch.ones(len(cells), d + 1, 1, dtype=torch.float64)], -1)
@@ -151,15 +195,13 @@ def simplex_mesh(n_cells, dtype=torch.float64, device=None):
         slopes = inverse[:, :, :d]
         consts = inverse[:, :, d]
         at_corner = (slopes @ corner[:, :, None])[:, :, 0] + consts
-        _MESHES[key] = types.SimpleNamespace(
+        _MESHES[key] = _SimplexMesh(
             n_cells=n_cells,
             vertices=vertices.to(dtype=dtype, device=device),
             cells=cells.to(device),
             slopes=slopes.to(dtype=dtype, device=device),
             consts=consts.to(dtype=dtype, device=device),
             at_corner=at_corner.to(dtype=dtype, device=device),
-            neighbours=neighbours.to(device),
-            back=back.to(device),
             sides=torch.tensor([1.0 / n for n in n_cells], dtype=dtype, device=device),
         )
     return _MESHES[key]
