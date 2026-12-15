@@ -672,7 +672,7 @@ std::vector<at::Tensor> steps_back_cpu(const StepInputs& in, const at::Tensor& g
                     sums = part.data();
                 }
             }
-            const auto add = [sums, numbers](const int64_t piece, const T* sum) {
+            const auto add = [sums](const int64_t piece, const T* sum) {
                 for (int m = 0; m < numbers; ++m) sums[piece * numbers + m] += sum[m];
             };
             const T* mine = table + b * pieces * numbers;
@@ -848,7 +848,7 @@ std::vector<at::Tensor> steps_ld_back_cpu(
                     sums_d = part_d.data();
                 }
             }
-            const auto add_table = [sums_t, numbers](const int64_t piece, const T* sum) {
+            const auto add_table = [sums_t](const int64_t piece, const T* sum) {
                 for (int m = 0; m < numbers; ++m) sums_t[piece * numbers + m] += sum[m];
             };
             const auto add_div = [sums_d](const int64_t piece, const T val) { sums_d[piece] += val; };
