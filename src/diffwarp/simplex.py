@@ -35,7 +35,7 @@ the other side. The gradients are those on each side of a jump and have no term 
 
 There is no logarithm of the determinant here. Summed over the steps it converges to that of
 the flow, but its gradient does not: it misses what the crossings of the pieces give
-(`analisis/extension_2d_3d.md` of the project has the measurement). `BoxWarp` and
+(`analysis/extension_2d_3d.md` of the project has the measurement). `BoxWarp` and
 `TriangleWarp` have an exact one.
 
 A step can leave a point outside the square or the cube; it then moves with the map of the

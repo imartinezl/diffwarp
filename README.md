@@ -775,7 +775,7 @@ sums over the points are added in no fixed order, so that two runs agree to roun
 ## The measurement of FG-CPAB, on the CPU
 
 ```bash
-python benchmarks/fgcpab_protocol.py cpu --compile --difw ../difw --libcpab ../terceros/libcpab
+python benchmarks/fgcpab_protocol.py cpu --compile --difw ../difw --libcpab ../third_party/libcpab
 ```
 
 The 1D measurement of the FG-CPAB paper (arXiv 2610.34766, appendix A: 16 maps of 125,000
