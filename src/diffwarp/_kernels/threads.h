@@ -1,11 +1,15 @@
-// How the C++ kernels share their work among threads.
+// How the C++ kernels share their work among threads: persistent spin+condvar thread pool.
 #pragma once
 
 #include <ATen/ATen.h>
 #include <ATen/Parallel.h>
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
 #include <exception>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -14,37 +18,194 @@ namespace diffwarp {
 
 const int64_t FEWEST = 4096;  // points, or cells, that are worth a thread
 
-// work(begin, end) over [0, n) in consecutive stretches, one per thread, each of `fewest` at
-// least. The parallel_for of PyTorch is not used: where PyTorch is built with OpenMP, as its
-// packages for Linux and macOS are, it runs in one thread in an extension that is not compiled
-// with OpenMP itself.
+namespace detail {
+
+inline void cpu_pause() {
+#if defined(__aarch64__) || defined(__ARM_NEON)
+    __asm__ __volatile__("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(_M_X64)
+    __asm__ __volatile__("pause" ::: "memory");
+#else
+    std::this_thread::yield();
+#endif
+}
+
+// Persistent spin+condvar thread pool with < 1 us wakeup latency when hot and zero idle CPU burn.
+// Resizes automatically if at::get_num_threads() grows; uses only `active_threads` workers per call.
+class ThreadPool {
+public:
+    using TaskFn = void (*)(void* ctx, int tid, int n_threads, int64_t begin, int64_t end);
+
+    static ThreadPool& instance() {
+        static ThreadPool pool;
+        return pool;
+    }
+
+    ~ThreadPool() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stop_.store(true, std::memory_order_release);
+            epoch_.fetch_add(1, std::memory_order_seq_cst);
+        }
+        cv_.notify_all();
+        for (auto& w : workers_) {
+            if (w.joinable()) w.join();
+        }
+    }
+
+    template <typename Work>
+    void run(const int64_t n, const int64_t fewest, const Work& work) {
+        const int64_t max_threads = std::max<int64_t>(1, at::get_num_threads());
+        const int64_t threads = std::min<int64_t>(max_threads, fewest > 0 ? n / fewest : max_threads);
+        if (threads <= 1 || at::in_parallel_region()) {
+            work(0, 1, 0, n);
+            return;
+        }
+        // Try-lock prevents deadlock on nested or concurrent calls from another Python thread
+        std::unique_lock<std::mutex> dlk(dispatch_mu_, std::try_to_lock);
+        if (!dlk.owns_lock()) {
+            work(0, 1, 0, n);
+            return;
+        }
+
+        const int n_thr = (int)threads;
+        ensure_workers(n_thr - 1);
+        const int actual_thr = std::min(n_thr, (int)workers_.size() + 1);
+        if (actual_thr <= 1) {
+            work(0, 1, 0, n);
+            return;
+        }
+
+        const int64_t stretch = (n + actual_thr - 1) / actual_thr;
+        struct Adapter {
+            const Work* w;
+            static void invoke(void* p, int tid, int nt, int64_t b, int64_t e) {
+                (*static_cast<const Adapter*>(p)->w)(tid, nt, b, e);
+            }
+        } adapter{&work};
+
+        task_fn_ = &Adapter::invoke;
+        task_ctx_ = &adapter;
+        total_n_ = n;
+        stretch_ = stretch;
+        active_threads_ = actual_thr;
+        failure_ = nullptr;
+        done_.store(0, std::memory_order_relaxed);
+
+        // Publish work and wake workers (Dekker seq_cst pair prevents lost wakeups)
+        epoch_.fetch_add(1, std::memory_order_seq_cst);
+        if (sleeping_.load(std::memory_order_seq_cst) > 0) {
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+            }
+            cv_.notify_all();
+        }
+
+        // Calling thread executes tid = 0
+        try {
+            work(0, actual_thr, 0, std::min(n, stretch));
+        } catch (...) {
+            std::lock_guard<std::mutex> lk(err_mu_);
+            if (!failure_) failure_ = std::current_exception();
+        }
+
+        // Spin-wait for ALL workers to observe this epoch (prevents stale workers from seeing
+        // the next call's task_ctx_/active_threads_ before the next epoch increment!)
+        const int expected = (int)workers_.size();
+        while (done_.load(std::memory_order_acquire) < expected) {
+            cpu_pause();
+        }
+
+        if (failure_) std::rethrow_exception(failure_);
+    }
+
+private:
+    ThreadPool() = default;
+
+    void ensure_workers(const int needed) {
+        if (needed <= (int)workers_.size()) return;
+        const uint64_t cur_epoch = epoch_.load(std::memory_order_relaxed);
+        try {
+            while ((int)workers_.size() < needed) {
+                const int tid = (int)workers_.size() + 1;
+                workers_.emplace_back(&ThreadPool::worker_loop, this, tid, cur_epoch);
+            }
+        } catch (...) {
+            // If OS refuses more threads, proceed with what we have
+        }
+    }
+
+    void worker_loop(const int tid, uint64_t my_epoch) {
+        constexpr int SPIN_ITERS = 250000;  // ~250 us hot spin for back-to-back fwd/bwd, then sleep
+        while (true) {
+            // Fast spin phase for back-to-back calls
+            uint64_t ep = epoch_.load(std::memory_order_acquire);
+            if (ep == my_epoch) {
+                int spins = 0;
+                while ((ep = epoch_.load(std::memory_order_acquire)) == my_epoch && spins < SPIN_ITERS) {
+                    cpu_pause();
+                    ++spins;
+                }
+            }
+            if (ep == my_epoch) {
+                std::unique_lock<std::mutex> lk(mu_);
+                sleeping_.fetch_add(1, std::memory_order_seq_cst);
+                cv_.wait(lk, [&]() {
+                    return epoch_.load(std::memory_order_seq_cst) != my_epoch || stop_.load(std::memory_order_acquire);
+                });
+                sleeping_.fetch_sub(1, std::memory_order_relaxed);
+                ep = epoch_.load(std::memory_order_acquire);
+            }
+            if (stop_.load(std::memory_order_acquire)) return;
+            my_epoch = ep;
+
+            if (tid < active_threads_) {
+                const int64_t b = std::min(total_n_, (int64_t)tid * stretch_);
+                const int64_t e = std::min(total_n_, (int64_t)(tid + 1) * stretch_);
+                try {
+                    task_fn_(task_ctx_, tid, active_threads_, b, e);
+                } catch (...) {
+                    std::lock_guard<std::mutex> lk(err_mu_);
+                    if (!failure_) failure_ = std::current_exception();
+                }
+            }
+            done_.fetch_add(1, std::memory_order_release);
+        }
+    }
+
+    std::mutex dispatch_mu_;
+    std::mutex mu_;
+    std::mutex err_mu_;
+    std::condition_variable cv_;
+    std::vector<std::thread> workers_;
+
+    alignas(64) std::atomic<uint64_t> epoch_{0};
+    alignas(64) std::atomic<int> done_{0};
+    alignas(64) std::atomic<int> sleeping_{0};
+    std::atomic<bool> stop_{false};
+
+    TaskFn task_fn_ = nullptr;
+    void* task_ctx_ = nullptr;
+    int64_t total_n_ = 0;
+    int64_t stretch_ = 0;
+    int active_threads_ = 1;
+    std::exception_ptr failure_;
+};
+
+}  // namespace detail
+
+// work(tid, n_threads, begin, end) over [0, n) in consecutive stretches
+template <typename Work>
+void in_threads_id(const int64_t n, const int64_t fewest, const Work& work) {
+    detail::ThreadPool::instance().run(n, fewest, work);
+}
+
+// work(begin, end) over [0, n) in consecutive stretches, one per thread, each of `fewest` at least.
 template <typename Work>
 void in_threads(const int64_t n, const int64_t fewest, const Work& work) {
-    const int64_t threads = std::min<int64_t>(at::get_num_threads(), n / fewest);
-    if (threads <= 1 || at::in_parallel_region()) {
-        work(0, n);
-        return;
-    }
-    const int64_t stretch = (n + threads - 1) / threads;
-    std::exception_ptr failure;
-    std::mutex guard;
-    const auto run = [&](const int64_t k) {
-        try {
-            work(std::min(n, k * stretch), std::min(n, (k + 1) * stretch));
-        } catch (...) {
-            const std::lock_guard<std::mutex> lock(guard);
-            if (!failure) failure = std::current_exception();
-        }
-    };
-    std::vector<std::thread> others;
-    try {
-        for (int64_t k = 1; k < threads; ++k) others.emplace_back(run, k);
-    } catch (...) {  // no more threads to be had: this one does what is left
-        for (int64_t k = (int64_t)others.size() + 1; k < threads; ++k) run(k);
-    }
-    run(0);
-    for (auto& other : others) other.join();
-    if (failure) std::rethrow_exception(failure);
+    detail::ThreadPool::instance().run(n, fewest, [&](int, int, const int64_t b, const int64_t e) {
+        work(b, e);
+    });
 }
 
 }  // namespace diffwarp

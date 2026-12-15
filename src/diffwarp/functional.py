@@ -41,6 +41,8 @@ import types
 
 import torch
 
+from . import _kernels
+
 __all__ = [
     "cpa_flow",
     "cpa_flow_numeric",
@@ -74,6 +76,21 @@ _SERIES = {
 }
 _MAX_EXPONENT = {torch.float32: 80.0, torch.float64: 700.0}  # exp() of these is still finite
 _BLOCK = 1 << 18  # values of every tensor of a block, with gradient="closed_form"
+_EMPTY_CPU = {torch.float32: torch.empty(0, dtype=torch.float32), torch.float64: torch.empty(0, dtype=torch.float64)}
+
+
+_VERTS_CPU_CACHE = {}
+
+
+def _cached_vertices_cpu(xmin, xmax, nc, dtype):
+    key = (xmin, xmax, nc, dtype)
+    v = _VERTS_CPU_CACHE.get(key)
+    if v is None:
+        if len(_VERTS_CPU_CACHE) >= 64:
+            _VERTS_CPU_CACHE.clear()
+        v = torch.linspace(xmin, xmax, nc + 1, dtype=dtype).reshape(1, nc + 1).contiguous()
+        _VERTS_CPU_CACHE[key] = v
+    return v
 
 
 def _series(dtype, which):
@@ -238,6 +255,19 @@ def cpa_flow(
     Returns y [n_batch, n_points], or (y, log_derivative). Differentiable in x, V, t and vertices.
     """
     x = _per_batch(x, V.shape[0])
+    # Fast path for CPU compiled kernel with uniform interval and Python scalar time:
+    # avoids torch.linspace(vertices) and V.new_full((1, 1), abs(t)) tensor allocations.
+    if (
+        gradient == "kernel"
+        and not periodic
+        and method == "clock"
+        and vertices is None
+        and V.device.type == "cpu"
+        and isinstance(t, (int, float))
+    ):
+        V_in = -V if t < 0 else V
+        nc = V.shape[1] - 1
+        return _KernelFlowScalar.apply(x, V_in, float(abs(t)), float(xmin), float(xmax), float((xmax - xmin) / nc), log_derivative, True)
     # The flow of v for a time -t is the flow of -v for a time t
     if isinstance(t, (int, float)):  # its sign is known here, without an operation on the device
         V = -V if t < 0 else V
@@ -606,11 +636,78 @@ class _ClosedFormFlow(torch.autograd.Function):
 def _kernel_inputs(x, V, t, cells, contained):
     """The arguments of the compiled kernels, but the last ones."""
     shared = V.shape[0] > 1 and x.stride(0) == 0  # one row of points for all the batch
+    x_in = x[:1] if shared else x
+    if x_in.dtype != V.dtype:
+        x_in = x_in.to(V.dtype)
+    if not x_in.is_contiguous():
+        x_in = x_in.contiguous()
+    V_in = V if V.is_contiguous() else V.contiguous()
+    verts_in = cells.verts.reshape(-1, cells.nc + 1)
+    if verts_in.dtype != V.dtype:
+        verts_in = verts_in.to(V.dtype)
+    if not verts_in.is_contiguous():
+        verts_in = verts_in.contiguous()
+    t_in = t.reshape(-1)
+    if not t_in.is_contiguous():
+        t_in = t_in.contiguous()
     return (
-        (x[:1] if shared else x).to(V.dtype).contiguous(), V.contiguous(), cells.verts.reshape(-1, cells.nc + 1).to(V.dtype).contiguous(),
-        t.reshape(-1).contiguous(), cells.uniform, float(cells.xmin) if cells.uniform else 0.0, float(cells.width) if cells.uniform else 0.0,
+        x_in, V_in, verts_in, t_in, cells.uniform,
+        float(cells.xmin) if cells.uniform else 0.0, float(cells.width) if cells.uniform else 0.0,
         contained,
     )  # fmt: skip
+
+
+class _KernelFlowScalar(torch.autograd.Function):
+    """CPU fast path for `_KernelFlow` with uniform cells and Python scalar time `t >= 0`."""
+
+    @staticmethod
+    def forward(x, V, t_scalar, xmin, xmax, width, log_derivative, contained):
+        shared = V.shape[0] > 1 and x.stride(0) == 0
+        x_in = x[:1] if shared else x
+        if x_in.dtype != V.dtype:
+            x_in = x_in.to(V.dtype)
+        if not x_in.is_contiguous():
+            x_in = x_in.contiguous()
+        V_in = V if V.is_contiguous() else V.contiguous()
+        verts = _cached_vertices_cpu(xmin, xmax, V.shape[1] - 1, V.dtype)
+        out = _kernels.module(V.device).flow_scalar(
+            x_in, V_in, verts, t_scalar, True, xmin, width, contained, log_derivative
+        )
+        return tuple(out) if log_derivative else out[0]
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        x, V, t_scalar, xmin, xmax, width, _, contained = inputs
+        ctx.save_for_backward(x, V)
+        ctx.set_materialize_grads(False)
+        ctx.options = (t_scalar, xmin, xmax, width, contained)
+
+    @staticmethod
+    @_no_graph("kernel")
+    def backward(ctx, gy, gl=None):
+        x, V = ctx.saved_tensors
+        t_scalar, xmin, xmax, width, contained = ctx.options
+        need_x, need_V = ctx.needs_input_grad[:2]
+        if gy is None and gl is None:
+            return (None,) * 8
+        if any(a is not None and torch._C._functorch.is_functorch_wrapped_tensor(a) for a in (gy, gl, x, V)):
+            raise RuntimeError("gradient='kernel' has no gradients under the transforms of torch.func: use gradient='closed_form' there")
+        shared = V.shape[0] > 1 and x.stride(0) == 0
+        x_in = x[:1] if shared else x
+        if x_in.dtype != V.dtype:
+            x_in = x_in.to(V.dtype)
+        if not x_in.is_contiguous():
+            x_in = x_in.contiguous()
+        V_in = V if V.is_contiguous() else V.contiguous()
+        verts = _cached_vertices_cpu(xmin, xmax, V.shape[1] - 1, V.dtype)
+        none = _EMPTY_CPU[V.dtype]
+        gy_in = none if gy is None else (gy if gy.is_contiguous() else gy.contiguous())
+        gl_in = none if gl is None else (gl if gl.is_contiguous() else gl.contiguous())
+        dV, _, dx = _kernels.module(V.device).gradients_scalar(
+            x_in, V_in, verts, t_scalar, True, xmin, width, contained,
+            gy_in, gy is not None, gl_in, gl is not None, need_x,
+        )
+        return dx if need_x else None, dV if need_V else None, None, None, None, None, None, None
 
 
 class _KernelFlow(torch.autograd.Function):
