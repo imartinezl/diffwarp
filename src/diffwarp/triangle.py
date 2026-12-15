@@ -664,8 +664,9 @@ def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None, gradie
         # coordinate of the edge, which is zero there, over its slope
         zero = c0.gather(0, across)[0] * (x0 - r0) + c1.gather(0, across)[0] * (x1 - r1)
         slope = (alpha.gather(0, across)[0] * ec + beta.gather(0, across)[0] * es).detach()
-        slope = torch.where(crossing & (slope > torch.finfo(dtype).eps), slope, torch.ones_like(slope))
-        moment = torch.where(crossing, (zero - zero.detach()) / slope, torch.zeros_like(zero))
+        valid_cross = crossing & (slope > torch.finfo(dtype).eps)
+        safe_slope = torch.where(valid_cross, slope, torch.ones_like(slope))
+        moment = torch.where(valid_cross, (zero - zero.detach()) / safe_slope, torch.zeros_like(zero))
         log_det = log_det + 2 * m * (time + moment - late)
 
         with torch.no_grad():
