@@ -271,22 +271,158 @@ def _exp_minus_one(generator):
     return total
 
 
-def _steps(velocities, mesh, h, step):
+_EXP_CHUNK = 65536  # matrices per chunk in _BlockExpMinusOne so intermediates stay L2-resident
+
+
+def _block_exp_fwd_chunk(hA, hv, halvings, terms):
+    """Forward block-triangular exp([[hA, hv], [0, 0]]) - I on a flat chunk [m, d, d], [m, d, 1].
+    Packs [sA | sv] into [m, d, d+1] so each Taylor term and squaring runs in ONE matmul."""
+    d = hA.shape[-1]
+    scale = (0.5**halvings)[:, None, None]
+    S = torch.cat([hA, hv], -1) * scale  # [m, d, d+1]
+    T = E = S
+    for k in range(2, terms + 1):
+        T = (T[..., :d] @ S) * (1.0 / k)
+        E = E + T
+    max_s = int(halvings.max()) if halvings.numel() else 0
+    for q in range(max_s):
+        mask = (halvings > q)[:, None, None]
+        E = torch.where(mask, 2 * E + E[..., :d] @ E, E)
+    return E[..., :d], E[..., d:]
+
+
+def _block_exp_bwd_chunk(hA, hv, halvings, gEA, gEv, terms):
+    """Exact reverse-mode adjoint of `_block_exp_fwd_chunk` on one flat chunk [m, d, d], [m, d, 1],
+    using fused [m, d, d+1] matmuls (2 matmuls per Taylor term instead of 4)."""
+    d = hA.shape[-1]
+    scale = (0.5**halvings)[:, None, None]
+    S = torch.cat([hA, hv], -1) * scale  # [m, d, d+1]
+    tA_list = [S[..., :d]]
+    T = E = S
+    for k in range(2, terms + 1):
+        T = (T[..., :d] @ S) * (1.0 / k)
+        tA_list.append(T[..., :d])
+        E = E + T
+    max_s = int(halvings.max()) if halvings.numel() else 0
+    sq_E = []
+    for q in range(max_s):
+        sq_E.append(E)
+        mask = (halvings > q)[:, None, None]
+        E = torch.where(mask, 2 * E + E[..., :d] @ E, E)
+    gE = torch.cat([gEA, gEv], -1)  # [m, d, d+1]
+    # Reverse squarings: E' = 2 E + E_A @ E
+    for q in range(max_s - 1, -1, -1):
+        Eq = sq_E[q]
+        mask = (halvings > q)[:, None, None]
+        gE_new = 2 * gE + Eq[..., :d].transpose(-1, -2) @ gE
+        gE_new[..., :d] = gE_new[..., :d] + gE @ Eq.transpose(-1, -2)
+        gE = torch.where(mask, gE_new, gE)
+    gEA = gE[..., :d]
+    gEv = gE[..., d:]
+    # Reverse Taylor series: T_k = (T_{k-1,A} @ S) / k
+    gTA = gEA
+    gS = torch.zeros_like(S)
+    gS[..., d:] = gEv
+    S_t = S.transpose(-1, -2)  # [m, d+1, d]
+    for k in range(terms, 1, -1):
+        Gk = torch.cat([gTA, gEv], -1) * (1.0 / k)  # [m, d, d+1]
+        prev_tA = tA_list[k - 2]
+        gS = gS + prev_tA.transpose(-1, -2) @ Gk
+        gTA = gEA + Gk @ S_t
+    gS[..., :d] = gS[..., :d] + gTA
+    gS = gS * scale
+    return gS[..., :d], gS[..., d:]
+
+
+class _BlockExpMinusOne(torch.autograd.Function):
+    """Low-memory block-triangular exp([[hA, hv], [0, 0]]) - I, chunked so intermediates never
+    scale with n_batch * n_pieces (crucial on fine 3D meshes where 8 Taylor matmuls otherwise
+    retain >400 MiB of autograd activations)."""
+
+    @staticmethod
+    def forward(hA, hv):
+        terms = 8 if hA.dtype == torch.float32 else 14
+        shape = hA.shape[:-2]
+        d = hA.shape[-1]
+        hA_f = hA.reshape(-1, d, d)
+        hv_f = hv.reshape(-1, d, 1)
+        m = hA_f.shape[0]
+        size = (hA_f.abs().sum(-1) + hv_f.abs().squeeze(-1)).amax(-1)
+        halvings = torch.nan_to_num(torch.log2(2 * size).ceil(), nan=0.0, posinf=_MAX_HALVINGS).clamp(0, _MAX_HALVINGS)
+        if m <= _EXP_CHUNK:
+            eA, ev = _block_exp_fwd_chunk(hA_f, hv_f, halvings, terms)
+        else:
+            eA = torch.empty_like(hA_f)
+            ev = torch.empty_like(hv_f)
+            for s in range(0, m, _EXP_CHUNK):
+                e = min(s + _EXP_CHUNK, m)
+                eA[s:e], ev[s:e] = _block_exp_fwd_chunk(hA_f[s:e], hv_f[s:e], halvings[s:e], terms)
+        return eA.reshape(*shape, d, d), ev.reshape(*shape, d, 1)
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        hA, hv = inputs
+        ctx.save_for_backward(hA, hv)
+        ctx.set_materialize_grads(True)
+
+    @staticmethod
+    @_no_graph("kernel")
+    def backward(ctx, gEA, gEv):
+        hA, hv = ctx.saved_tensors
+        terms = 8 if hA.dtype == torch.float32 else 14
+        shape = hA.shape[:-2]
+        d = hA.shape[-1]
+        hA_f = hA.reshape(-1, d, d)
+        hv_f = hv.reshape(-1, d, 1)
+        gEA_f = gEA.reshape(-1, d, d)
+        gEv_f = gEv.reshape(-1, d, 1)
+        m = hA_f.shape[0]
+        size = (hA_f.abs().sum(-1) + hv_f.abs().squeeze(-1)).amax(-1)
+        halvings = torch.nan_to_num(torch.log2(2 * size).ceil(), nan=0.0, posinf=_MAX_HALVINGS).clamp(0, _MAX_HALVINGS)
+        if m <= _EXP_CHUNK:
+            ghA, ghv = _block_exp_bwd_chunk(hA_f, hv_f, halvings, gEA_f, gEv_f, terms)
+        else:
+            ghA = torch.empty_like(hA_f)
+            ghv = torch.empty_like(hv_f)
+            for s in range(0, m, _EXP_CHUNK):
+                e = min(s + _EXP_CHUNK, m)
+                ghA[s:e], ghv[s:e] = _block_exp_bwd_chunk(hA_f[s:e], hv_f[s:e], halvings[s:e], gEA_f[s:e], gEv_f[s:e], terms)
+        return ghA.reshape(*shape, d, d), ghv.reshape(*shape, d, 1)
+
+
+def _steps(velocities, mesh, h, step, low_mem=False):
     """What a step of length h adds to a point, as a function of its coordinates u within its
     box (`_locate`): (D, p) [n_batch, n_pieces, d, d + 1], for D u + p. h is [1 or n_batch, 1];
     a negative one is a step backwards."""
     A, v = _field(velocities, mesh)
     d = A.shape[-1]
     h = h.reshape(-1, 1, 1, 1)
+    hA = h * A
+    hv = h * v[..., None]
     if step == "midpoint":
-        hA = h * A
-        hv = h * v[..., None]
         D, p = hA + 0.5 * hA @ hA, hv + 0.5 * hA @ hv
+    elif (
+        low_mem
+        and (hA.requires_grad or hv.requires_grad)
+        and not torch._C._functorch.is_functorch_wrapped_tensor(hA)
+        and not torch._C._functorch.is_functorch_wrapped_tensor(hv)
+    ):
+        D, p = _BlockExpMinusOne.apply(hA, hv)
     else:
-        # exp(h [[A, v], [0, 0]]) = [[exp(h A), the integral of exp(s A) v for s from 0 to h], [0, 1]]
-        generator = torch.cat([h * torch.cat([A, v[..., None]], -1), A.new_zeros(*A.shape[:2], 1, d + 1)], -2)
-        whole = _exp_minus_one(generator)
-        D, p = whole[..., :d, :d], whole[..., :d, d:]
+        terms = 8 if hA.dtype == torch.float32 else 14
+        shape = hA.shape[:-2]
+        hA_f, hv_f = hA.reshape(-1, d, d), hv.reshape(-1, d, 1)
+        size = (hA_f.detach().abs().sum(-1) + hv_f.detach().abs().squeeze(-1)).amax(-1)
+        halvings = torch.nan_to_num(torch.log2(2 * size).ceil(), nan=0.0, posinf=_MAX_HALVINGS).clamp(0, _MAX_HALVINGS)
+        if not (hA.requires_grad or hv.requires_grad) and hA_f.shape[0] > _EXP_CHUNK:
+            D_f = torch.empty_like(hA_f)
+            p_f = torch.empty_like(hv_f)
+            for s in range(0, hA_f.shape[0], _EXP_CHUNK):
+                e = min(s + _EXP_CHUNK, hA_f.shape[0])
+                D_f[s:e], p_f[s:e] = _block_exp_fwd_chunk(hA_f[s:e], hv_f[s:e], halvings[s:e], terms)
+        else:
+            D_f, p_f = _block_exp_fwd_chunk(hA_f, hv_f, halvings, terms)
+        D, p = D_f.reshape(*shape, d, d), p_f.reshape(*shape, d, 1)
     return torch.cat([D * mesh.sides, p], -1)
 
 
@@ -446,7 +582,7 @@ def simplex_flow(points, velocities, n_cells, t=1.0, n_steps=50, step="exp", gra
         raise ValueError("gradient='kernel' takes %d steps at most, got %d" % (MAX_KERNEL_STEPS, n_steps))
     mesh = simplex_mesh(n_cells, velocities.dtype, velocities.device)
     h_vec = _as_time(t, velocities, n_batch) / n_steps
-    table = _steps(velocities, mesh, h_vec, step)
+    table = _steps(velocities, mesh, h_vec, step, low_mem=(gradient == "kernel"))
     if gradient == "kernel" and not log_determinant:
         return _StepKernel.apply(points, table, mesh.n_cells, n_steps)
     rows = table.reshape(-1, d * (d + 1))

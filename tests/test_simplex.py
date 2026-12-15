@@ -661,3 +661,51 @@ def test_crossing_log_determinant_inverse_domain_float32_and_zero_points(n_cells
     # zero points
     y0, ld0 = warp.forward_with_log_determinant(torch.empty(2, 0, d, dtype=D), theta)
     assert y0.shape == (2, 0, d) and ld0.shape == (2, 0)
+
+
+@pytest.mark.parametrize("n_cells", [(7, 9), (4, 5, 6)], ids=["2d", "3d"])
+def test_g1_neon_kernel_bit_exact_and_gradient_parity(compiled, n_cells):
+    """Compiled float32 SimplexWarp kernel (including ARM64 NEON path) must match tensor ops
+    bit-for-bit on forward (including tail lengths and out-of-domain points) and to rounding on backward."""
+    d = len(n_cells)
+    torch.manual_seed(42)
+    wa = SimplexWarp(n_cells, n_steps=50, gradient="autograd")
+    wk = SimplexWarp(n_cells, n_steps=50, gradient="kernel")
+    pts = -0.05 + 1.10 * torch.rand(3, 519, d, dtype=torch.float32)  # non-multiple of 4/8 + outside unit box
+    th = 0.18 * torch.randn(3, wa.n_params, dtype=torch.float32)
+
+    pa, tha = pts.clone().requires_grad_(True), th.clone().requires_grad_(True)
+    pk, thk = pts.clone().requires_grad_(True), th.clone().requires_grad_(True)
+    ya = wa(pa, tha)
+    yk = wk(pk, thk)
+    assert torch.equal(ya, yk), f"Forward not bit-exact: max diff = {float((ya - yk).abs().max()):.3e}"
+
+    gen = torch.Generator().manual_seed(7)
+    w = torch.randn(ya.shape, dtype=torch.float32, generator=gen)
+    g_pa, g_tha = torch.autograd.grad((ya * w).sum(), (pa, tha))
+    g_pk, g_thk = torch.autograd.grad((yk * w).sum(), (pk, thk))
+    torch.testing.assert_close(g_pk, g_pa, rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(g_thk, g_tha, rtol=1e-4, atol=1e-4)
+
+
+@pytest.mark.parametrize("d", [2, 3])
+def test_g1_block_exp_minus_one_matches_reference(d):
+    """Chunked block-triangular _BlockExpMinusOne must match _exp_minus_one forward and backward."""
+    from diffwarp.simplex import _BlockExpMinusOne, _exp_minus_one
+
+    torch.manual_seed(13)
+    for scale in (0.1, 2.5):
+        hA = (scale * torch.randn(4, 9, d, d, dtype=D)).requires_grad_(True)
+        hv = (scale * torch.randn(4, 9, d, 1, dtype=D)).requires_grad_(True)
+        gA, gv = torch.randn_like(hA), torch.randn_like(hv)
+        eA, ev = _BlockExpMinusOne.apply(hA, hv)
+        ghA, ghv = torch.autograd.grad((eA * gA).sum() + (ev * gv).sum(), (hA, hv))
+        gen = torch.cat([torch.cat([hA, hv], -1), hA.new_zeros(4, 9, 1, d + 1)], -2)
+        ref = _exp_minus_one(gen)
+        rA, rv = ref[..., :d, :d], ref[..., :d, d:]
+        rhA, rhv = torch.autograd.grad((rA * gA).sum() + (rv * gv).sum(), (hA, hv))
+        torch.testing.assert_close(eA, rA, rtol=0, atol=1e-13)
+        torch.testing.assert_close(ev, rv, rtol=0, atol=1e-13)
+        torch.testing.assert_close(ghA, rhA, rtol=1e-11, atol=1e-11)
+        torch.testing.assert_close(ghv, rhv, rtol=1e-11, atol=1e-11)
+
