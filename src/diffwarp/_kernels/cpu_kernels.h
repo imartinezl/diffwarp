@@ -278,7 +278,8 @@ inline int cell_of_cpu(const T x, const CpuField<T>& f) {
     const int nc = f.nc;
     if (f.uniform) {
         const T q = m_floor((x - f.xmin) / f.width);
-        return q <= T(0) ? 0 : (q >= T(nc - 1) ? nc - 1 : (int)q);
+        if (!(q > T(0))) return 0;  // handles q <= 0 and NaN without UB
+        return q >= T(nc - 1) ? nc - 1 : (int)q;
     }
     const int c = count_not_above(f.verts, nc + 1, x) - 1;
     return c < 0 ? 0 : (c > nc - 1 ? nc - 1 : c);

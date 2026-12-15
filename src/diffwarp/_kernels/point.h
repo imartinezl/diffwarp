@@ -275,7 +275,8 @@ template <typename T>
 DW_FN int cell_of(const T x, const Field<T>& f) {
     if (f.uniform) {
         const T q = m_floor((x - f.xmin) / f.width);
-        return q <= T(0) ? 0 : (q >= T(f.nc - 1) ? f.nc - 1 : (int)q);
+        if (!(q > T(0))) return 0;  // handles q <= 0 and NaN without UB
+        return q >= T(f.nc - 1) ? f.nc - 1 : (int)q;
     }
     const int c = count_not_above(f.verts, f.nc + 1, x) - 1;
     return c < 0 ? 0 : (c > f.nc - 1 ? f.nc - 1 : c);

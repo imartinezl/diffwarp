@@ -90,10 +90,10 @@ template <typename T>
 DW_FN int64_t locate_tri(const T x0, const T x1, const int n0, const int n1) {
     const T s0 = x0 * T(n0), s1 = x1 * T(n1);
     T i_f = m_floor(s0);
-    if (i_f < T(0)) i_f = T(0);
+    if (!(i_f > T(0))) i_f = T(0);  // handles i_f <= 0 and NaN without UB
     if (i_f > T(n0 - 1)) i_f = T(n0 - 1);
     T j_f = m_floor(s1);
-    if (j_f < T(0)) j_f = T(0);
+    if (!(j_f > T(0))) j_f = T(0);  // handles j_f <= 0 and NaN without UB
     if (j_f > T(n1 - 1)) j_f = T(n1 - 1);
     const T u = s0 - i_f, w = s1 - j_f;
     const bool below = w <= u, anti = w <= T(1) - u;
