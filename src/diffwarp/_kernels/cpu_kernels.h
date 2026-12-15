@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "point.h"
-#if defined(__aarch64__) || defined(__ARM_NEON)
+#if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(DIFFWARP_NO_NEON)
 #include "neon_math.h"
 #endif
 
@@ -521,7 +521,7 @@ inline void gradients_row_scalar(
 // ================================================================================================
 // ARM64 NEON 4-wide float32 monotone-run leaf kernels (ZERO spills, ZERO vdivq_f32 in hot path!)
 // ================================================================================================
-#if defined(__aarch64__) || defined(__ARM_NEON)
+#if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(DIFFWARP_NO_NEON)
 
 // O(n) NEON check: returns true iff p[0..n-1] is non-decreasing. Exits in ~2 ns on unsorted arrays,
 // ~3 us for 125,000 sorted floats!

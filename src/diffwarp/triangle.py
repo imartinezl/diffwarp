@@ -455,7 +455,7 @@ class _TriangleKernel(torch.autograd.Function):
         from . import _kernels
 
         x_in, table_in = _tri_inputs(x, table)
-        y, log_det = _kernels.module(table.device, "autograd").triangle_flow(
+        y, log_det = _kernels.triangle_module(table.device, "autograd").triangle_flow(
             x_in, table_in, lam_star.contiguous(), x_star.contiguous(), fp_valid.contiguous(),
             geometry.contiguous(), neighbours.contiguous(), t_abs.contiguous(),
             n_cells[0], n_cells[1], max_crossings,
@@ -485,7 +485,7 @@ class _TriangleKernel(torch.autograd.Function):
             raise RuntimeError("gradient='kernel' has no gradients under the transforms of torch.func: use gradient='autograd' there")
         x_in, table_in = _tri_inputs(x, table)
         empty = table.new_empty(0)
-        d_table, d_t, dx = _kernels.module(table.device, "autograd").triangle_back(
+        d_table, d_t, dx = _kernels.triangle_module(table.device, "autograd").triangle_back(
             x_in, table_in, lam_star.contiguous(), x_star.contiguous(), fp_valid.contiguous(),
             geometry.contiguous(), neighbours.contiguous(), t_abs.contiguous(),
             n_cells[0], n_cells[1], max_crossings,

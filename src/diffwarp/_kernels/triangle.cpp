@@ -242,11 +242,12 @@ std::vector<at::Tensor> triangle_back_fn(
 
 }  // namespace
 
-namespace diffwarp {
-
-void bind_triangle(pybind11::module& m) {
+PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("triangle_flow", &triangle_flow_fn, "The exact flow on triangles: y, log_det");
     m.def("triangle_back", &triangle_back_fn, "The exact adjoint of the flow on triangles: d_table, d_t, dx");
+#ifdef DIFFWARP_WITH_CUDA
+    m.attr("with_cuda") = true;
+#else
+    m.attr("with_cuda") = false;
+#endif
 }
-
-}  // namespace diffwarp
