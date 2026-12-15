@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
@@ -108,13 +109,16 @@ public:
             }
         } adapter{&work};
 
+        const int expected = (int)workers_.size();
         task_fn_ = &Adapter::invoke;
         task_ctx_ = &adapter;
         total_n_ = n;
         stretch_ = stretch;
         active_threads_ = actual_thr;
+        expected_done_ = expected;
         failure_ = nullptr;
         done_.store(0, std::memory_order_relaxed);
+        dispatcher_waiting_.store(false, std::memory_order_relaxed);
 
         // Publish work and wake workers (Dekker seq_cst pair prevents lost wakeups)
         epoch_.fetch_add(1, std::memory_order_seq_cst);
@@ -133,10 +137,24 @@ public:
             if (!failure_) failure_ = std::current_exception();
         }
 
-        // Wait for ALL workers to observe this epoch
-        const int expected = (int)workers_.size();
-        while (done_.load(std::memory_order_acquire) < expected) {
-            cpu_pause();
+        // Clock-bounded wait for ALL workers to observe this epoch, then sleep on done_cv_
+        if (done_.load(std::memory_order_acquire) < expected) {
+            const auto t_start = std::chrono::steady_clock::now();
+            while (done_.load(std::memory_order_acquire) < expected) {
+                for (int k = 0; k < 64 && done_.load(std::memory_order_acquire) < expected; ++k) {
+                    cpu_pause();
+                }
+                if (done_.load(std::memory_order_acquire) >= expected) break;
+                if (std::chrono::steady_clock::now() - t_start >= SPIN_BUDGET) {
+                    std::unique_lock<std::mutex> lk(done_mu_);
+                    dispatcher_waiting_.store(true, std::memory_order_seq_cst);
+                    done_cv_.wait(lk, [&]() {
+                        return done_.load(std::memory_order_seq_cst) >= expected;
+                    });
+                    dispatcher_waiting_.store(false, std::memory_order_relaxed);
+                    break;
+                }
+            }
         }
 
         if (failure_) std::rethrow_exception(failure_);
@@ -224,14 +242,16 @@ private:
     }
 
     void worker_loop(const int tid, uint64_t my_epoch) {
-        constexpr int SPIN_ITERS = 250000;  // ~250 us hot spin for back-to-back fwd/bwd, then sleep
         while (true) {
             uint64_t ep = epoch_.load(std::memory_order_acquire);
             if (ep == my_epoch) {
-                int spins = 0;
-                while ((ep = epoch_.load(std::memory_order_acquire)) == my_epoch && spins < SPIN_ITERS) {
-                    cpu_pause();
-                    ++spins;
+                const auto t_start = std::chrono::steady_clock::now();
+                while ((ep = epoch_.load(std::memory_order_acquire)) == my_epoch) {
+                    for (int k = 0; k < 64 && (ep = epoch_.load(std::memory_order_acquire)) == my_epoch; ++k) {
+                        cpu_pause();
+                    }
+                    if (ep != my_epoch) break;
+                    if (std::chrono::steady_clock::now() - t_start >= SPIN_BUDGET) break;
                 }
             }
             if (ep == my_epoch) {
@@ -256,9 +276,18 @@ private:
                     if (!failure_) failure_ = std::current_exception();
                 }
             }
-            done_.fetch_add(1, std::memory_order_release);
+            const int exp = expected_done_;
+            const int finished = done_.fetch_add(1, std::memory_order_seq_cst) + 1;
+            if (finished >= exp && dispatcher_waiting_.load(std::memory_order_seq_cst)) {
+                {
+                    std::lock_guard<std::mutex> lk(done_mu_);
+                }
+                done_cv_.notify_one();
+            }
         }
     }
+
+    static constexpr auto SPIN_BUDGET = std::chrono::microseconds(50);
 
     inline static std::atomic<ThreadPool*> g_pool_{nullptr};
 #if !defined(_WIN32)
@@ -269,13 +298,16 @@ private:
     int64_t owner_pid_ = 0;
     std::mutex dispatch_mu_;
     std::mutex mu_;
+    std::mutex done_mu_;
     std::mutex err_mu_;
     std::condition_variable cv_;
+    std::condition_variable done_cv_;
     std::vector<std::thread> workers_;
 
     alignas(64) std::atomic<uint64_t> epoch_{0};
     alignas(64) std::atomic<int> done_{0};
     alignas(64) std::atomic<int> sleeping_{0};
+    alignas(64) std::atomic<bool> dispatcher_waiting_{false};
     std::atomic<bool> stop_{false};
 
     TaskFn task_fn_ = nullptr;
@@ -283,6 +315,7 @@ private:
     int64_t total_n_ = 0;
     int64_t stretch_ = 0;
     int active_threads_ = 1;
+    int expected_done_ = 0;
     std::exception_ptr failure_;
 };
 
