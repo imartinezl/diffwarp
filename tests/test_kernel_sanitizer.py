@@ -1,4 +1,4 @@
-"""Ronda 2 H4: Undefined-Behavior Sanitizer (UBSan) tests for validate=False with NaN/Inf inputs."""
+"""Undefined-Behavior Sanitizer (UBSan) tests for validate=False with NaN/Inf inputs."""
 import os
 import pathlib
 import subprocess
@@ -39,7 +39,7 @@ mod = load(
 
 
 @pytest.mark.parametrize("no_neon", [False, True], ids=["neon", "scalar"])
-def test_h4_ubsan_cpa_nan_inf_validate_false(no_neon):
+def test_ubsan_cpa_nan_inf_validate_false(no_neon):
     """Under UBSan (-fsanitize=undefined -fno-sanitize-recover=all), NaN/Inf with validate=False must not trigger UB."""
     suffix = "scalar" if no_neon else "neon"
     extra = ["-DDIFFWARP_NO_NEON"] if no_neon else []
@@ -70,7 +70,7 @@ print("UBSAN_1D_OK")
     assert "UBSAN_1D_OK" in res.stdout
 
 
-def test_h4_ubsan_triangle_and_simplex_nan_inf_validate_false():
+def test_ubsan_triangle_and_simplex_nan_inf_validate_false():
     """Under UBSan, SimplexWarp and TriangleWarp compiled kernels with validate=False and NaN/Inf must not trigger UB."""
     code = _ubsan_loader_prefix("diffwarp_ubsan_tri", ["triangle.cpp"], []) + """
 from diffwarp import TriangleWarp, _kernels

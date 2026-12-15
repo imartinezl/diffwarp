@@ -1,6 +1,6 @@
-"""Ronda 2 H10: Grazing crossing (zero normal velocity, positive normal curvature, different divergence across edge).
+"""Grazing crossing (zero normal velocity, positive normal curvature, different divergence across edge).
 
-Mathematical decision (documented in codigo/enjambre/ronda2.md):
+Mathematical decision:
 At a tangential/grazing crossing where slope = dg/dt <= eps, the implicit-function-theorem
 derivative d(tau)/d(theta) = -dg/dtheta / (dg/dt) does not exist. Replacing slope by 1.0
 (as triangle.py previously did) fabricates an arbitrary, dimensionally inconsistent term
@@ -14,7 +14,7 @@ from diffwarp import TriangleWarp
 
 
 @pytest.mark.parametrize("dtype,atol", [(torch.float64, 1e-11), (torch.float32, 1e-5)])
-def test_h10_grazing_crossing_autograd_and_kernel_agree(dtype, atol):
+def test_grazing_crossing_autograd_and_kernel_agree(dtype, atol):
     """Point (0.5, 0.75) on interior edge x0 = 0.5 (owned by rectangle (1,1), triangle 3):
     v0(0.5, 0.5) = +0.5, v0(0.5, 1.0) = -0.5 => v0(0.5, 0.75) = 0 (exact zero normal velocity, alpha = 0).
     v1(0.5, 0.5) = +0.5, v1(0.5, 1.0) =  0.0 => v1(0.5, 0.75) = +0.25, dv0/dx1 = -2 => a01*v1 = -0.5 < 0,

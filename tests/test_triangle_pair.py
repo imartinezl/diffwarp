@@ -1,11 +1,11 @@
-"""Ronda 2 H2: TriangleWarp(gradient='autograd') must not evaluate closed-form regions on small-reach points."""
+"""TriangleWarp(gradient='autograd') must not evaluate closed-form regions on small-reach points."""
 import torch
 
 from diffwarp import TriangleWarp
 from diffwarp.triangle import _pair
 
 
-def test_h2_pair_small_reach_avoids_transcendentals_and_extra_regions():
+def test_pair_small_reach_avoids_transcendentals_and_extra_regions():
     """When rho * t <= 0.5 for all points, _pair must only run the Taylor series (no exp/cos/sin/expm1)."""
     n = 1024
     m = torch.full((n,), 0.05, dtype=torch.float32, requires_grad=True)
@@ -27,7 +27,7 @@ def test_h2_pair_small_reach_avoids_transcendentals_and_extra_regions():
     assert called == [], f"_pair needlessly called transcendentals on small-reach input: {called}"
 
 
-def test_h2_strong_contraction_float32_accuracy_preserved():
+def test_strong_contraction_float32_accuracy_preserved():
     """Optimizing _pair for autograd speed must keep the float32 strong-contraction fix intact."""
     warp = TriangleWarp((2, 2))
     pts = warp.grid((16, 16), dtype=torch.float32)

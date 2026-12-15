@@ -1,4 +1,4 @@
-"""Ronda 2 H1: fork, multiprocessing, DataLoader, multi-thread, and exit safety for gradient='kernel'."""
+"""fork, multiprocessing, DataLoader, multi-thread, and exit safety for gradient='kernel'."""
 import multiprocessing as mp
 import os
 import signal
@@ -71,7 +71,7 @@ def _dl_worker_init(_worker_id):
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork not available")
 @pytest.mark.parametrize("child_points", [200, 125000])
-def test_h1_os_fork_child_does_not_hang(child_points):
+def test_os_fork_child_does_not_hang(child_points):
     """Parent runs kernel with 16x125000, forks, child runs kernel (fwd) under SIGALRM(10)."""
     _skip_if_no_kernel()
     ref_parent = _kernel_fwd(125000, 50)
@@ -107,7 +107,7 @@ def test_h1_os_fork_child_does_not_hang(child_points):
 
 
 @pytest.mark.parametrize("start_method", ["fork", "forkserver", "spawn"])
-def test_h1_multiprocessing_contexts(start_method):
+def test_multiprocessing_contexts(start_method):
     """multiprocessing Pool with fork, forkserver, and spawn after parent uses kernel."""
     if start_method not in mp.get_all_start_methods():
         pytest.skip(f"start method {start_method} not available")
@@ -126,7 +126,7 @@ def test_h1_multiprocessing_contexts(start_method):
         pool.join()
 
 
-def test_h1_dataloader_num_workers():
+def test_dataloader_num_workers():
     """DataLoader with num_workers=2 (and 2 intra-op threads) applying CPAWarp(gradient='kernel') after parent uses kernel."""
     _skip_if_no_kernel()
     _kernel_fwd(125000, 50)
@@ -143,7 +143,7 @@ def test_h1_dataloader_num_workers():
         assert torch.isfinite(b).all()
 
 
-def test_h1_concurrent_python_threads():
+def test_concurrent_python_threads():
     """Two Python threads calling gradient='kernel' simultaneously (GIL released) match single-thread results."""
     _skip_if_no_kernel()
     warp = CPAWarp(32, gradient="kernel")
@@ -181,7 +181,7 @@ def test_h1_concurrent_python_threads():
         torch.testing.assert_close(outputs[idx][1], theta.grad.detach(), atol=1e-4, rtol=1e-4)
 
 
-def test_h1_100_interpreter_start_exit_cycles():
+def test_100_interpreter_start_exit_cycles():
     """100 consecutive Python start/use/exit cycles with zero destructor hang."""
     _skip_if_no_kernel()
     src_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/src"

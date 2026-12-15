@@ -1,4 +1,4 @@
-"""Ronda 2 Section 7: Accuracy, edge-case, and parity tests for the L1-tiled NEON unsorted-points kernel."""
+"""Accuracy, edge-case, and parity tests for the L1-tiled NEON unsorted-points kernel."""
 import numpy as np
 import pytest
 import torch

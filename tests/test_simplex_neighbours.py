@@ -1,11 +1,11 @@
-"""Ronda 2 H6: simplex_mesh must compute face neighbours lazily (only on log_determinant / access) and fast."""
+"""simplex_mesh must compute face neighbours lazily (only on log_determinant / access) and fast."""
 import time
 import torch
 
 from diffwarp import simplex
 
 
-def test_h6_simplex_mesh_3d_does_not_build_neighbours_eagerly():
+def test_simplex_mesh_3d_does_not_build_neighbours_eagerly():
     """Building simplex_mesh((32, 32, 32)) without asking for log_determinant must stay as fast as main (< 0.2 s)."""
     simplex._MESHES.clear()
     if hasattr(simplex, "_NEIGHBOURS"):
@@ -22,7 +22,7 @@ def test_h6_simplex_mesh_3d_does_not_build_neighbours_eagerly():
     assert dt48 < 0.25, f"simplex_mesh((48, 48, 48)) took {dt48:.3f}s (expected < 0.25s; eager _build_neighbours?)"
 
 
-def test_h6_lazy_neighbours_shared_across_dtypes_and_exact():
+def test_lazy_neighbours_shared_across_dtypes_and_exact():
     """Neighbours must be cached by (n_cells, device) independent of dtype, and match reference face adjacency."""
     m32 = simplex.simplex_mesh((4, 5, 3), dtype=torch.float32)
     m64 = simplex.simplex_mesh((4, 5, 3), dtype=torch.float64)

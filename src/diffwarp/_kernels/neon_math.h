@@ -1,7 +1,7 @@
 // Certified 4-wide ARM64 NEON float32 transcendental primitives for diffwarp.
 //
 // Exhaustively certified over every float32 bit pattern in the operating range
-// against float64 IEEE-754 references (see codigo/enjambre/certify_neon_f32.cpp):
+// against float64 IEEE-754 references (see benchmarks/certify_neon_f32.cpp):
 //   - exp_f32:               [-80, 80] & [-200, -80)   max <= 1 ULP  (0 divisions)
 //   - expm1_f32:             [-80, 80] & [-200, -80)   max <= 2 ULP  (0 divisions)
 //   - phi1_f32:              [-80, 80] & [-200, -80)   max <= 2 ULP

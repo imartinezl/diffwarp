@@ -1,4 +1,4 @@
-"""Ronda 2 H5: Clock-bounded spin wait for both workers and dispatcher (no unbounded busy-wait)."""
+"""Clock-bounded spin wait for both workers and dispatcher (no unbounded busy-wait)."""
 import pathlib
 import resource
 import time
@@ -10,7 +10,7 @@ from diffwarp import CPAWarp
 _THREADS_H = pathlib.Path(__file__).resolve().parent.parent / "src" / "diffwarp" / "_kernels" / "threads.h"
 
 
-def test_h5_threads_h_uses_clock_bounded_spin_and_dispatcher_sleep():
+def test_threads_h_uses_clock_bounded_spin_and_dispatcher_sleep():
     """threads.h must bound spinning by steady_clock (not fixed SPIN_ITERS) and sleep the dispatcher via CV."""
     src = _THREADS_H.read_text()
     assert "SPIN_ITERS" not in src, "threads.h still uses fixed iteration-count spinning (SPIN_ITERS)"
@@ -18,7 +18,7 @@ def test_h5_threads_h_uses_clock_bounded_spin_and_dispatcher_sleep():
     assert "done_cv_" in src, "dispatcher thread must sleep on a condition variable (done_cv_) instead of spinning unboundedly"
 
 
-def test_h5_idle_cpu_burn_is_bounded_between_spaced_calls():
+def test_idle_cpu_burn_is_bounded_between_spaced_calls():
     """When kernel calls are spaced 15 ms apart (simulating interleaved work), workers must sleep instead of burning 100% CPU."""
     warp = CPAWarp(50, gradient="kernel")
     x = warp.grid(16384, dtype=torch.float32)

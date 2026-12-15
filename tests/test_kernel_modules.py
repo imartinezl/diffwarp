@@ -1,4 +1,4 @@
-"""Ronda 2 H3: separate triangle compiled extension, DIFFWARP_NO_NEON portable path, and failure isolation."""
+"""separate triangle compiled extension, DIFFWARP_NO_NEON portable path, and failure isolation."""
 import inspect
 import os
 import subprocess
@@ -10,7 +10,7 @@ import torch
 from diffwarp import CPAWarp, TriangleWarp, _kernels
 
 
-def test_h3_triangle_is_separate_extension_module():
+def test_triangle_is_separate_extension_module():
     """triangle.cpp / triangle.cu must live in a dedicated module so any CUDA failure cannot break CPAWarp/SimplexWarp."""
     assert hasattr(_kernels, "triangle_module"), "_kernels.triangle_module missing (triangle is still bundled in main module)"
     build_src = inspect.getsource(_kernels._build)
@@ -24,7 +24,7 @@ def test_h3_triangle_is_separate_extension_module():
     assert hasattr(m_tri, "triangle_flow") and hasattr(m_tri, "triangle_back")
 
 
-def test_h3_triangle_build_failure_does_not_affect_cpa_kernel(monkeypatch):
+def test_triangle_build_failure_does_not_affect_cpa_kernel(monkeypatch):
     """If the triangle module fails to compile, CPAWarp(gradient='kernel') must still work cleanly."""
     # Warm up main module
     w1 = CPAWarp(16, gradient="kernel")
@@ -42,7 +42,7 @@ def test_h3_triangle_build_failure_does_not_affect_cpa_kernel(monkeypatch):
     torch.testing.assert_close(y_after, y_before)
 
 
-def test_h3_diffwarp_no_neon_forces_portable_scalar_path():
+def test_diffwarp_no_neon_forces_portable_scalar_path():
     """Setting DIFFWARP_NO_NEON=1 compiles and runs the portable non-NEON CPU path matching autograd."""
     src_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/src"
     env = os.environ.copy()

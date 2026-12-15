@@ -1,4 +1,4 @@
-"""Ronda 2 H8: CPAWarp._check_inputs must not swallow exceptions or trigger compilation from velocity()."""
+"""CPAWarp._check_inputs must not swallow exceptions or trigger compilation from velocity()."""
 import types
 import pytest
 import torch
@@ -6,7 +6,7 @@ import torch
 from diffwarp import CPAWarp, _kernels
 
 
-def test_h8_velocity_does_not_trigger_kernel_compilation(monkeypatch):
+def test_velocity_does_not_trigger_kernel_compilation(monkeypatch):
     """Calling CPAWarp(gradient='kernel').velocity() must never compile the C++ extension."""
     monkeypatch.setattr(_kernels, "_modules", {})
     called = []
@@ -24,7 +24,7 @@ def test_h8_velocity_does_not_trigger_kernel_compilation(monkeypatch):
     assert called == [], f"velocity() triggered C++ compilation: {called}"
 
 
-def test_h8_check_inputs_does_not_swallow_runtime_errors(monkeypatch):
+def test_check_inputs_does_not_swallow_runtime_errors(monkeypatch):
     """If the loaded compiled module raises inside all_finite, _check_inputs must propagate it, not swallow it."""
     fake = types.SimpleNamespace(all_finite=lambda x, p: (_ for _ in ()).throw(RuntimeError("kernel abi boom")))
     monkeypatch.setitem(_kernels._modules, (False, _kernels._no_neon()), fake)

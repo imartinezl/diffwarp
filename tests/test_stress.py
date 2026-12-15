@@ -1,9 +1,10 @@
-"""Ronda 2 Adversario: second-order edge-case & stress tests attacking fixes H1–H10."""
+"""Edge cases and stress tests of the compiled kernels, the thread pool, TriangleWarp and SimplexWarp."""
 import os
 import pathlib
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
@@ -17,7 +18,8 @@ from diffwarp.triangle import _affine, triangle_flow, triangle_mesh
 _REPO_DIR = pathlib.Path(__file__).resolve().parent.parent
 _SRC_DIR = str(_REPO_DIR / "src")
 _KDIR = _REPO_DIR / "src" / "diffwarp" / "_kernels"
-_UBSAN_CACHE = "/Users/martinezinigo/Projects/Postdoctorate/codigo/enjambre/.cache/ronda2_ubsan"
+# Where the builds with the sanitizer are kept, apart from the ordinary ones
+_UBSAN_CACHE = os.environ.get("DIFFWARP_UBSAN_CACHE") or str(pathlib.Path(tempfile.gettempdir()) / "diffwarp_ubsan")
 
 
 def _wait_pid(pid: int, timeout: float = 15.0) -> int:
@@ -83,11 +85,11 @@ def _triangle_fwd(n_cells=(4, 4), grid_size=(64, 64), n_batch: int = 4):
 
 
 # ================================================================================================
-# H1 (Adversario): Grandchild double-fork, fork after Simplex/Triangle (2 .so singletons), parent reuse
+# Fork safety: Grandchild double-fork, fork after Simplex/Triangle (2 .so singletons), parent reuse
 # ================================================================================================
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork not available")
-def test_adv_h1_grandchild_double_fork_and_parent_reuse():
+def test_grandchild_double_fork_and_parent_reuse():
     """Parent uses CPAWarp(kernel) -> fork -> child uses CPAWarp(kernel) & forks -> grandchild uses CPAWarp(kernel);
     then parent continues using CPAWarp(kernel) cleanly (including backward) after child exits."""
     ref = _cpa_fwd(32768, 32, 8)
@@ -136,7 +138,7 @@ def test_adv_h1_grandchild_double_fork_and_parent_reuse():
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork not available")
-def test_adv_h1_fork_after_simplex_and_triangle_both_so_modules():
+def test_fork_after_simplex_and_triangle_both_so_modules():
     """Both main .so (steps.cpp/kernels.cpp) AND triangle .so (triangle.cpp) have separate ThreadPool
     singletons. Warm BOTH with > FEWEST points to spawn worker threads in both .so's, then fork(),
     use BOTH in child, then continue using BOTH in parent."""
@@ -176,7 +178,7 @@ def test_adv_h1_fork_after_simplex_and_triangle_both_so_modules():
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork not available")
-def test_adv_h1_fork_while_background_thread_hammers_kernel():
+def test_fork_while_background_thread_hammers_kernel():
     """Fork while another Python thread is actively calling CPAWarp(kernel) in a tight loop:
     stresses atfork_prepare() locking dispatch_mu_ and atfork_parent() unlocking cleanly."""
     import threading
@@ -219,13 +221,13 @@ def test_adv_h1_fork_while_background_thread_hammers_kernel():
 
 
 # ================================================================================================
-# H2 (Adversario): Zero/single point, boundary around max_reach_all==8.0 and min_m*t==-4.0, MPS
+# TriangleWarp, autograd: Zero/single point, boundary around max_reach_all==8.0 and min_m*t==-4.0, MPS
 # ================================================================================================
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 @pytest.mark.parametrize("n_points", [0, 1])
 @pytest.mark.parametrize("strong", [False, True], ids=["small_field", "strong_sink"])
-def test_adv_h2_triangle_zero_and_single_point_with_grad(dtype, n_points, strong):
+def test_triangle_zero_and_single_point_with_grad(dtype, n_points, strong):
     """TriangleWarp(autograd) with n_points=0 and n_points=1, requires_grad=True on pts, theta, t."""
     w_a = TriangleWarp((2, 2), gradient="autograd")
     w_k = TriangleWarp((2, 2), gradient="kernel")
@@ -283,7 +285,7 @@ def _field_stats(warp, theta, t_val):
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_adv_h2_boundary_max_reach_8_and_min_m_t_minus_4(dtype):
+def test_boundary_max_reach_8_and_min_m_t_minus_4(dtype):
     """Verify autograd and kernel agree seamlessly just below, at, and just above
     max_reach_all == 8.0 and min_m * t == -4.0 (the fast_taylor / may_contract thresholds)."""
     w_a = TriangleWarp((2, 2), gradient="autograd")
@@ -372,7 +374,7 @@ def test_adv_h2_boundary_max_reach_8_and_min_m_t_minus_4(dtype):
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS device not available")
-def test_adv_h2_triangle_mps_small_and_strong_sink():
+def test_triangle_mps_small_and_strong_sink():
     """TriangleWarp on MPS (float32) works with BOTH small fields (fast_taylor=True)
     and strong sinks (fast_taylor=False), forward + backward, matching CPU float32."""
     w = TriangleWarp((2, 2), gradient="autograd")
@@ -440,10 +442,10 @@ def test_adv_h2_triangle_mps_small_and_strong_sink():
 
 
 # ================================================================================================
-# H3 (Adversario): DIFFWARP_NO_NEON=1 with TriangleWarp + SimplexWarp, and reverse failure isolation
+# Compiled modules: DIFFWARP_NO_NEON=1 with TriangleWarp + SimplexWarp, and reverse failure isolation
 # ================================================================================================
 
-def test_adv_h3_diffwarp_no_neon_with_triangle_and_simplex_in_same_process():
+def test_diffwarp_no_neon_with_triangle_and_simplex_in_same_process():
     """DIFFWARP_NO_NEON=1 in a process that runs CPAWarp, SimplexWarp (2D & 3D), and TriangleWarp
     all with gradient='kernel': module().use_neon is False AND triangle_module() still works."""
     env = os.environ.copy()
@@ -492,7 +494,7 @@ print("ADV_H3_ALL_OK")
     assert "ADV_H3_ALL_OK" in res.stdout
 
 
-def test_adv_h3_reverse_isolation_main_failure_does_not_corrupt_triangle(monkeypatch):
+def test_reverse_isolation_main_failure_does_not_corrupt_triangle(monkeypatch):
     """Simulated failure in main module() must NOT corrupt triangle_module() or TriangleWarp(kernel)."""
     # Warm up triangle module first (or let it load cleanly)
     w_tri = TriangleWarp((3, 3), gradient="kernel")
@@ -519,7 +521,7 @@ def test_adv_h3_reverse_isolation_main_failure_does_not_corrupt_triangle(monkeyp
 
 
 # ================================================================================================
-# H4 (Adversario — UBSan!): NaN/±inf in V, t, non-uniform vertices, gy/gl, Simplex 2D/3D, Triangle
+# Sanitizer: NaN/±inf in V, t, non-uniform vertices, gy/gl, Simplex 2D/3D, Triangle
 # ================================================================================================
 
 def _ubsan_prefix(ext_name: str, sources_list: list[str], extra_cflags: list[str]) -> str:
@@ -543,7 +545,7 @@ mod = load(
 
 
 @pytest.mark.parametrize("no_neon", [False, True], ids=["neon", "scalar"])
-def test_adv_h4_ubsan_cpa_nan_inf_in_V_t_nonuniform_vertices_gy_gl(no_neon):
+def test_ubsan_cpa_nan_inf_in_V_t_nonuniform_vertices_gy_gl(no_neon):
     """Under UBSan (-fsanitize=undefined -fno-sanitize-recover=all), inject NaN and ±inf into:
     V, t, non-uniform vertices, AND backward gradients gy/gl, in float32 & float64, NEON & scalar!"""
     suffix = "scalar" if no_neon else "neon"
@@ -622,7 +624,7 @@ print("UBSAN_ADV_1D_OK")
     assert "UBSAN_ADV_1D_OK" in res.stdout
 
 
-def test_adv_h4_ubsan_simplex_2d_3d_and_triangle_nan_inf_all_inputs():
+def test_ubsan_simplex_2d_3d_and_triangle_nan_inf_all_inputs():
     """Under UBSan, test SimplexWarp(kernel, validate=False) 2D & 3D with NaN/±inf in points, theta, gy;
     and TriangleWarp(kernel, validate=False) with NaN/±inf in points, theta, t, gy, gl."""
     code_simplex = _ubsan_prefix("diffwarp_ubsan_adv1d_neon", ["kernels.cpp", "steps.cpp"], []) + """
@@ -688,8 +690,8 @@ print("UBSAN_ADV_TRI_OK")
 
 @pytest.mark.parametrize("gradient", ["autograd", "kernel"])
 @pytest.mark.parametrize("bad_val", [float("nan"), float("inf")], ids=["nan", "inf"])
-def test_adv_h4_triangle_validate_false_default_max_crossings_nan_inf_in_theta_or_t(gradient, bad_val):
-    """Adversarial H4 check: TriangleWarp(..., validate=False) with default max_crossings=None
+def test_triangle_validate_false_default_max_crossings_nan_inf_in_theta_or_t(gradient, bad_val):
+    """TriangleWarp(..., validate=False) with default max_crossings=None
     and NaN/Inf in theta or t must NOT crash on int(32 * fastest * longest * max(n_cells))!"""
     wt = TriangleWarp((3, 3), gradient=gradient, validate=False)
     pts = torch.tensor([[[0.3, 0.4], [0.6, 0.7]]], dtype=torch.float32)
@@ -704,10 +706,10 @@ def test_adv_h4_triangle_validate_false_default_max_crossings_nan_inf_in_theta_o
 
 
 # ================================================================================================
-# H5 (Adversario): Dynamic thread-count oscillation (6 -> 1 -> 4 -> 2 -> 6 -> 8), small & large sizes
+# Thread pool: Dynamic thread-count oscillation (6 -> 1 -> 4 -> 2 -> 6 -> 8), small & large sizes
 # ================================================================================================
 
-def test_adv_h5_dynamic_thread_count_oscillation():
+def test_dynamic_thread_count_oscillation():
     """Oscillate torch.set_num_threads(6 -> 1 -> 4 -> 2 -> 6 -> 8) across small and large sizes
     on CPAWarp, SimplexWarp, and TriangleWarp kernels: zero deadlock and exact results."""
     orig_threads = torch.get_num_threads()
@@ -774,10 +776,10 @@ def test_adv_h5_dynamic_thread_count_oscillation():
 
 
 # ================================================================================================
-# H6 (Adversario): Repeated simplex_mesh across float32/float64 & MPS, and 2D bit-for-bit match
+# Simplex neighbours: Repeated simplex_mesh across float32/float64 & MPS, and 2D bit-for-bit match
 # ================================================================================================
 
-def test_adv_h6_2d_lazy_neighbours_match_triangle_mesh_bit_for_bit():
+def test_2d_lazy_neighbours_match_triangle_mesh_bit_for_bit():
     """2D simplex_mesh((10, 12)) lazy neighbours must match triangle_mesh((10, 12)).neighbours bit-for-bit."""
     simplex._MESHES.clear()
     simplex._NEIGHBOURS.clear()
@@ -804,7 +806,7 @@ def test_adv_h6_2d_lazy_neighbours_match_triangle_mesh_bit_for_bit():
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS device not available")
-def test_adv_h6_simplex_mesh_mps_pointer_sharing_and_isolation_from_cpu():
+def test_simplex_mesh_mps_pointer_sharing_and_isolation_from_cpu():
     """Repeated calls to simplex_mesh across CPU float32/float64 and MPS device:
     lazy neighbours move cleanly to MPS and do NOT share CPU pointer, while distinct dtypes
     (or device aliases 'mps' / 'mps:0') on MPS DO share the same MPS pointer!"""
@@ -841,12 +843,12 @@ def test_adv_h6_simplex_mesh_mps_pointer_sharing_and_isolation_from_cpu():
 
 
 # ================================================================================================
-# H7 (Adversario): 3D SimplexWarp((2, 2, 2), gradient='kernel') with crossing_term=False/True
+# SimplexWarp kernel and the log-determinant: 3D SimplexWarp((2, 2, 2), gradient='kernel') with crossing_term=False/True
 # ================================================================================================
 
 @pytest.mark.parametrize("crossing_term", [False, True])
 @pytest.mark.parametrize("step", ["exp", "midpoint"])
-def test_adv_h7_3d_simplex_kernel_log_det_always_raises(crossing_term, step):
+def test_3d_simplex_kernel_log_det_always_raises(crossing_term, step):
     """3D SimplexWarp((2, 2, 2), gradient='kernel') with crossing_term=False and True on BOTH
     forward_with_log_determinant and inverse_with_log_determinant MUST raise ValueError."""
     w = SimplexWarp((2, 2, 2), n_steps=4, step=step, gradient="kernel")
@@ -868,10 +870,10 @@ def test_adv_h7_3d_simplex_kernel_log_det_always_raises(crossing_term, step):
 
 
 # ================================================================================================
-# H8 (Adversario): velocity(x_with_nan) raises ValueError without compiling; forward on MPS raises RuntimeError
+# Input checks: velocity(x_with_nan) raises ValueError without compiling; forward on MPS raises RuntimeError
 # ================================================================================================
 
-def test_adv_h8_velocity_with_nan_raises_valueerror_without_compiling(monkeypatch):
+def test_velocity_with_nan_raises_valueerror_without_compiling(monkeypatch):
     """CPAWarp(8, gradient='kernel').velocity(x_with_nan, theta) with clean _modules={}
     MUST raise ValueError WITHOUT triggering C++ compilation."""
     monkeypatch.setattr(_kernels, "_modules", {})
@@ -902,7 +904,7 @@ def test_adv_h8_velocity_with_nan_raises_valueerror_without_compiling(monkeypatc
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS device not available")
-def test_adv_h8_cpa_kernel_forward_on_mps_raises_clear_runtime_error():
+def test_cpa_kernel_forward_on_mps_raises_clear_runtime_error():
     """CPAWarp(8, gradient='kernel') forward (and SimplexWarp/TriangleWarp kernel) on MPS
     MUST raise a clear RuntimeError, never silently swallowed."""
     w = CPAWarp(8, gradient="kernel")
@@ -929,10 +931,10 @@ def test_adv_h8_cpa_kernel_forward_on_mps_raises_clear_runtime_error():
 
 
 # ================================================================================================
-# H9 (Adversario): Preprocess neon_math.h & cpu_kernels.h with simulated 32-bit ARM macros
+# Portability: Preprocess neon_math.h & cpu_kernels.h with simulated 32-bit ARM macros
 # ================================================================================================
 
-def test_adv_h9_preprocess_simulated_arm32_has_zero_aarch64_intrinsics():
+def test_preprocess_simulated_arm32_has_zero_aarch64_intrinsics():
     """Preprocess neon_math.h and cpu_kernels.h under simulated 32-bit ARM macros
     (-U__aarch64__ -D__ARM_NEON=1 -D__arm__=1): ZERO AArch64-only intrinsics may appear."""
     forbidden = ("vaddvq_f32", "vdivq_f32", "vrndnq_f32", "float64x2_t", "vfmaq_f32", "arm_neon.h")
@@ -982,7 +984,7 @@ def test_adv_h9_preprocess_simulated_arm32_has_zero_aarch64_intrinsics():
 
 
 # ================================================================================================
-# H10 (Adversario): Grazing crossing with negative time t=-0.3 AND non-unit domain ((-2, 4), (1, 5))
+# Grazing crossings: Grazing crossing with negative time t=-0.3 AND non-unit domain ((-2, 4), (1, 5))
 # ================================================================================================
 
 def _grazing_theta(warp, dtype, negate: bool = False):
@@ -1018,7 +1020,7 @@ def _grazing_theta(warp, dtype, negate: bool = False):
     ],
     ids=["unit_neg_t", "nonunit_pos_t", "nonunit_neg_t"],
 )
-def test_adv_h10_grazing_crossing_negative_t_and_nonunit_domain(dtype, atol, domain, t_val, negate):
+def test_grazing_crossing_negative_t_and_nonunit_domain(dtype, atol, domain, t_val, negate):
     """Grazing crossing with negative time t=-0.3 AND non-unit domain=((-2, 4), (1, 5)):
     verify autograd and kernel agree on y, log_det, d_points, d_theta, AND d_t."""
     w_a = TriangleWarp((2, 2), gradient="autograd", domain=domain)
@@ -1073,7 +1075,7 @@ def test_adv_h10_grazing_crossing_negative_t_and_nonunit_domain(dtype, atol, dom
 
 @pytest.mark.parametrize("dtype,atol", [(torch.float64, 1e-11), (torch.float32, 1e-5)])
 @pytest.mark.parametrize("t_val,negate", [(0.3, False), (-0.3, True)], ids=["pos_t", "neg_t"])
-def test_adv_h10_grazing_crossing_on_diagonal_interior_edge(dtype, atol, t_val, negate):
+def test_grazing_crossing_on_diagonal_interior_edge(dtype, atol, t_val, negate):
     """Grazing crossing on the diagonal interior edge y = x between (0.25, 0.25) and (0.5, 0.5)
     at midpoint (0.375, 0.375), with distinct divergence on either side of the diagonal."""
     w_a = TriangleWarp((2, 2), gradient="autograd")
