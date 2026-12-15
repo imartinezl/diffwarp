@@ -531,7 +531,8 @@ def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None, gradie
     table = _affine(signed_v, mesh)
     if max_crossings is None:
         fastest, longest = torch.stack([velocities.detach().abs().amax(), t.detach().abs().amax()]).tolist()
-        max_crossings = 64 + int(32 * fastest * longest * max(n_cells))
+        est = 32.0 * fastest * longest * max(n_cells)
+        max_crossings = 64 + (int(min(est, 1e6)) if math.isfinite(est) else 0)
 
     if n_batch * n_points == 0:
         return points, points.new_zeros(n_batch, n_points)
