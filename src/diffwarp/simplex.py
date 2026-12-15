@@ -438,6 +438,10 @@ def simplex_flow(points, velocities, n_cells, t=1.0, n_steps=50, step="exp", gra
         raise ValueError("step must be 'exp' or 'midpoint', got %r" % (step,))
     if gradient not in ("autograd", "kernel"):
         raise ValueError("gradient must be 'autograd' or 'kernel', got %r" % (gradient,))
+    if gradient == "kernel" and log_determinant:
+        raise ValueError(
+            "simplex_flow(..., log_determinant=True) has no compiled kernel yet: use gradient='autograd'"
+        )
     if gradient == "kernel" and n_steps > MAX_KERNEL_STEPS:
         raise ValueError("gradient='kernel' takes %d steps at most, got %d" % (MAX_KERNEL_STEPS, n_steps))
     mesh = simplex_mesh(n_cells, velocities.dtype, velocities.device)
