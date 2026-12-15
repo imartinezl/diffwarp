@@ -259,7 +259,8 @@ def cpa_flow(
     safe = torch.where(turns, once, torch.ones_like(once))
     period = ((cells.width / safe).abs() * _lam(torch.where(turns, (ahead - once) / safe, torch.zeros_like(once)))).sum(1, keepdim=True)
     n_turns = torch.where(turns, (t / period).detach().floor(), torch.zeros_like(period))
-    t = (t - n_turns * period).clamp(min=0)
+    rem = t - n_turns * period
+    t = torch.where(rem < 0, torch.zeros_like(rem), rem)
     away = away + n_turns * torch.sign(once[:, :1])
     # What is left is less than a turn: the point stays within one period of where it starts
     three = torch.cat([once, once, once, once[:, :1]], 1)
@@ -348,7 +349,8 @@ def _route(x, V, t, cells):
     # ---- per point: closed form of the last cell, from where the point enters it
     k_entry = m + (~right).long()
     Q_entry = Q.gather(1, k_entry)
-    since_entry = torch.where(right, clock - Q_entry, Q_entry - clock).clamp(min=0)
+    raw_since = torch.where(right, clock - Q_entry, Q_entry - clock)
+    since_entry = torch.where(raw_since < 0, torch.zeros_like(raw_since), raw_since)
     x0 = torch.where(leaves, cells.vertex(k_entry), x)
     v0 = torch.where(leaves, V.gather(1, k_entry), v)
     t0 = torch.where(leaves, since_entry, t.expand_as(x))

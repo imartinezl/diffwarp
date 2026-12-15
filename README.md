@@ -13,10 +13,15 @@ Four families share one interface, and `ComposedWarp` chains them:
 
 | class | the map | parameters | inverse | smoothness |
 |---|---|---|---|---|
-| `CPAWarp` | flow of a continuous piecewise-affine velocity field, integrated in closed form; cells of any widths, fixed or free ends, or a circle | `n_cells - 1` (steps of the field at the interior vertices), or any linear basis of fields | exact: the flow run backwards | C1 |
+| `CPAWarp` | flow of a continuous piecewise-affine velocity field, integrated in closed form; cells of any widths, fixed or free ends, or a circle | `n_cells - 1` (steps of the field at the interior vertices), or any linear basis of fields | exact: the flow run backwards | bi-Lipschitz; C1 on the interior iff no interior vertex has zero velocity with a slope change |
 | `PiecewiseLinearWarp` | increasing piecewise-linear map, knots equally spaced | `n_segments` | exact | C0 (kinks) |
 | `RationalQuadraticWarp` | rational-quadratic spline, the map of neural spline flows | `3 n_bins + 1` | exact | C1 |
 | `NumericCPAWarp` | the fields of `CPAWarp`, integrated with fixed steps of Runge-Kutta 4 or Euler | as `CPAWarp` | approximate | a baseline |
+
+A `CPAWarp` flow is always a bi-Lipschitz homeomorphism; it is C1 on the interior of the domain if
+and only if no interior vertex has zero velocity with a change of slope, and C1 in the parameters
+wherever v(x) != 0 (at an interior vertex where v = 0 and the slope changes, only one-sided
+derivatives exist).
 
 Everything is written with plain tensor operations, so
 

@@ -133,9 +133,13 @@ class Warp(nn.Module):
 class CPAWarp(Warp):
     """Flows of continuous piecewise-affine (CPA) velocity fields, integrated in closed form.
 
-    y = phi^t(x) solves dx/dt = v(x) from x for a time t. These maps are diffeomorphisms and form
-    a one-parameter group for each field: phi^0 is the identity, phi^-t is the inverse of phi^t and
-    phi^(t+s) = phi^t o phi^s, all at the cost of one evaluation.
+    y = phi^t(x) solves dx/dt = v(x) from x for a time t. Each map is a bi-Lipschitz homeomorphism
+    and they form a one-parameter group for each field: phi^0 is the identity, phi^-t is the
+    inverse of phi^t and phi^(t+s) = phi^t o phi^s, all at the cost of one evaluation. On the
+    interior of the domain, phi^t is C1 (a diffeomorphism) if and only if no interior vertex has
+    zero velocity with a change of slope; as a function of the parameters it is C1 wherever
+    v(x) != 0 (at an interior vertex with v = 0 and a slope change, only one-sided derivatives
+    exist).
 
     n_cells: cells in which v is affine, of equal width unless `vertices` are given.
     zero_boundary: v vanishes at both ends, so the ends do not move and the domain maps onto itself.
