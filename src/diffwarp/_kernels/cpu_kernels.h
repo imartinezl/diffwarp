@@ -957,10 +957,16 @@ DW_NOINLINE void flow_leaf_leave_run_f32(
 }
 
 // General 4-wide NEON gather kernel for unsorted random x
+// L1-resident cell-bucketed 4-wide NEON forward kernel for UNSORTED points (f32, nc <= 256).
+// Buckets each 2048-point (8 KB) tile into its `nc` cells in O(N) time inside L1 cache so every
+// cell processes its points with scalar register constants (zero table gathers, zero vdivq_f32 on
+// constant-sign cells, zero binary searches when lowest == highest, and L1-local scatter-back).
 template <bool LOG_D>
-DW_NOINLINE void flow_leaf_general_f32(
+DW_NOINLINE void flow_leaf_bucketed_f32(
     const float* __restrict__ xp, const int64_t n, const CpuField<float>& f,
     float* __restrict__ yp, float* __restrict__ lp) {
+    constexpr int TILE = 2048;
+    constexpr int MAX_NC = 256;
     const int nc = f.nc;
     const float t_val = f.t;
     const float32x4_t zero   = vdupq_n_f32(0.0f);
@@ -968,93 +974,508 @@ DW_NOINLINE void flow_leaf_general_f32(
     const float32x4_t vmax_e = vdupq_n_f32(80.0f);
     const float32x4_t vxlo   = vdupq_n_f32(f.verts[0]);
     const float32x4_t vxhi   = vdupq_n_f32(f.verts[nc]);
+    const float32x4_t vxmin  = vdupq_n_f32(f.xmin);
+    const float32x4_t vw     = vdupq_n_f32(f.width);
+    const float32x4_t vcmaxf = vdupq_n_f32((float)(nc - 1));
     const bool check_low  = f.contained && (f.V[0] >= 0.0f);
     const bool check_high = f.contained && (f.V[nc] <= 0.0f);
+    const bool uniform    = f.uniform;
 
-    int64_t k = 0;
-    for (; k + 4 <= n; k += 4) {
-        int cs[4], ks[4];
-        float a_arr[4], v_arr[4], dx_arr[4];
-        uint32_t can_arr[4], right_arr[4];
-        for (int l = 0; l < 4; ++l) {
-            const float xl = xp[k + l];
-            const int cl = cell_of_cpu(xl, f);
-            cs[l] = cl;
-            const float al = f.slope[cl];
-            a_arr[l] = al;
-            const float fl = xl - f.verts[cl], fr = xl - f.verts[cl + 1];
-            const float vl = (fl <= -fr) ? (f.V[cl] + al * fl) : (f.V[cl + 1] + al * fr);
-            v_arr[l] = vl;
-            const bool rl = vl > 0.0f;
-            right_arr[l] = rl ? ~0u : 0u;
-            const int kl = cl + (rl ? 1 : 0);
-            ks[l] = kl;
-            dx_arr[l] = f.verts[kl] - xl;
-            const bool cl_can = (vl != 0.0f) && (f.V[kl] * vl > 0.0f) && (rl ? cl < nc - 1 : cl > 0);
-            can_arr[l] = cl_can ? ~0u : 0u;
-        }
-        const float32x4_t xv   = vld1q_f32(xp + k);
-        const float32x4_t av   = vld1q_f32(a_arr);
-        const float32x4_t vv   = vld1q_f32(v_arr);
-        const float32x4_t dxv  = vld1q_f32(dx_arr);
-        const uint32x4_t can0  = vld1q_u32(can_arr);
-        const float32x4_t vs   = vbslq_f32(can0, vv, vdupq_n_f32(1.0f));
-        const float32x4_t ddv  = vdivq_f32(dxv, vs);
-        const float32x4_t uv   = vmulq_f32(av, ddv);
-        const uint32x4_t can   = vandq_u32(can0, vcgtq_f32(uv, vdupq_n_f32(-1.0f)));
-        const float32x4_t lm   = neon::lam_f32(vbslq_f32(can, uv, zero));
-        const float32x4_t tauv = vmulq_f32(ddv, lm);
-        const uint32x4_t lvs   = vandq_u32(can, vcleq_f32(tauv, vt));
+    alignas(64) uint16_t cell_of_k[TILE];
+    alignas(64) uint16_t cnt[MAX_NC];
+    alignas(64) uint16_t off[MAX_NC + 1];
+    alignas(64) float    bx[TILE + 4];
+    alignas(64) uint16_t bidx[TILE + 4];
+    alignas(64) float    by[TILE + 4];
+    alignas(64) float    bl[TILE + 4];
 
-        float tau_a[4], x0_a[4], v0_a[4], t0_a[4], a0_a[4], cr_a[4];
-        uint32_t lvs_a[4];
-        vst1q_f32(tau_a, tauv);
-        vst1q_u32(lvs_a, lvs);
-        for (int l = 0; l < 4; ++l) {
-            const int cl = cs[l];
-            if (lvs_a[l]) {
-                const bool rl = right_arr[l] != 0;
-                const int kl = ks[l];
-                const float spare = t_val - tau_a[l];
-                const float clk = rl ? (f.Q[kl] + spare) : (f.Q[kl] - spare);
-                const int lo = rl ? cl + 1 : f.stop_left[cl];
-                const int hi = rl ? f.stop_right[cl + 1 < nc ? cl + 1 : nc] : cl - 1;
-                const int ml = search_m(f.Q, clk, lo, hi);
-                const int ke = ml + (rl ? 0 : 1);
-                float se = rl ? (clk - f.Q[ke]) : (f.Q[ke] - clk);
-                if (se < 0.0f) se = 0.0f;
-                x0_a[l] = f.verts[ke];
-                v0_a[l] = f.V[ke];
-                t0_a[l] = se;
-                a0_a[l] = f.slope[ml];
-                if (LOG_D) cr_a[l] = rl ? (f.W[ke] - f.W[kl]) : (f.W[kl] - f.W[ke]);
-            } else {
-                x0_a[l] = xp[k + l];
-                v0_a[l] = v_arr[l];
-                t0_a[l] = t_val;
-                a0_a[l] = a_arr[l];
-                if (LOG_D) cr_a[l] = 0.0f;
+    for (int64_t base = 0; base < n; base += TILE) {
+        const int m_tot = (int)std::min<int64_t>(TILE, n - base);
+        const float* txp = xp + base;
+        float* typ = yp + base;
+        float* tlp = LOG_D ? (lp + base) : nullptr;
+
+        // 1. Histogram point counts per cell (NaN-safe NEON cell_of)
+        std::memset(cnt, 0, (size_t)nc * sizeof(uint16_t));
+        int k = 0;
+        if (uniform) {
+            for (; k + 4 <= m_tot; k += 4) {
+                const float32x4_t xv   = vld1q_f32(txp + k);
+                const float32x4_t qf   = vrndmq_f32(vdivq_f32(vsubq_f32(xv, vxmin), vw));
+                const float32x4_t qpos = vbslq_f32(vcgtq_f32(qf, zero), qf, zero);
+                const float32x4_t qcl  = vbslq_f32(vcgeq_f32(qpos, vcmaxf), vcmaxf, qpos);
+                const int32x4_t cv = vcvtq_s32_f32(qcl);
+                const int c0 = vgetq_lane_s32(cv, 0), c1 = vgetq_lane_s32(cv, 1);
+                const int c2 = vgetq_lane_s32(cv, 2), c3 = vgetq_lane_s32(cv, 3);
+                cell_of_k[k + 0] = (uint16_t)c0; ++cnt[c0];
+                cell_of_k[k + 1] = (uint16_t)c1; ++cnt[c1];
+                cell_of_k[k + 2] = (uint16_t)c2; ++cnt[c2];
+                cell_of_k[k + 3] = (uint16_t)c3; ++cnt[c3];
             }
         }
-        const float32x4_t x0v = vld1q_f32(x0_a);
-        const float32x4_t v0v = vld1q_f32(v0_a);
-        const float32x4_t t0v = vld1q_f32(t0_a);
-        const float32x4_t a0v = vld1q_f32(a0_a);
-        const float32x4_t phv = neon::phi1_f32(vminq_f32(vmulq_f32(a0v, t0v), vmax_e));
-        float32x4_t yv = vaddq_f32(x0v, vmulq_f32(vmulq_f32(v0v, t0v), phv));
-        if (check_low)  yv = vbslq_f32(vandq_u32(vcgeq_f32(xv, vxlo), vcltq_f32(yv, vxlo)), vxlo, yv);
-        if (check_high) yv = vbslq_f32(vandq_u32(vcleq_f32(xv, vxhi), vcgtq_f32(yv, vxhi)), vxhi, yv);
-        vst1q_f32(yp + k, yv);
-        if (LOG_D) {
-            const float32x4_t crv = vld1q_f32(cr_a);
-            const float32x4_t in_own = vmulq_f32(av, vbslq_f32(lvs, tauv, vt));
-            const float32x4_t after  = vbslq_f32(lvs, vaddq_f32(crv, vmulq_f32(a0v, t0v)), zero);
-            vst1q_f32(lp + k, vaddq_f32(in_own, after));
+        for (; k < m_tot; ++k) {
+            const int cl = cell_of_cpu(txp[k], f);
+            cell_of_k[k] = (uint16_t)cl;
+            ++cnt[cl];
+        }
+
+        // 2. Prefix sum offsets & scatter into L1 buckets
+        uint16_t acc = 0;
+        for (int c = 0; c < nc; ++c) {
+            off[c] = acc;
+            acc = (uint16_t)(acc + cnt[c]);
+        }
+        off[nc] = acc;
+        uint16_t cur[MAX_NC];
+        std::memcpy(cur, off, (size_t)nc * sizeof(uint16_t));
+        for (int i = 0; i < m_tot; ++i) {
+            const int cl = cell_of_k[i];
+            const int pos = cur[cl]++;
+            bx[pos]   = txp[i];
+            bidx[pos] = (uint16_t)i;
+        }
+
+        // 3. Process each non-empty cell with scalar constants in registers!
+        int last_m = 0;
+        for (int c = 0; c < nc; ++c) {
+            const int s = off[c], e = off[c + 1], len = e - s;
+            if (len == 0) continue;
+
+            const float xc = f.verts[c], xc1 = f.verts[c + 1];
+            const float vc = f.V[c], vc1 = f.V[c + 1];
+            const float a = f.slope[c];
+            const float phi_s = f.phi_stay[c];
+            // Interior cells (0 < c < nc - 1) only receive points in [xc, xc1], so vc*vc1 > 0 guarantees constant sign everywhere in the bucket!
+            const bool same_sign = (c > 0 && c < nc - 1) && ((vc * vc1) > 0.0f);
+
+            // Fast case A: identically zero velocity across cell c
+            if (vc == 0.0f && vc1 == 0.0f) {
+                flow_leaf_stay_f32<LOG_D>(
+                    bx + s, len, xc, xc1, vc, vc1, a, t_val, phi_s,
+                    check_low, check_high, (c > 0 && c < nc - 1), f.verts[0], f.verts[nc],
+                    by + s, LOG_D ? (bl + s) : nullptr);
+                continue;
+            }
+
+            // Fast case B: constant sign across the entire cell -> fixed direction, division-free tau!
+            if (same_sign) {
+                const bool dir_right = vc > 0.0f;
+                const int k_ah = c + (dir_right ? 1 : 0);
+                const float x_ah = f.verts[k_ah], V_ah = f.V[k_ah];
+                const float Q_ah = f.Q[k_ah];
+                const float inv_Vah = 1.0f / V_ah;
+                const float neg_cw = -a * inv_Vah;
+                const float neg_inv_a = (a != 0.0f) ? (-1.0f / a) : 0.0f;
+                const int lo = dir_right ? (c + 1) : f.stop_left[c];
+                const int hi = dir_right ? f.stop_right[c + 1 < nc ? c + 1 : nc] : (c - 1);
+                const bool can_exit_cell = dir_right ? (c < nc - 1) : (c > 0);
+                if (!can_exit_cell) {
+                    flow_leaf_stay_f32<LOG_D>(
+                        bx + s, len, xc, xc1, vc, vc1, a, t_val, phi_s,
+                        check_low, check_high, false, f.verts[0], f.verts[nc],
+                        by + s, LOG_D ? (bl + s) : nullptr);
+                    continue;
+                }
+
+                // Compute tau for ALL `len` points in cell `c` in 4-wide division-free NEON!
+                const float32x4_t vxc      = vdupq_n_f32(xc);
+                const float32x4_t vxc1     = vdupq_n_f32(xc1);
+                const float32x4_t vvc      = vdupq_n_f32(vc);
+                const float32x4_t vvc1     = vdupq_n_f32(vc1);
+                const float32x4_t va       = vdupq_n_f32(a);
+                const float32x4_t vphis    = vdupq_n_f32(phi_s);
+                const float32x4_t vx_ah    = vdupq_n_f32(x_ah);
+                const float32x4_t vneg_cw  = vdupq_n_f32(neg_cw);
+                const float32x4_t vinv_Vah = vdupq_n_f32(inv_Vah);
+                const float32x4_t vneg_ia  = vdupq_n_f32(neg_inv_a);
+
+                const int len4 = len & ~3;
+                // Pure L1 polynomial domain: |nw| <= 0.29..0.40 -> exact to < 1 ULP and zero divisions!
+                const float v_other = dir_right ? vc : vc1;
+                const float ratio_v = v_other / V_ah;
+                const bool ratio_safe = (ratio_v > 0.72f) && (ratio_v < 1.40f);
+
+                if (lo == hi) {
+                    // HUGE WIN: destination cell m == lo is CONSTANT for every leaving point in cell `c`!
+                    // ZERO binary searches AND register-constant phi1!
+                    const int ml = lo;
+                    const int ke = ml + (dir_right ? 0 : 1);
+                    const float x0 = f.verts[ke], v0 = f.V[ke], a0 = f.slope[ml];
+                    const float C_t = (float)((dir_right ? (double(Q_ah) - double(f.Q[ke]))
+                                                         : (double(f.Q[ke]) - double(Q_ah))) + double(t_val));
+                    const float cr = LOG_D ? (dir_right ? (f.W[ke] - f.W[k_ah]) : (f.W[k_ah] - f.W[ke])) : 0.0f;
+                    const float32x4_t vx0  = vdupq_n_f32(x0);
+                    const float32x4_t vv0  = vdupq_n_f32(v0);
+                    const float32x4_t va0  = vdupq_n_f32(a0);
+                    const float32x4_t vCt  = vdupq_n_f32(C_t);
+                    const float32x4_t vcr  = vdupq_n_f32(cr);
+                    const float32x4_t vneg1 = vdupq_n_f32(-1.0f);
+
+                    int j = 0;
+                    for (; j < len4; j += 4) {
+                        const float32x4_t xv = vld1q_f32(bx + s + j);
+                        const float32x4_t dx = vsubq_f32(vx_ah, xv);
+                        float32x4_t tauv;
+                        uint32x4_t ok;
+                        if (ratio_safe) {
+                            const float32x4_t nw = vmulq_f32(vneg_cw, dx);
+                            tauv = neon::tau_from_neg_w_f32(dx, nw, vinv_Vah, vneg_ia);
+                            ok = vcgtq_f32(nw, vdupq_n_f32(-0.999999f));
+                        } else {
+                            const float32x4_t fl = vsubq_f32(xv, vxc), fr = vsubq_f32(xv, vxc1);
+                            const float32x4_t vv = vbslq_f32(vcleq_f32(fl, vnegq_f32(fr)),
+                                                             vaddq_f32(vvc, vmulq_f32(va, fl)),
+                                                             vaddq_f32(vvc1, vmulq_f32(va, fr)));
+                            const float32x4_t ddv = vdivq_f32(dx, vv);
+                            const float32x4_t uv  = vmulq_f32(va, ddv);
+                            ok = vcgtq_f32(uv, vneg1);
+                            tauv = vmulq_f32(ddv, neon::lam_f32(vbslq_f32(ok, uv, zero)));
+                        }
+                        const uint32x4_t lvs = vandq_u32(ok, vcleq_f32(tauv, vt));
+                        const float32x4_t se = vmaxq_f32(vsubq_f32(vCt, tauv), zero);
+                        const float32x4_t z0 = vminq_f32(vmulq_f32(va0, se), vmax_e);
+                        const float32x4_t y_lv = vaddq_f32(vx0, vmulq_f32(vmulq_f32(vv0, se), neon::phi1_f32(z0)));
+                        float32x4_t yv = y_lv;
+                        if (vminvq_u32(lvs) != ~0u) {
+                            const float32x4_t fl = vsubq_f32(xv, vxc), fr = vsubq_f32(xv, vxc1);
+                            const float32x4_t vv = vbslq_f32(vcleq_f32(fl, vnegq_f32(fr)),
+                                                             vaddq_f32(vvc, vmulq_f32(va, fl)),
+                                                             vaddq_f32(vvc1, vmulq_f32(va, fr)));
+                            const float32x4_t y_st = vaddq_f32(xv, vmulq_f32(vmulq_f32(vv, vt), vphis));
+                            yv = vbslq_f32(lvs, y_lv, y_st);
+                        }
+                        if (check_low)  yv = vbslq_f32(vandq_u32(vcgeq_f32(xv, vxlo), vcltq_f32(yv, vxlo)), vxlo, yv);
+                        if (check_high) yv = vbslq_f32(vandq_u32(vcleq_f32(xv, vxhi), vcgtq_f32(yv, vxhi)), vxhi, yv);
+                        vst1q_f32(by + s + j, yv);
+                        if (LOG_D) {
+                            const float32x4_t ld_lv = vaddq_f32(vmulq_f32(va, tauv), vaddq_f32(vcr, vmulq_f32(va0, se)));
+                            const float32x4_t ld_st = vmulq_f32(va, vt);
+                            vst1q_f32(bl + s + j, vbslq_f32(lvs, ld_lv, ld_st));
+                        }
+                    }
+                    for (; j < len; ++j) {
+                        by[s + j] = flow_point_cpu<float, LOG_D>(bx[s + j], f, last_m, LOG_D ? (bl + s + j) : nullptr);
+                    }
+                    continue;
+                }
+
+                // General multi-destination cell (lo < hi): 4-wide NEON tau -> branchless search_m -> 4-wide NEON phi1!
+                const float32x4_t vneg1 = vdupq_n_f32(-1.0f);
+                int j = 0;
+                for (; j < len4; j += 4) {
+                    const float32x4_t xv = vld1q_f32(bx + s + j);
+                    const float32x4_t dx = vsubq_f32(vx_ah, xv);
+                    float32x4_t tauv;
+                    uint32x4_t ok;
+                    if (ratio_safe) {
+                        const float32x4_t nw = vmulq_f32(vneg_cw, dx);
+                        tauv = neon::tau_from_neg_w_f32(dx, nw, vinv_Vah, vneg_ia);
+                        ok = vcgtq_f32(nw, vdupq_n_f32(-0.999999f));
+                    } else {
+                        const float32x4_t fl = vsubq_f32(xv, vxc), fr = vsubq_f32(xv, vxc1);
+                        const float32x4_t vv = vbslq_f32(vcleq_f32(fl, vnegq_f32(fr)),
+                                                         vaddq_f32(vvc, vmulq_f32(va, fl)),
+                                                         vaddq_f32(vvc1, vmulq_f32(va, fr)));
+                        const float32x4_t ddv = vdivq_f32(dx, vv);
+                        const float32x4_t uv  = vmulq_f32(va, ddv);
+                        ok = vcgtq_f32(uv, vneg1);
+                        tauv = vmulq_f32(ddv, neon::lam_f32(vbslq_f32(ok, uv, zero)));
+                    }
+                    const uint32x4_t lvs = vandq_u32(ok, vcleq_f32(tauv, vt));
+                    if (vmaxvq_u32(lvs) == 0u) {
+                        // All 4 lanes stay!
+                        const float32x4_t fl = vsubq_f32(xv, vxc), fr = vsubq_f32(xv, vxc1);
+                        const float32x4_t vv = vbslq_f32(vcleq_f32(fl, vnegq_f32(fr)),
+                                                         vaddq_f32(vvc, vmulq_f32(va, fl)),
+                                                         vaddq_f32(vvc1, vmulq_f32(va, fr)));
+                        float32x4_t yv = vaddq_f32(xv, vmulq_f32(vmulq_f32(vv, vt), vphis));
+                        if (check_low)  yv = vbslq_f32(vandq_u32(vcgeq_f32(xv, vxlo), vcltq_f32(yv, vxlo)), vxlo, yv);
+                        if (check_high) yv = vbslq_f32(vandq_u32(vcleq_f32(xv, vxhi), vcgtq_f32(yv, vxhi)), vxhi, yv);
+                        vst1q_f32(by + s + j, yv);
+                        if (LOG_D) vst1q_f32(bl + s + j, vmulq_f32(va, vt));
+                        continue;
+                    }
+                    float tau_a[4], x0_a[4], v0_a[4], t0_a[4], a0_a[4], cr_a[4];
+                    uint32_t lvs_a[4];
+                    vst1q_f32(tau_a, tauv);
+                    vst1q_u32(lvs_a, lvs);
+                    for (int l = 0; l < 4; ++l) {
+                        if (lvs_a[l]) {
+                            const float spare = t_val - tau_a[l];
+                            const float clk = dir_right ? (Q_ah + spare) : (Q_ah - spare);
+                            const int ml = search_m(f.Q, clk, lo, hi);
+                            const int ke = ml + (dir_right ? 0 : 1);
+                            float se = dir_right ? (clk - f.Q[ke]) : (f.Q[ke] - clk);
+                            if (se < 0.0f) se = 0.0f;
+                            x0_a[l] = f.verts[ke];
+                            v0_a[l] = f.V[ke];
+                            t0_a[l] = se;
+                            a0_a[l] = f.slope[ml];
+                            if (LOG_D) cr_a[l] = dir_right ? (f.W[ke] - f.W[k_ah]) : (f.W[k_ah] - f.W[ke]);
+                        } else {
+                            const float xl = bx[s + j + l];
+                            const float fl = xl - xc, fr = xl - xc1;
+                            x0_a[l] = xl;
+                            v0_a[l] = (fl <= -fr) ? (vc + a * fl) : (vc1 + a * fr);
+                            t0_a[l] = t_val;
+                            a0_a[l] = a;
+                            if (LOG_D) cr_a[l] = 0.0f;
+                        }
+                    }
+                    const float32x4_t x0v = vld1q_f32(x0_a);
+                    const float32x4_t v0v = vld1q_f32(v0_a);
+                    const float32x4_t t0v = vld1q_f32(t0_a);
+                    const float32x4_t a0v = vld1q_f32(a0_a);
+                    const float32x4_t phv = neon::phi1_f32(vminq_f32(vmulq_f32(a0v, t0v), vmax_e));
+                    float32x4_t yv = vaddq_f32(x0v, vmulq_f32(vmulq_f32(v0v, t0v), phv));
+                    if (check_low)  yv = vbslq_f32(vandq_u32(vcgeq_f32(xv, vxlo), vcltq_f32(yv, vxlo)), vxlo, yv);
+                    if (check_high) yv = vbslq_f32(vandq_u32(vcleq_f32(xv, vxhi), vcgtq_f32(yv, vxhi)), vxhi, yv);
+                    vst1q_f32(by + s + j, yv);
+                    if (LOG_D) {
+                        const float32x4_t crv = vld1q_f32(cr_a);
+                        const float32x4_t in_own = vmulq_f32(va, vbslq_f32(lvs, tauv, vt));
+                        const float32x4_t after  = vbslq_f32(lvs, vaddq_f32(crv, vmulq_f32(a0v, t0v)), zero);
+                        vst1q_f32(bl + s + j, vaddq_f32(in_own, after));
+                    }
+                }
+                for (; j < len; ++j) {
+                    by[s + j] = flow_point_cpu<float, LOG_D>(bx[s + j], f, last_m, LOG_D ? (bl + s + j) : nullptr);
+                }
+                continue;
+            }
+
+            // Sign-changing cell (rare: velocity crosses 0 inside cell c): scalar point loop with stay threshold
+            for (int j = 0; j < len; ++j) {
+                by[s + j] = flow_point_cpu<float, LOG_D>(bx[s + j], f, last_m, LOG_D ? (bl + s + j) : nullptr);
+            }
+        }
+
+        // 4. Scatter L1 results back to original point indices (typ[0..2047] is 8 KB -> 100% L1 hits!)
+        for (int i = 0; i < m_tot; ++i) {
+            const int dst = bidx[i];
+            typ[dst] = by[i];
+            if (LOG_D) tlp[dst] = bl[i];
         }
     }
-    int last_m = 0;
-    for (; k < n; ++k) {
-        yp[k] = flow_point_cpu<float, LOG_D>(xp[k], f, last_m, LOG_D ? (lp + k) : nullptr);
+}
+
+// L1-tiled, stay-filtered, 4-wide NEON forward kernel for UNSORTED points (f32).
+template <bool LOG_D>
+DW_NOINLINE void flow_leaf_general_f32(
+    const float* __restrict__ xp, const int64_t n, const CpuField<float>& f,
+    float* __restrict__ yp, float* __restrict__ lp) {
+    if (f.nc <= 256 && n >= 64) {
+        flow_leaf_bucketed_f32<LOG_D>(xp, n, f, yp, lp);
+        return;
+    }
+    constexpr int TILE = 256;
+    const int nc = f.nc;
+    const float t_val = f.t;
+    const float32x4_t zero   = vdupq_n_f32(0.0f);
+    const float32x4_t one    = vdupq_n_f32(1.0f);
+    const float32x4_t vt     = vdupq_n_f32(t_val);
+    const float32x4_t vmax_e = vdupq_n_f32(80.0f);
+    const float32x4_t vxlo   = vdupq_n_f32(f.verts[0]);
+    const float32x4_t vxhi   = vdupq_n_f32(f.verts[nc]);
+    const float32x4_t vxmin  = vdupq_n_f32(f.xmin);
+    const float32x4_t vw     = vdupq_n_f32(f.width);
+    const float32x4_t vcmaxf = vdupq_n_f32((float)(nc - 1));
+    const bool check_low  = f.contained && (f.V[0] >= 0.0f);
+    const bool check_high = f.contained && (f.V[nc] <= 0.0f);
+    const bool uniform    = f.uniform;
+
+    alignas(64) int   cand_idx[TILE + 4];
+    alignas(64) int   cand_c[TILE + 4];
+    alignas(64) int   cand_k[TILE + 4];
+    alignas(64) uint8_t cand_r[TILE + 4];
+    alignas(64) float cand_x[TILE + 4];
+    alignas(64) float cand_v[TILE + 4];
+    alignas(64) float cand_a[TILE + 4];
+    alignas(64) float cand_dx[TILE + 4];
+    alignas(64) float cand_tau[TILE + 4];
+    alignas(64) uint32_t cand_lvs[TILE + 4];
+
+    alignas(64) int   lv_idx[TILE + 4];
+    alignas(64) float lv_x[TILE + 4];
+    alignas(64) float lv_x0[TILE + 4];
+    alignas(64) float lv_v0[TILE + 4];
+    alignas(64) float lv_t0[TILE + 4];
+    alignas(64) float lv_a0[TILE + 4];
+    alignas(64) float lv_a[TILE + 4];
+    alignas(64) float lv_tau[TILE + 4];
+    alignas(64) float lv_cr[TILE + 4];
+
+    for (int64_t base = 0; base < n; base += TILE) {
+        const int m_tot = (int)std::min<int64_t>(TILE, n - base);
+        const float* txp = xp + base;
+        float* typ = yp + base;
+        float* tlp = LOG_D ? (lp + base) : nullptr;
+        int n_cand = 0;
+
+        // ---- PASS 1: vector cell_of + v(x) + stay fast-path + candidate compaction ----
+        int k = 0;
+        for (; k + 4 <= m_tot; k += 4) {
+            const float32x4_t xv = vld1q_f32(txp + k);
+            int c0, c1, c2, c3;
+            if (uniform) {
+                const float32x4_t qf = vrndmq_f32(vdivq_f32(vsubq_f32(xv, vxmin), vw));
+                // NaN-safe clamp: !(qf > 0) -> 0; qf >= nc-1 -> nc-1
+                const float32x4_t qpos = vbslq_f32(vcgtq_f32(qf, zero), qf, zero);
+                const float32x4_t qcl  = vbslq_f32(vcgeq_f32(qpos, vcmaxf), vcmaxf, qpos);
+                const int32x4_t cv = vcvtq_s32_f32(qcl);
+                c0 = vgetq_lane_s32(cv, 0); c1 = vgetq_lane_s32(cv, 1);
+                c2 = vgetq_lane_s32(cv, 2); c3 = vgetq_lane_s32(cv, 3);
+            } else {
+                c0 = cell_of_cpu(txp[k + 0], f); c1 = cell_of_cpu(txp[k + 1], f);
+                c2 = cell_of_cpu(txp[k + 2], f); c3 = cell_of_cpu(txp[k + 3], f);
+            }
+            const float32x4_t vxc  = {f.verts[c0],     f.verts[c1],     f.verts[c2],     f.verts[c3]};
+            const float32x4_t vxc1 = {f.verts[c0 + 1], f.verts[c1 + 1], f.verts[c2 + 1], f.verts[c3 + 1]};
+            const float32x4_t vvc  = {f.V[c0],         f.V[c1],         f.V[c2],         f.V[c3]};
+            const float32x4_t vvc1 = {f.V[c0 + 1],     f.V[c1 + 1],     f.V[c2 + 1],     f.V[c3 + 1]};
+            const float32x4_t av   = {f.slope[c0],     f.slope[c1],     f.slope[c2],     f.slope[c3]};
+            const float32x4_t phs  = {f.phi_stay[c0],  f.phi_stay[c1],  f.phi_stay[c2],  f.phi_stay[c3]};
+            const float32x4_t trv  = {f.x_thresh_r[c0], f.x_thresh_r[c1], f.x_thresh_r[c2], f.x_thresh_r[c3]};
+            const float32x4_t tlv  = {f.x_thresh_l[c0], f.x_thresh_l[c1], f.x_thresh_l[c2], f.x_thresh_l[c3]};
+
+            const float32x4_t fl = vsubq_f32(xv, vxc);
+            const float32x4_t fr = vsubq_f32(xv, vxc1);
+            const float32x4_t vv = vbslq_f32(
+                vcleq_f32(fl, vnegq_f32(fr)),
+                vaddq_f32(vvc, vmulq_f32(av, fl)),
+                vaddq_f32(vvc1, vmulq_f32(av, fr)));
+
+            // Write stay prediction for all 4 lanes (0 log, 0 exp, 0 search!)
+            float32x4_t yv = vaddq_f32(xv, vmulq_f32(vmulq_f32(vv, vt), phs));
+            if (check_low)  yv = vbslq_f32(vandq_u32(vcgeq_f32(xv, vxlo), vcltq_f32(yv, vxlo)), vxlo, yv);
+            if (check_high) yv = vbslq_f32(vandq_u32(vcleq_f32(xv, vxhi), vcgtq_f32(yv, vxhi)), vxhi, yv);
+            vst1q_f32(typ + k, yv);
+            if (LOG_D) vst1q_f32(tlp + k, vmulq_f32(av, vt));
+
+            // Check stay_guaranteed mask in NEON: (v == 0) || (v > 0 ? x < tr : x > tl)
+            const uint32x4_t is_pos  = vcgtq_f32(vv, zero);
+            const uint32x4_t is_zero = vceqq_f32(vv, zero);
+            const uint32x4_t stay_m  = vorrq_u32(is_zero, vbslq_u32(is_pos, vcltq_f32(xv, trv), vcgtq_f32(xv, tlv)));
+            if (vminvq_u32(stay_m) == ~0u) continue;  // all 4 lanes stay -> done!
+
+            // At least one lane might leave: compact only the non-stay lanes that can cross!
+            const int cs[4] = {c0, c1, c2, c3};
+            float v_arr[4], a_arr[4];
+            uint32_t stay_arr[4];
+            vst1q_f32(v_arr, vv);
+            vst1q_f32(a_arr, av);
+            vst1q_u32(stay_arr, stay_m);
+            for (int l = 0; l < 4; ++l) {
+                if (stay_arr[l]) continue;
+                const float vl = v_arr[l];
+                const int cl = cs[l];
+                const bool rl = vl > 0.0f;
+                const int kl = cl + (rl ? 1 : 0);
+                if ((vl != 0.0f) && (f.V[kl] * vl > 0.0f) && (rl ? cl < nc - 1 : cl > 0)) {
+                    const int j = n_cand++;
+                    cand_idx[j] = k + l;
+                    cand_c[j]   = cl;
+                    cand_k[j]   = kl;
+                    cand_r[j]   = rl ? 1 : 0;
+                    cand_x[j]   = txp[k + l];
+                    cand_v[j]   = vl;
+                    cand_a[j]   = a_arr[l];
+                    cand_dx[j]  = f.verts[kl] - txp[k + l];
+                }
+            }
+        }
+        // Tail < 4 points
+        int last_m = 0;
+        for (; k < m_tot; ++k) {
+            typ[k] = flow_point_cpu<float, LOG_D>(txp[k], f, last_m, LOG_D ? (tlp + k) : nullptr);
+        }
+
+        if (n_cand == 0) continue;
+
+        // Pad candidate tail to multiple of 4 with safe dummy entries (v=1, dx=0, a=0)
+        const int n_cand4 = (n_cand + 3) & ~3;
+        for (int j = n_cand; j < n_cand4; ++j) {
+            cand_v[j] = 1.0f; cand_a[j] = 0.0f; cand_dx[j] = 0.0f;
+        }
+
+        // ---- PASS 2: contiguous 4-wide NEON lam_f32 on candidates -> search_m on leaving points ----
+        const float32x4_t vneg1 = vdupq_n_f32(-1.0f);
+        for (int j = 0; j < n_cand4; j += 4) {
+            const float32x4_t dxv  = vld1q_f32(cand_dx + j);
+            const float32x4_t vv   = vld1q_f32(cand_v + j);
+            const float32x4_t av   = vld1q_f32(cand_a + j);
+            const float32x4_t ddv  = vdivq_f32(dxv, vv);
+            const float32x4_t uv   = vmulq_f32(av, ddv);
+            const uint32x4_t ok    = vcgtq_f32(uv, vneg1);
+            const float32x4_t lm   = neon::lam_f32(vbslq_f32(ok, uv, zero));
+            const float32x4_t tauv = vmulq_f32(ddv, lm);
+            const uint32x4_t lvs   = vandq_u32(ok, vcleq_f32(tauv, vt));
+            vst1q_f32(cand_tau + j, tauv);
+            vst1q_u32(cand_lvs + j, lvs);
+        }
+
+        int n_lv = 0;
+        for (int j = 0; j < n_cand; ++j) {
+            if (!cand_lvs[j]) continue;
+            const int cl = cand_c[j];
+            const int kl = cand_k[j];
+            const bool rl = cand_r[j] != 0;
+            const float spare = t_val - cand_tau[j];
+            const float clk = rl ? (f.Q[kl] + spare) : (f.Q[kl] - spare);
+            const int lo = rl ? cl + 1 : f.stop_left[cl];
+            const int hi = rl ? f.stop_right[cl + 1 < nc ? cl + 1 : nc] : cl - 1;
+            const int ml = search_m(f.Q, clk, lo, hi);
+            const int ke = ml + (rl ? 0 : 1);
+            float se = rl ? (clk - f.Q[ke]) : (f.Q[ke] - clk);
+            if (se < 0.0f) se = 0.0f;
+            const int p = n_lv++;
+            lv_idx[p] = cand_idx[j];
+            lv_x[p]   = cand_x[j];
+            lv_x0[p]  = f.verts[ke];
+            lv_v0[p]  = f.V[ke];
+            lv_t0[p]  = se;
+            lv_a0[p]  = f.slope[ml];
+            if (LOG_D) {
+                lv_a[p]   = cand_a[j];
+                lv_tau[p] = cand_tau[j];
+                lv_cr[p]  = rl ? (f.W[ke] - f.W[kl]) : (f.W[kl] - f.W[ke]);
+            }
+        }
+        if (n_lv == 0) continue;
+
+        const int n_lv4 = (n_lv + 3) & ~3;
+        for (int p = n_lv; p < n_lv4; ++p) {
+            lv_x[p] = 0.0f; lv_x0[p] = 0.0f; lv_v0[p] = 0.0f; lv_t0[p] = 0.0f; lv_a0[p] = 0.0f;
+            if (LOG_D) { lv_a[p] = 0.0f; lv_tau[p] = 0.0f; lv_cr[p] = 0.0f; }
+        }
+
+        // ---- PASS 3: contiguous 4-wide NEON phi1_f32 on leaving points -> scatter to typ / tlp ----
+        for (int p = 0; p < n_lv4; p += 4) {
+            const float32x4_t x0v = vld1q_f32(lv_x0 + p);
+            const float32x4_t v0v = vld1q_f32(lv_v0 + p);
+            const float32x4_t t0v = vld1q_f32(lv_t0 + p);
+            const float32x4_t a0v = vld1q_f32(lv_a0 + p);
+            const float32x4_t phv = neon::phi1_f32(vminq_f32(vmulq_f32(a0v, t0v), vmax_e));
+            float32x4_t yv = vaddq_f32(x0v, vmulq_f32(vmulq_f32(v0v, t0v), phv));
+            if (check_low || check_high) {
+                const float32x4_t xv = vld1q_f32(lv_x + p);
+                if (check_low)  yv = vbslq_f32(vandq_u32(vcgeq_f32(xv, vxlo), vcltq_f32(yv, vxlo)), vxlo, yv);
+                if (check_high) yv = vbslq_f32(vandq_u32(vcleq_f32(xv, vxhi), vcgtq_f32(yv, vxhi)), vxhi, yv);
+            }
+            float y_out[4];
+            vst1q_f32(y_out, yv);
+            const int lim = std::min(4, n_lv - p);
+            for (int l = 0; l < lim; ++l) typ[lv_idx[p + l]] = y_out[l];
+            if (LOG_D) {
+                const float32x4_t av  = vld1q_f32(lv_a + p);
+                const float32x4_t tv  = vld1q_f32(lv_tau + p);
+                const float32x4_t crv = vld1q_f32(lv_cr + p);
+                const float32x4_t ldv = vaddq_f32(vmulq_f32(av, tv), vaddq_f32(crv, vmulq_f32(a0v, t0v)));
+                float ld_out[4];
+                vst1q_f32(ld_out, ldv);
+                for (int l = 0; l < lim; ++l) tlp[lv_idx[p + l]] = ld_out[l];
+            }
+        }
     }
 }
 
@@ -1764,6 +2185,405 @@ DW_NOINLINE void grad_leaf_leave_run_f32(
     out_weight  += vaddvq_f64(acc_dt);
 }
 
+// L1-tiled, stay-filtered, 4-wide NEON backward kernel for UNSORTED points (f32).
+// Replaces the 100% scalar fallback on unsorted float32 inputs:
+// - Stay points execute in 4-wide NEON using precomputed growth_stay/phi_stay/psi_stay (0 log, 0 exp).
+// - Candidate-leaving points are compacted in L1 for contiguous 4-wide NEON lam_f32 + gamma_f32,
+//   branchless search_m ONLY for points that actually leave, and contiguous 4-wide NEON exp_phi1_psi_f32.
+template <bool HAS_GY, bool HAS_GL, bool NEED_X>
+DW_NOINLINE void grad_leaf_general_f32(
+    const float* __restrict__ x_row, const float* __restrict__ gy_row, const float* __restrict__ gl_row,
+    const int64_t start, const int64_t stop, const CpuField<float>& f,
+    float* __restrict__ dV_b, float* __restrict__ ends_b, double& weight_acc, float* __restrict__ dx_row) {
+    constexpr int TILE = 256;
+    const int nc = f.nc;
+    const float t_val = f.t;
+    const float t2 = t_val * t_val;
+    const float32x4_t zero   = vdupq_n_f32(0.0f);
+    const float32x4_t one    = vdupq_n_f32(1.0f);
+    const float32x4_t vt     = vdupq_n_f32(t_val);
+    const float32x4_t vt2    = vdupq_n_f32(t2);
+    const float32x4_t vmax_e = vdupq_n_f32(80.0f);
+    const float32x4_t vxlo   = vdupq_n_f32(f.verts[0]);
+    const float32x4_t vxhi   = vdupq_n_f32(f.verts[nc]);
+    const float32x4_t vxmin  = vdupq_n_f32(f.xmin);
+    const float32x4_t vw     = vdupq_n_f32(f.width);
+    const float32x4_t vcmaxf = vdupq_n_f32((float)(nc - 1));
+    const bool check_low  = HAS_GY && f.contained && (f.V[0] >= 0.0f);
+    const bool check_high = HAS_GY && f.contained && (f.V[nc] <= 0.0f);
+    const bool any_c      = check_low || check_high;
+    const bool uniform    = f.uniform;
+    const float inv_w_u   = uniform ? (1.0f / f.width) : 0.0f;
+
+    alignas(64) int      cand_idx[TILE + 4];
+    alignas(64) int      cand_c[TILE + 4];
+    alignas(64) int      cand_k[TILE + 4];
+    alignas(64) uint8_t  cand_r[TILE + 4];
+    alignas(64) float    cand_x[TILE + 4];
+    alignas(64) float    cand_v[TILE + 4];
+    alignas(64) float    cand_a[TILE + 4];
+    alignas(64) float    cand_dx[TILE + 4];
+    alignas(64) float    cand_gy[TILE + 4];
+    alignas(64) float    cand_gl[TILE + 4];
+    alignas(64) float    cand_ddv[TILE + 4];
+    alignas(64) float    cand_tau[TILE + 4];
+    alignas(64) float    cand_atau[TILE + 4];
+    alignas(64) float    cand_gam[TILE + 4];
+    alignas(64) uint32_t cand_lvs[TILE + 4];
+
+    alignas(64) int     lv_idx[TILE + 4];
+    alignas(64) int     lv_c[TILE + 4];
+    alignas(64) int     lv_m[TILE + 4];
+    alignas(64) uint8_t lv_r[TILE + 4];
+    alignas(64) float   lv_x[TILE + 4];
+    alignas(64) float   lv_v[TILE + 4];
+    alignas(64) float   lv_a[TILE + 4];
+    alignas(64) float   lv_xc[TILE + 4];
+    alignas(64) float   lv_xc1[TILE + 4];
+    alignas(64) float   lv_inv_ho[TILE + 4];
+    alignas(64) float   lv_dx[TILE + 4];
+    alignas(64) float   lv_Vah[TILE + 4];
+    alignas(64) float   lv_ddv[TILE + 4];
+    alignas(64) float   lv_gam[TILE + 4];
+    alignas(64) float   lv_x0[TILE + 4];
+    alignas(64) float   lv_v0[TILE + 4];
+    alignas(64) float   lv_se[TILE + 4];
+    alignas(64) float   lv_a0[TILE + 4];
+    alignas(64) float   lv_inv_hl[TILE + 4];
+    alignas(64) float   lv_gy[TILE + 4];
+    alignas(64) float   lv_gl[TILE + 4];
+
+    float64x2_t acc_dt = vdupq_n_f64(0.0);
+    int last_m = 0;
+
+    auto finish_stay_scalar = [&](const int idx, const int cl, const float xl, const float vl, const float al,
+                                  float gyl, const float gll) {
+        const float ph = f.phi_stay[cl], gr = f.growth_stay[cl], ps = f.psi_stay[cl];
+        if (any_c) {
+            const float yv = xl + (vl * t_val) * ph;
+            if ((check_low && xl >= f.verts[0] && yv < f.verts[0]) ||
+                (check_high && xl <= f.verts[nc] && yv > f.verts[nc])) gyl = 0.0f;
+        }
+        const float v_end = vl * gr;
+        const float w = HAS_GL ? (gyl * v_end + gll * al) : (gyl * v_end);
+        weight_acc += (double)w;
+        const float inv_h = uniform ? inv_w_u : (1.0f / (f.verts[cl + 1] - f.verts[cl]));
+        const float fl = (xl - f.verts[cl]) * inv_h;
+        const float fr = (f.verts[cl + 1] - xl) * inv_h;
+        const float flat = t_val * ph;
+        const float tilt = (vl * inv_h) * t2 * ps;
+        float ol = gyl * (fr * flat - tilt);
+        float or_ = gyl * (fl * flat + tilt);
+        if (HAS_GL) {
+            const float st = gll * t_val * inv_h;
+            ol -= st;
+            or_ += st;
+        }
+        dV_b[cl]     += ol;
+        dV_b[cl + 1] += or_;
+        if (NEED_X) dx_row[idx] = gyl * gr;
+    };
+
+    for (int64_t base = start; base < stop; base += TILE) {
+        const int m_tot = (int)std::min<int64_t>(TILE, stop - base);
+        const float* txp  = x_row + base;
+        const float* tgyp = HAS_GY ? (gy_row + base) : nullptr;
+        const float* tglp = HAS_GL ? (gl_row + base) : nullptr;
+        float* tdxp       = NEED_X ? (dx_row + base) : nullptr;
+        int n_cand = 0;
+
+        // ---- PASS 1: vector cell_of + v(x) + stay-path (0 log, 0 exp) + compaction ----
+        int k = 0;
+        for (; k + 4 <= m_tot; k += 4) {
+            const float32x4_t xv = vld1q_f32(txp + k);
+            int c0, c1, c2, c3;
+            if (uniform) {
+                const float32x4_t qf = vrndmq_f32(vdivq_f32(vsubq_f32(xv, vxmin), vw));
+                const float32x4_t qpos = vbslq_f32(vcgtq_f32(qf, zero), qf, zero);
+                const float32x4_t qcl  = vbslq_f32(vcgeq_f32(qpos, vcmaxf), vcmaxf, qpos);
+                const int32x4_t cv = vcvtq_s32_f32(qcl);
+                c0 = vgetq_lane_s32(cv, 0); c1 = vgetq_lane_s32(cv, 1);
+                c2 = vgetq_lane_s32(cv, 2); c3 = vgetq_lane_s32(cv, 3);
+            } else {
+                c0 = cell_of_cpu(txp[k + 0], f); c1 = cell_of_cpu(txp[k + 1], f);
+                c2 = cell_of_cpu(txp[k + 2], f); c3 = cell_of_cpu(txp[k + 3], f);
+            }
+            const float32x4_t vxc  = {f.verts[c0],     f.verts[c1],     f.verts[c2],     f.verts[c3]};
+            const float32x4_t vxc1 = {f.verts[c0 + 1], f.verts[c1 + 1], f.verts[c2 + 1], f.verts[c3 + 1]};
+            const float32x4_t vvc  = {f.V[c0],         f.V[c1],         f.V[c2],         f.V[c3]};
+            const float32x4_t vvc1 = {f.V[c0 + 1],     f.V[c1 + 1],     f.V[c2 + 1],     f.V[c3 + 1]};
+            const float32x4_t av   = {f.slope[c0],     f.slope[c1],     f.slope[c2],     f.slope[c3]};
+            const float32x4_t trv  = {f.x_thresh_r[c0], f.x_thresh_r[c1], f.x_thresh_r[c2], f.x_thresh_r[c3]};
+            const float32x4_t tlv  = {f.x_thresh_l[c0], f.x_thresh_l[c1], f.x_thresh_l[c2], f.x_thresh_l[c3]};
+
+            const float32x4_t fl_raw = vsubq_f32(xv, vxc);
+            const float32x4_t fr_raw = vsubq_f32(xv, vxc1);
+            const float32x4_t vv = vbslq_f32(
+                vcleq_f32(fl_raw, vnegq_f32(fr_raw)),
+                vaddq_f32(vvc, vmulq_f32(av, fl_raw)),
+                vaddq_f32(vvc1, vmulq_f32(av, fr_raw)));
+
+            const uint32x4_t is_pos  = vcgtq_f32(vv, zero);
+            const uint32x4_t is_zero = vceqq_f32(vv, zero);
+            const uint32x4_t stay_m  = vorrq_u32(is_zero, vbslq_u32(is_pos, vcltq_f32(xv, trv), vcgtq_f32(xv, tlv)));
+            const uint32_t min_stay = vminvq_u32(stay_m);
+
+            if (min_stay == ~0u) {
+                // Fast path: all 4 lanes stay -> pure 4-wide NEON (0 log, 0 exp)!
+                const float32x4_t phs = {f.phi_stay[c0],    f.phi_stay[c1],    f.phi_stay[c2],    f.phi_stay[c3]};
+                const float32x4_t grs = {f.growth_stay[c0], f.growth_stay[c1], f.growth_stay[c2], f.growth_stay[c3]};
+                const float32x4_t pss = {f.psi_stay[c0],    f.psi_stay[c1],    f.psi_stay[c2],    f.psi_stay[c3]};
+                float32x4_t gy = HAS_GY ? vld1q_f32(tgyp + k) : zero;
+                const float32x4_t gl = HAS_GL ? vld1q_f32(tglp + k) : zero;
+                if (any_c) {
+                    const float32x4_t yv = vaddq_f32(xv, vmulq_f32(vmulq_f32(vv, vt), phs));
+                    uint32x4_t held = vdupq_n_u32(0);
+                    if (check_low)  held = vorrq_u32(held, vandq_u32(vcgeq_f32(xv, vxlo), vcltq_f32(yv, vxlo)));
+                    if (check_high) held = vorrq_u32(held, vandq_u32(vcleq_f32(xv, vxhi), vcgtq_f32(yv, vxhi)));
+                    gy = vbslq_f32(held, zero, gy);
+                }
+                const float32x4_t v_end = vmulq_f32(vv, grs);
+                const float32x4_t wv = HAS_GL ? vfmaq_f32(vmulq_f32(gy, v_end), gl, av) : vmulq_f32(gy, v_end);
+                acc_dt = vaddq_f64(acc_dt, vcvt_f64_f32(vget_low_f32(wv)));
+                acc_dt = vaddq_f64(acc_dt, vcvt_f64_f32(vget_high_f32(wv)));
+                const float32x4_t inv_h = uniform ? vdupq_n_f32(inv_w_u) : vdivq_f32(one, vsubq_f32(vxc1, vxc));
+                const float32x4_t fl = vmulq_f32(fl_raw, inv_h);
+                const float32x4_t fr = vmulq_f32(vsubq_f32(vxc1, xv), inv_h);
+                const float32x4_t flat = vmulq_f32(vt, phs);
+                const float32x4_t tilt = vmulq_f32(vmulq_f32(vmulq_f32(vv, inv_h), vt2), pss);
+                float32x4_t ol  = vmulq_f32(gy, vsubq_f32(vmulq_f32(fr, flat), tilt));
+                float32x4_t or_ = vmulq_f32(gy, vfmaq_f32(tilt, fl, flat));
+                if (HAS_GL) {
+                    const float32x4_t st = vmulq_f32(vmulq_f32(gl, vt), inv_h);
+                    ol  = vsubq_f32(ol, st);
+                    or_ = vaddq_f32(or_, st);
+                }
+                float ol_a[4], or_a[4];
+                vst1q_f32(ol_a, ol); vst1q_f32(or_a, or_);
+                dV_b[c0] += ol_a[0]; dV_b[c0 + 1] += or_a[0];
+                dV_b[c1] += ol_a[1]; dV_b[c1 + 1] += or_a[1];
+                dV_b[c2] += ol_a[2]; dV_b[c2 + 1] += or_a[2];
+                dV_b[c3] += ol_a[3]; dV_b[c3 + 1] += or_a[3];
+                if (NEED_X) vst1q_f32(tdxp + k, vmulq_f32(gy, grs));
+                continue;
+            }
+
+            const int cs[4] = {c0, c1, c2, c3};
+            float v_arr[4], a_arr[4];
+            uint32_t stay_arr[4];
+            vst1q_f32(v_arr, vv);
+            vst1q_f32(a_arr, av);
+            vst1q_u32(stay_arr, stay_m);
+            for (int l = 0; l < 4; ++l) {
+                const int cl = cs[l];
+                const float xl = txp[k + l];
+                const float vl = v_arr[l];
+                const float al = a_arr[l];
+                const float gyl = HAS_GY ? tgyp[k + l] : 0.0f;
+                const float gll = HAS_GL ? tglp[k + l] : 0.0f;
+                if (stay_arr[l]) {
+                    finish_stay_scalar((int)(base + k + l), cl, xl, vl, al, gyl, gll);
+                } else {
+                    const bool rl = vl > 0.0f;
+                    const int kl = cl + (rl ? 1 : 0);
+                    if ((vl != 0.0f) && (f.V[kl] * vl > 0.0f) && (rl ? cl < nc - 1 : cl > 0)) {
+                        const int j = n_cand++;
+                        cand_idx[j] = (int)(base + k + l);
+                        cand_c[j]   = cl;
+                        cand_k[j]   = kl;
+                        cand_r[j]   = rl ? 1 : 0;
+                        cand_x[j]   = xl;
+                        cand_v[j]   = vl;
+                        cand_a[j]   = al;
+                        cand_dx[j]  = f.verts[kl] - xl;
+                        cand_gy[j]  = gyl;
+                        cand_gl[j]  = gll;
+                    } else {
+                        finish_stay_scalar((int)(base + k + l), cl, xl, vl, al, gyl, gll);
+                    }
+                }
+            }
+        }
+        // Tail < 4 points
+        for (; k < m_tot; ++k) {
+            grad_point_cpu<float, HAS_GY, HAS_GL, NEED_X>(
+                txp[k], f, HAS_GY ? tgyp[k] : 0.0f, HAS_GL ? tglp[k] : 0.0f,
+                last_m, dV_b, ends_b, weight_acc, NEED_X ? (tdxp + k) : nullptr);
+        }
+
+        if (n_cand == 0) continue;
+
+        const int n_cand4 = (n_cand + 3) & ~3;
+        for (int j = n_cand; j < n_cand4; ++j) {
+            cand_v[j] = 1.0f; cand_a[j] = 0.0f; cand_dx[j] = 0.0f;
+        }
+
+        // ---- PASS 2: contiguous 4-wide NEON lam_f32 + gamma_f32 on candidates ----
+        const float32x4_t vneg1 = vdupq_n_f32(-1.0f);
+        for (int j = 0; j < n_cand4; j += 4) {
+            const float32x4_t dxv  = vld1q_f32(cand_dx + j);
+            const float32x4_t vv   = vld1q_f32(cand_v + j);
+            const float32x4_t av   = vld1q_f32(cand_a + j);
+            const float32x4_t ddv  = vdivq_f32(dxv, vv);
+            const float32x4_t uv   = vmulq_f32(av, ddv);
+            const uint32x4_t ok    = vcgtq_f32(uv, vneg1);
+            const float32x4_t us   = vbslq_f32(ok, uv, zero);
+            float32x4_t l1p, lm, lhi, llo;
+            neon::log1p_lam_f32(us, l1p, lm, &lhi, &llo);
+            const float32x4_t tauv = vmulq_f32(ddv, lm);
+            const uint32x4_t lvs   = vandq_u32(ok, vcleq_f32(tauv, vt));
+            const float32x4_t gamv = neon::gamma_f32(us, l1p, lhi, llo);
+            vst1q_f32(cand_ddv + j, ddv);
+            vst1q_f32(cand_tau + j, tauv);
+            vst1q_f32(cand_atau + j, vmulq_f32(av, tauv));
+            vst1q_f32(cand_gam + j, gamv);
+            vst1q_u32(cand_lvs + j, lvs);
+        }
+
+        int n_lv = 0;
+        for (int j = 0; j < n_cand; ++j) {
+            if (!cand_lvs[j]) {
+                finish_stay_scalar(cand_idx[j], cand_c[j], cand_x[j], cand_v[j], cand_a[j], cand_gy[j], cand_gl[j]);
+                continue;
+            }
+            if (cand_atau[j] > 79.0f) {
+                grad_point_cpu<float, HAS_GY, HAS_GL, NEED_X>(
+                    cand_x[j], f, cand_gy[j], cand_gl[j], last_m, dV_b, ends_b, weight_acc,
+                    NEED_X ? (dx_row + cand_idx[j]) : nullptr);
+                continue;
+            }
+            const int cl = cand_c[j];
+            const int kl = cand_k[j];
+            const bool rl = cand_r[j] != 0;
+            const float spare = t_val - cand_tau[j];
+            const float clk = rl ? (f.Q[kl] + spare) : (f.Q[kl] - spare);
+            const int lo = rl ? cl + 1 : f.stop_left[cl];
+            const int hi = rl ? f.stop_right[cl + 1 < nc ? cl + 1 : nc] : cl - 1;
+            const int ml = search_m(f.Q, clk, lo, hi);
+            const int ke = ml + (rl ? 0 : 1);
+            float se = rl ? (clk - f.Q[ke]) : (f.Q[ke] - clk);
+            if (se < 0.0f) se = 0.0f;
+            const int p = n_lv++;
+            lv_idx[p]    = cand_idx[j];
+            lv_c[p]      = cl;
+            lv_m[p]      = ml;
+            lv_r[p]      = rl ? 1 : 0;
+            lv_x[p]      = cand_x[j];
+            lv_v[p]      = cand_v[j];
+            lv_a[p]      = cand_a[j];
+            lv_xc[p]     = f.verts[cl];
+            lv_xc1[p]    = f.verts[cl + 1];
+            lv_inv_ho[p] = uniform ? inv_w_u : (1.0f / (f.verts[cl + 1] - f.verts[cl]));
+            lv_dx[p]     = cand_dx[j];
+            lv_Vah[p]    = f.V[kl];
+            lv_ddv[p]    = cand_ddv[j];
+            lv_gam[p]    = cand_gam[j];
+            lv_x0[p]     = f.verts[ke];
+            lv_v0[p]     = f.V[ke];
+            lv_se[p]     = se;
+            lv_a0[p]     = f.slope[ml];
+            lv_inv_hl[p] = uniform ? inv_w_u : (1.0f / (f.verts[ml + 1] - f.verts[ml]));
+            lv_gy[p]     = cand_gy[j];
+            lv_gl[p]     = cand_gl[j];
+        }
+        if (n_lv == 0) continue;
+
+        const int n_lv4 = (n_lv + 3) & ~3;
+        for (int p = n_lv; p < n_lv4; ++p) {
+            lv_x[p] = 0.0f; lv_v[p] = 1.0f; lv_a[p] = 0.0f; lv_xc[p] = 0.0f; lv_xc1[p] = 1.0f;
+            lv_inv_ho[p] = 1.0f; lv_dx[p] = 0.0f; lv_Vah[p] = 1.0f; lv_ddv[p] = 0.0f; lv_gam[p] = 0.5f;
+            lv_x0[p] = 0.0f; lv_v0[p] = 1.0f; lv_se[p] = 0.0f; lv_a0[p] = 0.0f; lv_inv_hl[p] = 1.0f;
+            lv_gy[p] = 0.0f; lv_gl[p] = 0.0f; lv_r[p] = 0;
+        }
+
+        // ---- PASS 3: contiguous 4-wide NEON exp_phi1_psi_f32 on leaving points ----
+        for (int p = 0; p < n_lv4; p += 4) {
+            const float32x4_t xv     = vld1q_f32(lv_x + p);
+            const float32x4_t x0v    = vld1q_f32(lv_x0 + p);
+            const float32x4_t v0v    = vld1q_f32(lv_v0 + p);
+            const float32x4_t sev    = vld1q_f32(lv_se + p);
+            const float32x4_t a0v    = vld1q_f32(lv_a0 + p);
+            float32x4_t gy           = HAS_GY ? vld1q_f32(lv_gy + p) : zero;
+            const float32x4_t gl     = HAS_GL ? vld1q_f32(lv_gl + p) : zero;
+
+            const float32x4_t z_last = vminq_f32(vmulq_f32(a0v, sev), vmax_e);
+            float32x4_t growth, phi_last, psi_last;
+            neon::exp_phi1_psi_f32(z_last, growth, phi_last, psi_last);
+
+            if (any_c) {
+                const float32x4_t yv = vaddq_f32(x0v, vmulq_f32(vmulq_f32(v0v, sev), phi_last));
+                uint32x4_t held = vdupq_n_u32(0);
+                if (check_low)  held = vorrq_u32(held, vandq_u32(vcgeq_f32(xv, vxlo), vcltq_f32(yv, vxlo)));
+                if (check_high) held = vorrq_u32(held, vandq_u32(vcleq_f32(xv, vxhi), vcgtq_f32(yv, vxhi)));
+                gy = vbslq_f32(held, zero, gy);
+            }
+            const float32x4_t v_end  = vmulq_f32(v0v, growth);
+            const float32x4_t weight = HAS_GL ? vfmaq_f32(vmulq_f32(gy, v_end), gl, a0v) : vmulq_f32(gy, v_end);
+
+            const float32x4_t vxc    = vld1q_f32(lv_xc + p);
+            const float32x4_t vxc1   = vld1q_f32(lv_xc1 + p);
+            const float32x4_t inv_ho = vld1q_f32(lv_inv_ho + p);
+            const float32x4_t dxv    = vld1q_f32(lv_dx + p);
+            const float32x4_t ddv    = vld1q_f32(lv_ddv + p);
+            const float32x4_t gam    = vld1q_f32(lv_gam + p);
+            const float32x4_t carried = vdivq_f32(weight, vld1q_f32(lv_Vah + p));
+            const float32x4_t fl     = vmulq_f32(vsubq_f32(xv, vxc), inv_ho);
+            const float32x4_t fr     = vmulq_f32(vsubq_f32(vxc1, xv), inv_ho);
+            const float32x4_t tilt_o = vmulq_f32(vmulq_f32(vmulq_f32(dxv, inv_ho), ddv), gam);
+            float32x4_t own_l = vmulq_f32(carried, vsubq_f32(vmulq_f32(fr, ddv), tilt_o));
+            float32x4_t own_r = vmulq_f32(carried, vfmaq_f32(tilt_o, fl, ddv));
+            if (HAS_GL) {
+                const float32x4_t there = vdivq_f32(gl, vld1q_f32(lv_v + p));
+                own_l = vfmsq_f32(own_l, there, fr);
+                own_r = vfmsq_f32(own_r, there, fl);
+            }
+
+            const float32x4_t inv_hl = vld1q_f32(lv_inv_hl + p);
+            const float32x4_t flat_l = vmulq_f32(sev, phi_last);
+            const float32x4_t tilt_l = vmulq_f32(vmulq_f32(vmulq_f32(v0v, inv_hl), vmulq_f32(sev, sev)), psi_last);
+            const uint32x4_t rmask = {
+                lv_r[p + 0] ? ~0u : 0u, lv_r[p + 1] ? ~0u : 0u,
+                lv_r[p + 2] ? ~0u : 0u, lv_r[p + 3] ? ~0u : 0u,
+            };
+            float32x4_t last_l = vmulq_f32(gy, vsubq_f32(vbslq_f32(rmask, flat_l, zero), tilt_l));
+            float32x4_t last_r = vmulq_f32(gy, vaddq_f32(vbslq_f32(rmask, zero, flat_l), tilt_l));
+            if (HAS_GL) {
+                const float32x4_t entry = vdivq_f32(gl, v0v);
+                const float32x4_t stays = vmulq_f32(vmulq_f32(gl, sev), inv_hl);
+                last_l = vsubq_f32(vaddq_f32(last_l, vbslq_f32(rmask, entry, zero)), stays);
+                last_r = vaddq_f32(vaddq_f32(last_r, vbslq_f32(rmask, zero, entry)), stays);
+            }
+
+            float ol_a[4], or_a[4], ll_a[4], lr_a[4], w_a[4], dx_a[4];
+            vst1q_f32(ol_a, own_l); vst1q_f32(or_a, own_r);
+            vst1q_f32(ll_a, last_l); vst1q_f32(lr_a, last_r);
+            vst1q_f32(w_a, weight);
+            if (NEED_X) {
+                const float32x4_t vv = vld1q_f32(lv_v + p);
+                float32x4_t dxo = vmulq_f32(gy, vdivq_f32(v_end, vv));
+                if (HAS_GL) dxo = vaddq_f32(dxo, vdivq_f32(vmulq_f32(gl, vsubq_f32(a0v, vld1q_f32(lv_a + p))), vv));
+                vst1q_f32(dx_a, dxo);
+            }
+            const int lim = std::min(4, n_lv - p);
+            for (int l = 0; l < lim; ++l) {
+                const int cl = lv_c[p + l], ml = lv_m[p + l];
+                const bool rl = lv_r[p + l] != 0;
+                const float wl = w_a[l];
+                dV_b[cl]     += ol_a[l];
+                dV_b[cl + 1] += or_a[l];
+                dV_b[ml]     += ll_a[l];
+                dV_b[ml + 1] += lr_a[l];
+                const float thr = rl ? wl : -wl;
+                ends_b[rl ? cl + 1 : ml + 1] += thr;
+                ends_b[rl ? ml : cl]         -= thr;
+                weight_acc += (double)wl;
+                if (NEED_X) dx_row[lv_idx[p + l]] = dx_a[l];
+            }
+        }
+    }
+    weight_acc += vgetq_lane_f64(acc_dt, 0) + vgetq_lane_f64(acc_dt, 1);
+}
+
 template <bool HAS_GY, bool HAS_GL, bool NEED_X>
 inline void gradients_row_neon_f32(
     const float* __restrict__ x_row, const float* __restrict__ gy_row, const float* __restrict__ gl_row,
@@ -1774,7 +2594,7 @@ inline void gradients_row_neon_f32(
     if (n <= 0) return;
     const bool sorted = known_sorted || is_nondecreasing_f32(x_row + start, n);
     if (!sorted) {
-        gradients_row_scalar<float, HAS_GY, HAS_GL, NEED_X>(
+        grad_leaf_general_f32<HAS_GY, HAS_GL, NEED_X>(
             x_row, gy_row, gl_row, start, stop, f, dV_b, ends_b, weight_acc, dx_row);
         return;
     }
