@@ -296,14 +296,11 @@ class CPAWarp(Warp):
             and not torch._C._functorch.is_functorch_wrapped_tensor(x)
             and not torch._C._functorch.is_functorch_wrapped_tensor(params)
         ):
-            try:
-                if not _kernels.module(x.device).all_finite(x, params):
+            mod = _kernels.loaded_module(x.device)
+            if mod is not None:
+                if not mod.all_finite(x, params):
                     raise ValueError("x and %s must be finite" % name)
                 return
-            except ValueError:
-                raise
-            except Exception:
-                pass
         if not (torch.isfinite(x).all() and torch.isfinite(params).all()):
             raise ValueError("x and %s must be finite" % name)
 

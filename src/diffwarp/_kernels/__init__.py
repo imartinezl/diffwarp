@@ -67,6 +67,23 @@ def _build_triangle(with_cuda):
     )
 
 
+def loaded_module(device):
+    """Returns the already-loaded 1D/Simplex module for `device`, or None if not built yet.
+    Never triggers compilation."""
+    if device.type not in ("cpu", "cuda"):
+        return None
+    with_cuda = device.type == "cuda"
+    no_neon = _no_neon()
+    if not with_cuda:
+        cuda_mod = _modules.get((True, no_neon))
+        if cuda_mod is not None and not isinstance(cuda_mod, Exception):
+            return cuda_mod
+    built = _modules.get((with_cuda, no_neon))
+    if built is None or isinstance(built, Exception):
+        return None
+    return built
+
+
 def module(device, instead="closed_form"):
     """The compiled module that serves 1D CPA and Simplex kernels on `device`, built if not yet."""
     if device.type not in ("cpu", "cuda"):
