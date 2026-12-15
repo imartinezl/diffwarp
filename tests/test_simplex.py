@@ -520,3 +520,144 @@ def test_cuda_with_the_whole_warp():
             (y_cpu, gradient_cpu), (y_gpu, gradient_gpu) = results
             assert (y_gpu - y_cpu).abs().max() < apart
             assert (gradient_gpu - gradient_cpu).norm() < gradients_apart * gradient_cpu.norm()
+
+
+# ---- crossing-term log-determinant
+
+
+@pytest.mark.parametrize("n_cells", [(3, 4), (2, 3, 2)], ids=["2d", "3d"])
+def test_simplex_mesh_neighbours_and_back_faces(n_cells):
+    d = len(n_cells)
+    mesh = simplex_mesh(n_cells)
+    n_pieces = mesh.cells.shape[0]
+    assert mesh.neighbours.shape == (n_pieces, d + 1)
+    assert mesh.back.shape == (n_pieces, d + 1)
+    assert mesh.consts.shape == (n_pieces, d + 1)
+    for f in range(d + 1):
+        there = mesh.neighbours[:, f] >= 0
+        ours = torch.arange(n_pieces)[there]
+        theirs = mesh.neighbours[there, f]
+        bf = mesh.back[there, f]
+        assert (mesh.neighbours[theirs, bf] == ours).all()
+        assert (mesh.back[theirs, bf] == f).all()
+        # shared vertices of face f match those of face bf in neighbour
+        for o, t_id, b_id in zip(ours[:40].tolist(), theirs[:40].tolist(), bf[:40].tolist()):
+            v_ours = sorted(mesh.cells[o, k].item() for k in range(d + 1) if k != f)
+            v_theirs = sorted(mesh.cells[t_id, k].item() for k in range(d + 1) if k != b_id)
+            assert v_ours == v_theirs
+
+
+@pytest.mark.parametrize("n_cells", SHAPES, ids=IDS)
+def test_crossing_log_determinant_affine_field_is_exact(n_cells):
+    d = len(n_cells)
+    gen = torch.Generator().manual_seed(5)
+    A = 0.4 * torch.randn(d, d, dtype=D, generator=gen)
+    b = 0.1 * torch.randn(d, dtype=D, generator=gen)
+    mesh = simplex_mesh(n_cells)
+    velocities = (mesh.vertices @ A.T + b)[None]
+    points = random_points(200, d)
+    expected_ld = torch.full((1, 200), float(A.trace()), dtype=D)
+    for n_steps in (1, 5, 20):
+        for ct in (True, False):
+            _, ld = simplex_flow(points, velocities, n_cells, t=1.0, n_steps=n_steps, log_determinant=True, crossing_term=ct)
+            torch.testing.assert_close(ld, expected_ld, rtol=1e-12, atol=1e-12)
+
+
+def test_crossing_log_determinant_2d_matches_exact_triangle_warp():
+    """In 2D, plain log-det gradient stays biased (>10%) while crossing_term=True drops <0.5%."""
+    n_cells = (8, 8)
+    exact = TriangleWarp(n_cells)
+    # Smooth field (as in the premise protocol) so 16 steps resolve the trajectories well
+    at = exact.vertices(D)
+    V = 0.08 * torch.stack(
+        [
+            torch.sin(math.pi * at[:, 0]) * torch.cos(math.pi * at[:, 1]),
+            torch.sin(math.pi * at[:, 1]) * torch.sin(math.pi * at[:, 0]),
+        ],
+        -1,
+    )
+    corners = V[: (n_cells[0] + 1) * (n_cells[1] + 1)].reshape(n_cells[0] + 1, n_cells[1] + 1, 2)
+    theta = torch.cat(
+        [corners[1:-1, :, 0].reshape(-1), corners[:, 1:-1, 1].reshape(-1), V[(n_cells[0] + 1) * (n_cells[1] + 1) :].reshape(-1)]
+    )[None]
+    points = random_points(1500, 2, seed=4)
+    th_ex = theta.clone().requires_grad_(True)
+    y_ex, ld_ex = exact.forward_with_log_determinant(points, th_ex)
+    (g_ex,) = torch.autograd.grad(ld_ex.mean(), th_ex)
+
+    warp = SimplexWarp(n_cells, n_steps=16, step="exp")
+    th_p = theta.clone().requires_grad_(True)
+    _, ld_p = warp.forward_with_log_determinant(points, th_p, crossing_term=False)
+    (g_p,) = torch.autograd.grad(ld_p.mean(), th_p)
+
+    th_c = theta.clone().requires_grad_(True)
+    y_c, ld_c = warp.forward_with_log_determinant(points, th_c, crossing_term=True)
+    (g_c,) = torch.autograd.grad(ld_c.mean(), th_c)
+
+    plain_err = float((g_p - g_ex).norm() / g_ex.norm())
+    cross_err = float((g_c - g_ex).norm() / g_ex.norm())
+    assert plain_err > 0.10
+    assert cross_err < 0.005
+    assert abs(float(ld_c.mean().detach()) - float(ld_ex.mean().detach())) < 1e-5
+    torch.testing.assert_close(y_c.detach(), y_ex.detach(), rtol=0, atol=5e-4)
+
+
+@pytest.mark.parametrize("n_cells", [(4, 4), (3, 3, 3)], ids=["2d", "3d"])
+@pytest.mark.parametrize("n_steps", [2, 16])
+@pytest.mark.parametrize("step", STEPS)
+def test_crossing_log_determinant_gradient_matches_finite_differences(n_cells, n_steps, step):
+    """Verify crossing-term log-det gradient against central differences in 2D and 3D,
+    including small n_steps=2 where single steps cross multiple simplex faces."""
+    d = len(n_cells)
+    warp = SimplexWarp(n_cells, n_steps=n_steps, step=step)
+    theta = random_theta(warp, 0.15, seed=1, lead=(2,))
+    points = random_points(300, d, seed=2, lead=(2,))
+    t = torch.tensor([[0.9], [-0.7]], dtype=D)
+
+    th_r = theta.clone().requires_grad_(True)
+    _, ld = warp.forward_with_log_determinant(points, th_r, t=t, crossing_term=True)
+    (grad,) = torch.autograd.grad(ld.mean(), th_r)
+
+    gen = torch.Generator().manual_seed(11)
+    eps = 1e-7
+    for _ in range(3):
+        direction = torch.randn(theta.shape, dtype=D, generator=gen)
+        with torch.no_grad():
+            up = warp.forward_with_log_determinant(points, theta + eps * direction, t=t, crossing_term=True)[1].mean()
+            dn = warp.forward_with_log_determinant(points, theta - eps * direction, t=t, crossing_term=True)[1].mean()
+        slope = float((up - dn) / (2 * eps))
+        pred = float((direction * grad).sum())
+        assert abs(slope - pred) / max(abs(slope), 1e-12) < 1e-4
+
+
+@pytest.mark.parametrize("n_cells", [(3, 4), (2, 2, 2)], ids=["2d", "3d"])
+def test_crossing_log_determinant_inverse_domain_float32_and_zero_points(n_cells):
+    d = len(n_cells)
+    warp = SimplexWarp(n_cells, n_steps=25)
+    theta = random_theta(warp, 0.12, lead=(2,))
+    points = random_points(120, d, lead=(2,))
+    y, ld = warp.forward_with_log_determinant(points, theta, t=0.8)
+    back, ld_back = warp.inverse_with_log_determinant(y, theta, t=0.8)
+    torch.testing.assert_close(back, points, rtol=0, atol=1e-3)
+    torch.testing.assert_close(ld_back, -ld, rtol=0, atol=2e-2)
+
+    # domain invariance of log-determinant
+    dom = SimplexWarp(n_cells, n_steps=25, domain=[(-1.0, 3.0)] * d)
+    _, ld_dom = dom.forward_with_log_determinant(4 * points - 1, theta, t=0.8)
+    torch.testing.assert_close(ld_dom, ld, rtol=1e-12, atol=1e-12)
+
+    # float32 finite forward + backward matching float64
+    th32 = theta.float().requires_grad_(True)
+    y32, ld32 = warp.forward_with_log_determinant(points.float(), th32, t=0.8)
+    assert torch.isfinite(y32).all() and torch.isfinite(ld32).all()
+    (g32,) = torch.autograd.grad(ld32.mean(), th32)
+    assert torch.isfinite(g32).all()
+    th64 = theta.clone().requires_grad_(True)
+    _, ld64 = warp.forward_with_log_determinant(points, th64, t=0.8)
+    (g64,) = torch.autograd.grad(ld64.mean(), th64)
+    torch.testing.assert_close(ld32.double(), ld64, rtol=1e-4, atol=1e-4)
+    assert float((g32.double() - g64).norm() / g64.norm()) < 1e-3
+
+    # zero points
+    y0, ld0 = warp.forward_with_log_determinant(torch.empty(2, 0, d, dtype=D), theta)
+    assert y0.shape == (2, 0, d) and ld0.shape == (2, 0)
