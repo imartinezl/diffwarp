@@ -444,10 +444,28 @@ On the CPU of this Mac (512 x 512 pixels, 8 x 8 cells, strength 0.3, `benchmarks
 in float32 it takes 55.7 ms forward and 119.9 ms forward and backward, against 1,387.8 and
 2,043.5 ms as tensor operations (24.9 and 17.0 times faster); in float64, 66.8 and 146.2 ms
 against 1,892.5 and 2,748.3 ms (28.3 and 18.8 times faster), agreeing with autograd to 6e-15 in
-float64 and 2e-6 in float32. On a Tesla T4 (15 December 2026) it compiled and ran in 3.1 to 4.3 ms
-forward against 343 to 429 ms as tensor operations, agreeing with the CPU to 3e-7 in float32. In
-autograd mode, float32 trajectories into strong contracting sinks keep precision via per-point
-fixed-point coordinates without slowing float64 or weak fields.
+float64 and 2e-6 in float32 (Apple M5 Max, CPU only). On a Tesla T4 (15 December 2026) an earlier
+version of this kernel (the swarm's first round, before the `nd-kernels` changes) compiled and ran
+in 3.1 to 4.3 ms forward against 343 to 429 ms as tensor operations, agreeing with the CPU to 3e-7
+in float32; `triangle.cu` is unchanged since, but `triangle.h`, which it shares with the CPU, has
+changed, and this version has not been compiled or run on a GPU.
+
+In `gradient="autograd"`, float32 trajectories that run into strongly contracting sinks keep their
+precision by stepping from the fixed point of the triangle, and very long steps use closed forms
+on the points that need them; with plain Taylor series there instead, as `main` does, a strong
+float32 field gives NaN (`tests/test_triangle_pair.py`). That has a cost where those paths trigger. Against `main`
+(`benchmarks/triangle_autograd_vs_ref.py`, CPU, Apple M5 Max, minimum over 3 alternating rounds,
+`benchmarks/results/triangle_autograd_vs_main.txt`), forward / backward:
+
+| field N(0, 1) times | cells | batch x points | dtype | this branch / `main` |
+|---|---|---|---|---|
+| 0.3 | 8 x 8 | 4 x 5,000 | float32 | 1.01 / 0.96 |
+| 0.3 | 8 x 8 | 4 x 5,000 | float64 | 1.05 / 1.01 |
+| 1.0 | 8 x 8 | 4 x 5,000 | float32 | 1.15 / 1.17 |
+| 0.3 | 16 x 16 | 8 x 2,000 | float32 | 1.16 / 1.13 |
+
+Turning both paths off removes the difference (1.00 to 1.03 forward, 0.95 to 0.97 backward in the
+same harness); each of them is needed by a float32 strong-field test, so they stay on.
 
 ### The same field in fixed steps, compiled
 
@@ -627,7 +645,12 @@ run on an NVIDIA GPU.
 
 ```bash
 python -m pytest
+DIFFWARP_NO_NEON=1 python -m pytest   # the portable C++ path instead of NEON on ARM64
 ```
+
+On 24 December 2026 (Apple M5 Max, PyTorch 2.15, Python 3.14, `difw` importable) both gave
+3,286 passed and 89 skipped: 51 need a CUDA device, 3 an NVIDIA GPU or a kernel for the Apple
+GPU, and 35 are skipped on every machine (fields or settings outside what the test checks).
 
 The tests compare the closed-form flow with an independent ODE solver (SciPy) and, when `difw` is
 importable, with `difw` given the same basis; the other families are checked against their
@@ -876,9 +899,19 @@ subprocesses in `benchmarks/results/cpa_cpu_sorted_vs_unsorted.txt`):
 | shared sorted grid (`warp.grid(...)`) | 0.37 | 1.57 | 18.7x forward, 9.5x backward (1.41x of 0.26 ms NEON floor) |
 | unsorted random points (`torch.rand(...)`) | 2.98 | 7.87 | 4.4x forward, 2.9x backward (2.16x of 1.38 ms unsorted floor) |
 
-Setting `DIFFWARP_NO_NEON=1` at build time selects the portable scalar C++ path.
+Setting `DIFFWARP_NO_NEON=1` at build time selects the portable scalar C++ path. These figures
+are for the CPU of an Apple M5 Max only. The 1D CUDA kernel (`kernels.cu`) is the one of
+`main`, but `point.h`, which it shares with the CPU, has changed, so it too is untested on a GPU
+in this version. A faster CUDA kernel (branch `swarm/f1-gpu`, tables in shared memory) is not
+merged, as it has not run on a GPU.
 
 ## On an NVIDIA GPU
+
+This version (branch `consolidation`, with `nd-kernels`) has not been run on an NVIDIA GPU: the
+CUDA paths it adds or changes (the log-determinant kernel of `SimplexWarp`, `triangle.cu`, the
+build of the triangle module) are untested there, and every time measured for it is on the CPU
+of an Apple M5 Max. `benchmarks/t4_suite.py` (see `benchmarks/T4.md`) is the run that would
+check them. What follows describes the last runs on a T4, of earlier versions.
 
 `colab/diffwarp_cuda.ipynb` runs the tests, the memory measurement and the comparison with the
 other libraries on the GPU of a Google Colab session. It takes the repository as one file,
@@ -986,10 +1019,11 @@ an NVIDIA GPU (see "On an NVIDIA GPU"). Not yet run with older versions of PyTor
 
 Known limits:
 
-- `TriangleWarp` is for two dimensions. As plain tensor operations it is slow; its compiled
-  `gradient="kernel"` path (C++ and CUDA) is 17–28x faster on CPU and ran at 3.1–4.3 ms forward on
-  a Tesla T4, but has not yet been benchmarked end-to-end on a T4 in the full protocol or used to
-  fit real images.
+- `TriangleWarp` is for two dimensions. As plain tensor operations it is slow, and in float32
+  it is up to 1.17 times slower than in `main` on fields that contract strongly (see "The flow
+  itself, on triangles"). Its compiled `gradient="kernel"` path is 17–28x faster on the CPU of
+  an Apple laptop; its CUDA code in this version has not run on a GPU (an earlier version ran on
+  a T4). It has not been used to fit real images.
 - `BoxWarp` is slower than scaling and squaring unless compiled, and on a GPU also compiled
   (see "Two and three dimensions"); it has been measured on synthetic images only, and
   `compiled=True` only on this machine.
@@ -997,7 +1031,8 @@ Known limits:
   sides of the pieces, and points that leave the domain when the steps are long for the field
   (see "The same field in fixed steps, compiled"). Its `forward_with_log_determinant` now runs
   with a differentiable crossing term in both `gradient="autograd"` and `gradient="kernel"` (2D
-  and 3D). On a Tesla T4 before the chunked `exp` table, FG-CPAB was faster forward at every size
+  and 3D); the log-determinant kernel exists in CUDA (`steps.cu`) but has never been compiled
+  with `nvcc` or run on a GPU. On a Tesla T4 before the chunked `exp` table, FG-CPAB was faster forward at every size
   and used 3 to 5x less memory, while diffwarp won backward on coarse meshes and across 2D with
   midpoint steps; the updated branch (`nd-kernels`) awaits a T4 re-run (`benchmarks/t4_suite.py`).
   Nothing has been fitted on real data with it yet.
