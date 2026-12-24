@@ -1,25 +1,28 @@
 """simplex_mesh must compute face neighbours lazily (only on log_determinant / access) and fast."""
-import time
 import torch
 
 from diffwarp import simplex
 
 
-def test_simplex_mesh_3d_does_not_build_neighbours_eagerly():
-    """Building simplex_mesh((32, 32, 32)) without asking for log_determinant must stay as fast as main (< 0.2 s)."""
+def test_simplex_mesh_3d_does_not_build_neighbours_eagerly(monkeypatch):
+    """simplex_mesh must not compute face neighbours until they are asked for.
+
+    Checked structurally rather than by wall clock: a fixed limit (formerly 0.25 s for
+    48^3) failed on a 2-core Colab VM (0.421 s) although nothing was built eagerly."""
     simplex._MESHES.clear()
-    if hasattr(simplex, "_NEIGHBOURS"):
-        simplex._NEIGHBOURS.clear()
+    simplex._NEIGHBOURS.clear()
+    calls = []
+    real = simplex._build_neighbours
+    monkeypatch.setattr(simplex, "_build_neighbours", lambda cells: calls.append(1) or real(cells))
 
-    t0 = time.perf_counter()
     m32 = simplex.simplex_mesh((32, 32, 32), dtype=torch.float32)
-    dt32 = time.perf_counter() - t0
-    assert dt32 < 0.20, f"simplex_mesh((32, 32, 32)) took {dt32:.3f}s (expected < 0.20s; eager _build_neighbours?)"
-
-    t1 = time.perf_counter()
     m48 = simplex.simplex_mesh((48, 48, 48), dtype=torch.float32)
-    dt48 = time.perf_counter() - t1
-    assert dt48 < 0.25, f"simplex_mesh((48, 48, 48)) took {dt48:.3f}s (expected < 0.25s; eager _build_neighbours?)"
+    assert calls == [] and not simplex._NEIGHBOURS, "simplex_mesh built neighbours eagerly"
+
+    assert m32.neighbours.shape == (5 * 32**3, 4)  # first access builds them, once
+    assert len(calls) == 1
+    assert m48.back.shape == (5 * 48**3, 4)
+    assert len(calls) == 2
 
 
 def test_lazy_neighbours_shared_across_dtypes_and_exact():

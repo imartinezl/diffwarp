@@ -1,6 +1,9 @@
 """MSVC cpu_pause portability (no GNU __asm__ under _MSC_VER) and strict __aarch64__ NEON guards."""
 import pathlib
+import shutil
 import subprocess
+
+import pytest
 
 _KDIR = pathlib.Path(__file__).resolve().parent.parent / "src" / "diffwarp" / "_kernels"
 
@@ -12,6 +15,7 @@ def test_no_arm32_neon_guard_in_aarch64_sources():
         assert "__ARM_NEON" not in src, f"{name} still checks __ARM_NEON (would break 32-bit ARM builds)"
 
 
+@pytest.mark.skipif(shutil.which("clang++") is None, reason="needs clang++ to preprocess the sources")
 def test_msvc_x64_does_not_use_gnu_inline_asm():
     """Under MSVC x64 (_MSC_VER + _M_X64), cpu_pause() must use _mm_pause() / YieldProcessor(), never GNU __asm__."""
     src = (_KDIR / "threads.h").read_text()

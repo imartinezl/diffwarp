@@ -645,7 +645,7 @@ at::Tensor steps_cpu(const StepInputs& in) {
 
 template <typename T, int D>
 std::vector<at::Tensor> steps_back_cpu(const StepInputs& in, const at::Tensor& gy, const bool need_x, const bool need_table) {
-    const int numbers = D * (D + 1);
+    constexpr int numbers = D * (D + 1);
     const int64_t n_batch = in.table.size(0), pieces = in.table.size(1), n_points = in.x.size(1), x_rows = in.x.size(0);
     at::Tensor d_table = need_table ? at::zeros({n_batch, pieces, D, D + 1}, in.table.options()) : at::Tensor();
     at::Tensor dx = need_x ? at::empty({n_batch, n_points, D}, in.table.options()) : at::Tensor();
@@ -801,7 +801,7 @@ template <typename T, int D>
 std::vector<at::Tensor> steps_ld_back_cpu(
     const StepLdInputs& in, const at::Tensor& gy, const bool has_gy, const at::Tensor& gl, const bool has_gl,
     const bool need_x, const bool need_table, const bool need_div, const bool need_h) {
-    const int numbers = D * (D + 1);
+    constexpr int numbers = D * (D + 1);
     const int64_t n_batch = in.table.size(0), pieces = in.table.size(1), n_points = in.x.size(1), x_rows = in.x.size(0);
     const int64_t h_rows = in.h.size(0);
     const int max_ray = 4 * (in.n[0] + in.n[1] + (D == 3 ? in.n[2] : 0)) + 8;

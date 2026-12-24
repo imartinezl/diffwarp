@@ -1,6 +1,7 @@
 """Edge cases and stress tests of the compiled kernels, the thread pool, TriangleWarp and SimplexWarp."""
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -941,6 +942,7 @@ def test_cpa_kernel_forward_on_mps_raises_clear_runtime_error():
 # Portability: Preprocess neon_math.h & cpu_kernels.h with simulated 32-bit ARM macros
 # ================================================================================================
 
+@pytest.mark.skipif(shutil.which("clang++") is None, reason="needs clang++ to preprocess the sources")
 def test_preprocess_simulated_arm32_has_zero_aarch64_intrinsics():
     """Preprocess neon_math.h and cpu_kernels.h under simulated 32-bit ARM macros
     (-U__aarch64__ -D__ARM_NEON=1 -D__arm__=1): ZERO AArch64-only intrinsics may appear."""
