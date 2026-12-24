@@ -1307,5 +1307,14 @@ def test_cuda_kernel_coherence():
         (g,) = torch.autograd.grad(y.square().sum(), th)
         simp_res.append((y.detach().cpu(), g.cpu()))
     (ys_c, gs_c), (ys_g, gs_g) = simp_res
-    assert float((ys_g - ys_c).abs().max()) < 5e-3
-    assert float((gs_g - gs_c).norm()) < max(0.05 * float(gs_c.norm()), 1e-2)
+    # Bounds from float32 error analysis, measured on CPU (no CUDA on the machine that set them).
+    # Each device's float32 result is within 6e-7 of float64 here (25 steps, |A| ~ 0.1), so
+    # points that take the same pieces on both devices agree to ~1e-6; 1e-5 leaves 10x.
+    # A point whose path comes within rounding (~1e-7) of a side at the start of a step can take
+    # the other piece on the other device; a 1e-7 nudge of points on interior sides moves y by
+    # at most 1.5e-3 for this theta (a step of size h with the other affine map: ~h^2 |dA| |v|).
+    # Expected number of such points over 1024 x 25 point-steps is below one, so at most a few.
+    err = (ys_g - ys_c).abs().amax(-1).flatten()
+    assert int((err > 1e-5).sum()) <= 4, err.topk(8).values
+    assert float(err.max()) < 2e-3
+    assert float((gs_g - gs_c).norm()) < max(0.02 * float(gs_c.norm()), 1e-3)
