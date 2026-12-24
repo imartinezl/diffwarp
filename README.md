@@ -1041,6 +1041,10 @@ Known limits:
   `gradient="kernel"` lowers it to that of the result and is faster, but has to be compiled
   and has been run on two machines only: an Apple laptop (clang) and a Linux machine with a
   Tesla T4 (GCC 13, CUDA 13). It has not been compiled on Windows.
+- In float32 on ARM64 (NEON), the 1D kernel handles runs of points four at a time and the
+  last one to three points of a run with scalar formulas that are not the vector ones (some
+  less accurate). Identical inputs can therefore give slightly different float32 outputs
+  depending on their position in the run. `DIFFWARP_NO_NEON=1` or float64 avoids it.
 - A periodic flow has no derivative with respect to the field where the field touches zero
   without crossing it: that is where it starts to turn the circle.
 - Where the derivative of the map is beyond what the precision holds (an expansion of more than
