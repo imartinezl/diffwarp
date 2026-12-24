@@ -26,7 +26,9 @@ def _cached_step_basis(n_cells, zero_boundary, periodic, dtype, device):
     if basis is None:
         if len(_STEP_BASIS_CACHE) >= 64:
             _STEP_BASIS_CACHE.clear()
-        basis = step_basis(n_cells, zero_boundary, dtype=dtype, device=device, periodic=periodic)
+        # Built outside inference mode so that a basis first made there still serves training.
+        with torch.inference_mode(False):
+            basis = step_basis(n_cells, zero_boundary, dtype=dtype, device=device, periodic=periodic)
         _STEP_BASIS_CACHE[key] = basis
     return basis
 
