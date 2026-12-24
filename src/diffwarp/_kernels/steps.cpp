@@ -645,7 +645,7 @@ at::Tensor steps_cpu(const StepInputs& in) {
 
 template <typename T, int D>
 std::vector<at::Tensor> steps_back_cpu(const StepInputs& in, const at::Tensor& gy, const bool need_x, const bool need_table) {
-    constexpr int numbers = D * (D + 1);
+    const int numbers = D * (D + 1);
     const int64_t n_batch = in.table.size(0), pieces = in.table.size(1), n_points = in.x.size(1), x_rows = in.x.size(0);
     at::Tensor d_table = need_table ? at::zeros({n_batch, pieces, D, D + 1}, in.table.options()) : at::Tensor();
     at::Tensor dx = need_x ? at::empty({n_batch, n_points, D}, in.table.options()) : at::Tensor();
@@ -673,7 +673,7 @@ std::vector<at::Tensor> steps_back_cpu(const StepInputs& in, const at::Tensor& g
                 }
             }
             const auto add = [sums](const int64_t piece, const T* sum) {
-                for (int m = 0; m < numbers; ++m) sums[piece * numbers + m] += sum[m];
+                for (int m = 0; m < D * (D + 1); ++m) sums[piece * (D * (D + 1)) + m] += sum[m];
             };
             const T* mine = table + b * pieces * numbers;
             for (; j < row_end; ++j) {
@@ -801,7 +801,7 @@ template <typename T, int D>
 std::vector<at::Tensor> steps_ld_back_cpu(
     const StepLdInputs& in, const at::Tensor& gy, const bool has_gy, const at::Tensor& gl, const bool has_gl,
     const bool need_x, const bool need_table, const bool need_div, const bool need_h) {
-    constexpr int numbers = D * (D + 1);
+    const int numbers = D * (D + 1);
     const int64_t n_batch = in.table.size(0), pieces = in.table.size(1), n_points = in.x.size(1), x_rows = in.x.size(0);
     const int64_t h_rows = in.h.size(0);
     const int max_ray = 4 * (in.n[0] + in.n[1] + (D == 3 ? in.n[2] : 0)) + 8;
@@ -849,7 +849,7 @@ std::vector<at::Tensor> steps_ld_back_cpu(
                 }
             }
             const auto add_table = [sums_t](const int64_t piece, const T* sum) {
-                for (int m = 0; m < numbers; ++m) sums_t[piece * numbers + m] += sum[m];
+                for (int m = 0; m < D * (D + 1); ++m) sums_t[piece * (D * (D + 1)) + m] += sum[m];
             };
             const auto add_div = [sums_d](const int64_t piece, const T val) { sums_d[piece] += val; };
             const T* mine_t = table + b * pieces * numbers;
