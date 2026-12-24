@@ -690,7 +690,10 @@ def triangle_flow(points, velocities, n_cells, t=1.0, max_crossings=None, gradie
 
         time = torch.where(ending, left, tau)
         time = torch.where(frozen, torch.zeros_like(time), time)
-        ec, es, ic, is_ = _pair(m, delta, time, 0, degree, det, known_doublings=doublings)
+        # `det` above is detached (it only steers _exit); the step itself divides by it, so it
+        # must carry the gradient here.
+        det_g = (a00 * a11 - a01 * a10) if need_fp_step else None
+        ec, es, ic, is_ = _pair(m, delta, time, 0, degree, det_g, known_doublings=doublings)
         x0_new, x1_new = x0 + ic * v0 + is_ * w0, x1 + ic * v1 + is_ * w1
         if need_fp_exit:
             fp_step = use_fp & (m.detach() * time.detach() <= fp_thresh) & ~still
