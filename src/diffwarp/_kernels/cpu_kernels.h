@@ -525,19 +525,21 @@ inline void gradients_row_scalar(
 #if defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
 
 // O(n) NEON check: returns true iff p[0..n-1] is non-decreasing. Exits in ~2 ns on unsorted arrays,
-// ~3 us for 125,000 sorted floats!
+// ~3 us for 125,000 sorted floats! A NaN makes the row unsorted (every comparison with it is
+// false), so such rows go through the per-point path, which handles each point on its own.
 inline bool is_nondecreasing_f32(const float* p, const int64_t n) {
     if (n <= 1) return true;
     int64_t i = 0;
     for (; i + 17 <= n; i += 16) {
-        uint32x4_t b0 = vcgtq_f32(vld1q_f32(p + i),      vld1q_f32(p + i + 1));
-        uint32x4_t b1 = vcgtq_f32(vld1q_f32(p + i + 4),  vld1q_f32(p + i + 5));
-        uint32x4_t b2 = vcgtq_f32(vld1q_f32(p + i + 8),  vld1q_f32(p + i + 9));
-        uint32x4_t b3 = vcgtq_f32(vld1q_f32(p + i + 12), vld1q_f32(p + i + 13));
-        if (vmaxvq_u32(vorrq_u32(vorrq_u32(b0, b1), vorrq_u32(b2, b3))) != 0) return false;
+        // lanes where p[i] <= p[i + 1] holds; any lane where it fails (including NaN) is unsorted
+        uint32x4_t b0 = vcleq_f32(vld1q_f32(p + i),      vld1q_f32(p + i + 1));
+        uint32x4_t b1 = vcleq_f32(vld1q_f32(p + i + 4),  vld1q_f32(p + i + 5));
+        uint32x4_t b2 = vcleq_f32(vld1q_f32(p + i + 8),  vld1q_f32(p + i + 9));
+        uint32x4_t b3 = vcleq_f32(vld1q_f32(p + i + 12), vld1q_f32(p + i + 13));
+        if (vminvq_u32(vandq_u32(vandq_u32(b0, b1), vandq_u32(b2, b3))) == 0) return false;
     }
     for (; i + 1 < n; ++i) {
-        if (p[i] > p[i + 1]) return false;
+        if (!(p[i] <= p[i + 1])) return false;
     }
     return true;
 }
