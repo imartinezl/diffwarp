@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as td:
     )
     if not dry_run and torch.cuda.is_available():
         cuda_cflags = ["-O3", "-ffp-contract=off", "-Wall", "-Wextra", "-DDIFFWARP_WITH_CUDA"]
-        nvcc_flags = ["-O3", "--use_fast_math=false", "-DDIFFWARP_WITH_CUDA"]
+        nvcc_flags = ["-O3", "--fmad=false", "-DDIFFWARP_WITH_CUDA"]
         print("--- Building diffwarp_kernels (CUDA) ---", flush=True)
         load(
             name="t4check_core_cuda",

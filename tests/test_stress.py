@@ -505,7 +505,9 @@ def test_reverse_isolation_main_failure_does_not_corrupt_triangle(monkeypatch):
     th = (0.1 * torch.randn(2, w_tri.n_params, dtype=torch.float32)).requires_grad_(True)
 
     # Corrupt main _modules entry with simulated compile failure
-    monkeypatch.setitem(_kernels._modules, (False, _kernels._no_neon()), RuntimeError("simulated main kernels.cpp failure"))
+    # module(cpu) serves the CPU from the CUDA module when that one is loaded, so fail both entries
+    for with_cuda in (False, True):
+        monkeypatch.setitem(_kernels._modules, (with_cuda, _kernels._no_neon()), RuntimeError("simulated main kernels.cpp failure"))
     with pytest.raises(RuntimeError, match="could not be compiled"):
         _kernels.module(torch.device("cpu"))
 

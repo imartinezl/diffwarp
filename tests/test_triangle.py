@@ -451,7 +451,7 @@ def compiled():
         pytest.skip("the C++ kernel cannot be compiled here: %s" % kernel_missing())
 
 
-def _assert_kernel_parity(n_cells, points, theta, t, dtype, atol_y, atol_ld, rtol_g):
+def _assert_kernel_parity(n_cells, points, theta, t, dtype, atol_y, atol_ld, rtol_g, grad_vs_float64=False):
     pa = points.to(dtype).clone().requires_grad_(True)
     tha = theta.to(dtype).clone().requires_grad_(True)
     ta = t.to(dtype).clone().requires_grad_(True)
@@ -467,8 +467,19 @@ def _assert_kernel_parity(n_cells, points, theta, t, dtype, atol_y, atol_ld, rto
     wld = torch.randn(lda.shape, dtype=dtype, generator=gen)
     ga = torch.autograd.grad((ya * wy).sum() + (lda * wld).sum(), (pa, tha, ta))
     gk = torch.autograd.grad((yk * wy).sum() + (ldk * wld).sum(), (pk, thk, tk))
-    for a, k in zip(ga, gk):
-        torch.testing.assert_close(k, a, rtol=rtol_g, atol=rtol_g * max(1.0, float(a.abs().max())))
+    if not grad_vs_float64:
+        for a, k in zip(ga, gk):
+            torch.testing.assert_close(k, a, rtol=rtol_g, atol=rtol_g * max(1.0, float(a.abs().max())))
+        return
+    # The gradient is too ill-conditioned for float32 to compute: compare both float32 paths with float64
+    # autograd and require, element by element, that the kernel is no worse than float32 autograd.
+    p6, th6, t6 = (v.to(D).clone().requires_grad_(True) for v in (points, theta, t))
+    y6, ld6 = TriangleWarp(n_cells, gradient="autograd").forward_with_log_determinant(p6, th6, t6)
+    g6 = torch.autograd.grad((y6 * wy.to(D)).sum() + (ld6 * wld.to(D)).sum(), (p6, th6, t6))
+    for a, k, r in zip(ga, gk, g6):
+        err_a, err_k = (a.to(D) - r).abs(), (k.to(D) - r).abs()
+        bound = 2.0 * err_a + rtol_g * max(1.0, float(r.abs().max()))
+        assert bool((err_k <= bound).all()), float((err_k - bound).max())
 
 
 @pytest.mark.parametrize("dtype,ay,ald,rg", [(D, 1e-13, 1e-12, 1e-11), (torch.float32, 5e-6, 5e-5, 2e-4)], ids=["float64", "float32"])
@@ -485,9 +496,14 @@ def test_kernel_matches_autograd_across_regimes(compiled, dtype, ay, ald, rg):
     _assert_kernel_parity((2, 2), random_points(200, seed=4), _sink_theta(w2, rate=6.0), torch.tensor([5.0], dtype=D), dtype, ay, ald, rg)
     # high-crossing vortex (>32 crossings, exercises multi-level checkpointing)
     # in float32, autograd uses polynomial squaring while kernel uses cos/sin; each is within 5e-6 of float64
-    # in position and ~2% in gradient on the 35-crossing vortex, so their difference reaches ~7e-6 / ~5e-4.
+    # in position, so their difference reaches ~7e-6. The float32 gradient is not computable on this vortex:
+    # on the Mac, 122 of the 150 points have a float32 point-gradient (kernel and autograd alike) more than
+    # 1% of the gradient's scale away from float64, up to 700 on a scale of 379, while the float64 kernel
+    # matches float64 autograd to 2e-9. The two float32 paths agree with each other on ARM (0.17) only because
+    # they round alike; with x86's cos/sin they differed by 0.65. So in float32 the kernel's gradient is
+    # checked against float64: no worse than float32 autograd's, element by element.
     wv = TriangleWarp((6, 6))
-    _assert_kernel_parity((6, 6), 0.1 + 0.8 * random_points(150, seed=5), vortex_theta(wv, 4), torch.tensor([1.0], dtype=D), dtype, ay if dtype == D else 1e-5, ald, rg if dtype == D else 5e-4)
+    _assert_kernel_parity((6, 6), 0.1 + 0.8 * random_points(150, seed=5), vortex_theta(wv, 4), torch.tensor([1.0], dtype=D), dtype, ay if dtype == D else 1e-5, ald, rg if dtype == D else 1e-3, grad_vs_float64=dtype != D)
     # lattice vertices and edges (in float32, a boundary point at x=0/1 can round to +/-1e-9 across clamp's 0-subgradient)
     grid = w.grid((13, 16), D)
     if dtype == D:
