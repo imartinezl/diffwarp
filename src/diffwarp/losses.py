@@ -109,7 +109,7 @@ def inverse_consistency(warp, series, params, labels, n_classes, aligned=None):
     return (back - series).square().mean()
 
 
-def inverse_consistency_triplet(warp, series, params, labels, margin=1.0, aligned=None, generator=None):
+def inverse_consistency_triplet(warp, series, params, labels, margin=1.0, aligned=None, generator=None, per_point=False):
     """ICAE with the triplet term of the DTAN journal paper (Shapira Weber, Freifeld et al.,
     arXiv 2502.06591, section 4.3), written after `ICAETriplet` of github.com/BGU-CS-VIL/RF-DTAN.
 
@@ -126,6 +126,8 @@ def inverse_consistency_triplet(warp, series, params, labels, margin=1.0, aligne
     class 0 gets no triplet. Here it is random, as the paper says.
 
     series: [n, length] or [n, channels, length]; params: one map per series.
+    per_point: the norms of the triplet are divided by sqrt(length), so that the margin is on the
+        root mean square difference and means the same whatever the length of the series.
     """
     if aligned is None:
         aligned = warp.warp_signal(series, params)
@@ -140,7 +142,8 @@ def inverse_consistency_triplet(warp, series, params, labels, margin=1.0, aligne
     grid = warp.grid(series.shape[-1], dtype=series.dtype, device=series.device)
     back = warp.inverse(grid, params)
     positive = F.resample(means[labels], back, *warp.domain, periodic=warp.periodic)
-    distance = lambda a, b: (a - b + 1e-6).norm(dim=-1)  # as torch.nn.TripletMarginLoss
+    scale = series.shape[-1] ** 0.5 if per_point else 1.0
+    distance = lambda a, b: (a - b + 1e-6).norm(dim=-1) / scale  # as torch.nn.TripletMarginLoss
     loss = series.new_zeros(())
     if len(present) > 1:
         other = F.resample(means[negative[labels]], back, *warp.domain, periodic=warp.periodic)
