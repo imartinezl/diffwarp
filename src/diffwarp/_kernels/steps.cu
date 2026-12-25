@@ -19,6 +19,7 @@
 #include "launch.h"
 #include "blockexp.h"
 #include "steps.h"
+#include "table.h"
 
 namespace {
 
@@ -56,12 +57,12 @@ struct ToPartialSums {
     }
 };
 
-// sums: [n_batch, lanes, pieces, D, D + 1], or nothing if the gradient in the table is not asked
+// sums: [lanes, n_batch, pieces, D, D + 1], or nothing if the gradient in the table is not asked
 template <typename T, int D>
 __global__ void steps_back_kernel(
     const T* __restrict__ table, const int64_t pieces, const int n0, const int n1, const int n2, const int steps,
     const T* __restrict__ x, const int64_t x_rows, const int64_t n_points, const int64_t total,
-    const T* __restrict__ gy, const int lanes, T* __restrict__ sums, T* __restrict__ dx) {
+    const T* __restrict__ gy, const int64_t n_batch, const int lanes, T* __restrict__ sums, T* __restrict__ dx) {
     const int64_t j = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (j >= total) return;
     const int64_t b = j / n_points, i = j - b * n_points;
@@ -73,11 +74,19 @@ __global__ void steps_back_kernel(
         start[k] = from[k];
         lam[k] = gy[j * D + k];
     }
-    const ToPartialSums<T, D * (D + 1)> add{sums == nullptr ? (T*)nullptr : sums + (b * lanes + (j & (lanes - 1))) * pieces * numbers};
+    const ToPartialSums<T, D * (D + 1)> add{sums == nullptr ? (T*)nullptr : sums + ((j & (lanes - 1)) * n_batch + b) * pieces * numbers};
     diffwarp::back<T, D>(table + b * pieces * numbers, n, steps, start, lam, sums != nullptr, add);
     if (dx != nullptr) {
         for (int k = 0; k < D; ++k) dx[j * D + k] = lam[k];
     }
+}
+
+// The partial sums [lanes, ...] added into the first lane, which is returned: with one lane
+// nothing is added and nothing new is allocated
+at::Tensor first_lane(const at::Tensor& sums) {
+    at::Tensor first = sums[0];
+    for (int64_t l = 1; l < sums.size(0); ++l) first.add_(sums[l]);
+    return first;
 }
 
 template <typename T, int D>
@@ -99,15 +108,15 @@ std::vector<at::Tensor> steps_back_of(const StepInputs& in, const at::Tensor& gy
     int lanes = 1;
     const int64_t one_lane = n_batch * pieces * D * (D + 1) * (int64_t)sizeof(T);
     while (lanes < MOST_LANES && (int64_t)lanes * 64 <= n_points && 2 * lanes * one_lane <= PARTIAL_BYTES) lanes *= 2;
-    at::Tensor sums = need_table ? at::zeros({n_batch, lanes, pieces, D, D + 1}, in.table.options()) : at::Tensor();
+    at::Tensor sums = need_table ? at::zeros({lanes, n_batch, pieces, D, D + 1}, in.table.options()) : at::Tensor();
     at::Tensor dx = need_x ? at::empty({n_batch, n_points, D}, in.table.options()) : at::Tensor();
     if (total > 0) {
         steps_back_kernel<T, D><<<blocks_for(total), THREADS, 0, at::cuda::getCurrentCUDAStream()>>>(
             in.table.data_ptr<T>(), pieces, in.n[0], in.n[1], in.n[2], in.steps, in.x.data_ptr<T>(), in.x.size(0), n_points, total,
-            gy.data_ptr<T>(), lanes, need_table ? sums.data_ptr<T>() : nullptr, need_x ? dx.data_ptr<T>() : nullptr);
+            gy.data_ptr<T>(), n_batch, lanes, need_table ? sums.data_ptr<T>() : nullptr, need_x ? dx.data_ptr<T>() : nullptr);
         check_launch("the backward kernel of the steps");
     }
-    return {need_table ? sums.sum(1) : sums, dx};
+    return {need_table ? first_lane(sums) : sums, dx};
 }
 
 template <typename T, int D>
@@ -147,7 +156,7 @@ __global__ void steps_ld_back_kernel(
     const int steps, const bool crossing_term, const int max_ray,
     const T* __restrict__ x, const int64_t x_rows, const int64_t n_points, const int64_t total,
     const T* __restrict__ gy, const bool has_gy, const T* __restrict__ gl, const bool has_gl,
-    const int lanes, T* __restrict__ sums_t, T* __restrict__ sums_d, T* __restrict__ d_h, T* __restrict__ dx) {
+    const int64_t n_batch, const int lanes, T* __restrict__ sums_t, T* __restrict__ sums_d, T* __restrict__ d_h, T* __restrict__ dx) {
     const int64_t j = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (j >= total) return;
     const int64_t b = j / n_points, i = j - b * n_points;
@@ -161,8 +170,8 @@ __global__ void steps_ld_back_kernel(
     }
     const T glv = has_gl ? gl[j] : T(0);
     const int lane = (int)(j & (lanes - 1));
-    const ToPartialSums<T, D * (D + 1)> add_t{sums_t == nullptr ? (T*)nullptr : sums_t + (b * lanes + lane) * pieces * numbers};
-    const ToDivSums<T> add_d{sums_d == nullptr ? (T*)nullptr : sums_d + (b * lanes + lane) * pieces};
+    const ToPartialSums<T, D * (D + 1)> add_t{sums_t == nullptr ? (T*)nullptr : sums_t + (lane * n_batch + b) * pieces * numbers};
+    const ToDivSums<T> add_d{sums_d == nullptr ? (T*)nullptr : sums_d + (lane * n_batch + b) * pieces};
     T dh_pt = T(0);
     diffwarp::back_ld<T, D>(
         table + b * pieces * numbers, div + b * pieces, h[h_rows == 1 ? 0 : b],
@@ -200,8 +209,8 @@ std::vector<at::Tensor> steps_ld_back_of(
     int lanes = 1;
     const int64_t one_lane = n_batch * pieces * (D * (D + 1) + 1) * (int64_t)sizeof(T);
     while (lanes < MOST_LANES && (int64_t)lanes * 64 <= n_points && 2 * lanes * one_lane <= PARTIAL_BYTES) lanes *= 2;
-    at::Tensor sums_t = need_table ? at::zeros({n_batch, lanes, pieces, D, D + 1}, in.table.options()) : at::Tensor();
-    at::Tensor sums_d = need_div ? at::zeros({n_batch, lanes, pieces}, in.table.options()) : at::Tensor();
+    at::Tensor sums_t = need_table ? at::zeros({lanes, n_batch, pieces, D, D + 1}, in.table.options()) : at::Tensor();
+    at::Tensor sums_d = need_div ? at::zeros({lanes, n_batch, pieces}, in.table.options()) : at::Tensor();
     at::Tensor d_h = need_h ? at::zeros({n_batch}, in.table.options()) : at::Tensor();
     at::Tensor dx = need_x ? at::empty({n_batch, n_points, D}, in.table.options()) : at::Tensor();
     if (total > 0) {
@@ -211,11 +220,11 @@ std::vector<at::Tensor> steps_ld_back_of(
             pieces, in.n[0], in.n[1], in.n[2], in.steps, in.crossing_term, max_ray,
             in.x.data_ptr<T>(), in.x.size(0), n_points, total,
             has_gy ? gy.data_ptr<T>() : nullptr, has_gy, has_gl ? gl.data_ptr<T>() : nullptr, has_gl,
-            lanes, need_table ? sums_t.data_ptr<T>() : nullptr, need_div ? sums_d.data_ptr<T>() : nullptr,
+            n_batch, lanes, need_table ? sums_t.data_ptr<T>() : nullptr, need_div ? sums_d.data_ptr<T>() : nullptr,
             need_h ? d_h.data_ptr<T>() : nullptr, need_x ? dx.data_ptr<T>() : nullptr);
         check_launch("the backward log-determinant kernel of the steps");
     }
-    return {need_table ? sums_t.sum(1) : sums_t, need_div ? sums_d.sum(1) : sums_d, d_h, dx};
+    return {need_table ? first_lane(sums_t) : sums_t, need_div ? first_lane(sums_d) : sums_d, d_h, dx};
 }
 
 template <typename T, int D>
@@ -235,9 +244,96 @@ __global__ void block_exp_back_kernel(const T* __restrict__ hA, const T* __restr
                                        oA + i * D * D, ov + i * D);
 }
 
+template <typename T, int D>
+__global__ void table_kernel(const T* __restrict__ vel, const int64_t V, const T* __restrict__ h, const int64_t h_rows,
+                             const int64_t* __restrict__ cells, const T* __restrict__ slopes, const T* __restrict__ at_corner,
+                             const T* __restrict__ sides, const int64_t P, const int64_t total, T* __restrict__ out) {
+    const int64_t j = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= total) return;
+    const int64_t b = j / P, c = j - b * P;
+    diffwarp::table_one<T, D>(vel + b * V * D, cells, slopes, at_corner, sides, c, h[h_rows == 1 ? 0 : b], out + j * D * (D + 1));
+}
+
+template <typename T, int D>
+__global__ void table_back_kernel(const T* __restrict__ vel, const int64_t V, const T* __restrict__ h, const int64_t h_rows,
+                                  const int64_t* __restrict__ cells, const T* __restrict__ slopes, const T* __restrict__ at_corner,
+                                  const T* __restrict__ sides, const int64_t P, const int64_t total, const T* __restrict__ g,
+                                  T* __restrict__ g_at, T* __restrict__ gh) {
+    const int64_t j = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= total) return;
+    const int64_t b = j / P, c = j - b * P;
+    diffwarp::table_back_one<T, D>(vel + b * V * D, cells, slopes, at_corner, sides, c, h[h_rows == 1 ? 0 : b], g + j * D * (D + 1),
+                                   g_at + j * (D + 1) * D, gh == nullptr ? (T*)nullptr : gh + j);
+}
+
+// The reverse of the gather of the vertex velocities: a fixed sum over the slots of a vertex,
+// in the order of `order`, one thread per vertex and map; no atomics, so it is deterministic
+template <typename T, int D>
+__global__ void vertex_sum_kernel(const T* __restrict__ g_at, const int64_t P, const int64_t V, const int64_t* __restrict__ order,
+                                  const int64_t* __restrict__ offsets, const int64_t total, T* __restrict__ g_vel) {
+    const int64_t j = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= total) return;
+    const int64_t b = j / V, v = j - b * V;
+    T acc[D];
+    for (int i = 0; i < D; ++i) acc[i] = T(0);
+    const T* base = g_at + b * P * (D + 1) * D;
+    for (int64_t e = offsets[v]; e < offsets[v + 1]; ++e) {
+        const T* src = base + order[e] * D;
+        for (int i = 0; i < D; ++i) acc[i] = acc[i] + src[i];
+    }
+    for (int i = 0; i < D; ++i) g_vel[j * D + i] = acc[i];
+}
+
+template <typename T, int D>
+void table_of(const diffwarp::TableInputs& in, at::Tensor& table) {
+    const int64_t B = in.vel.size(0), V = in.vel.size(1), P = in.cells.size(0), total = B * P;
+    table_kernel<T, D><<<blocks_for(total), THREADS, 0, at::cuda::getCurrentCUDAStream()>>>(
+        in.vel.data_ptr<T>(), V, in.h.data_ptr<T>(), in.h.size(0), in.cells.data_ptr<int64_t>(), in.slopes.data_ptr<T>(),
+        in.at_corner.data_ptr<T>(), in.sides.data_ptr<T>(), P, total, table.data_ptr<T>());
+    check_launch("the kernel of the table of the steps");
+}
+
+template <typename T, int D>
+std::vector<at::Tensor> table_back_of(const diffwarp::TableInputs& in, const at::Tensor& g, const at::Tensor& order,
+                                      const at::Tensor& offsets, const bool need_h) {
+    const int64_t B = in.vel.size(0), V = in.vel.size(1), P = in.cells.size(0), total = B * P;
+    const auto stream = at::cuda::getCurrentCUDAStream();
+    at::Tensor g_at = at::empty({B, P, D + 1, D}, in.vel.options());
+    at::Tensor gh = need_h ? at::empty({B, P}, in.vel.options()) : at::Tensor();
+    table_back_kernel<T, D><<<blocks_for(total), THREADS, 0, stream>>>(
+        in.vel.data_ptr<T>(), V, in.h.data_ptr<T>(), in.h.size(0), in.cells.data_ptr<int64_t>(), in.slopes.data_ptr<T>(),
+        in.at_corner.data_ptr<T>(), in.sides.data_ptr<T>(), P, total, g.data_ptr<T>(), g_at.data_ptr<T>(),
+        need_h ? gh.data_ptr<T>() : nullptr);
+    check_launch("the backward kernel of the table of the steps");
+    at::Tensor g_vel = at::empty_like(in.vel);
+    if (B * V > 0) {
+        vertex_sum_kernel<T, D><<<blocks_for(B * V), THREADS, 0, stream>>>(
+            g_at.data_ptr<T>(), P, V, order.data_ptr<int64_t>(), offsets.data_ptr<int64_t>(), B * V, g_vel.data_ptr<T>());
+        check_launch("the vertex sums of the table of the steps");
+    }
+    return {g_vel, gh};
+}
+
 }  // namespace
 
 namespace diffwarp {
+
+void table_steps_cuda(const TableInputs& in, at::Tensor& table) {
+    const at::cuda::CUDAGuard guard(in.vel.device());
+    const bool flat = in.vel.size(2) == 2;
+    if (in.vel.scalar_type() == at::kFloat) flat ? table_of<float, 2>(in, table) : table_of<float, 3>(in, table);
+    else flat ? table_of<double, 2>(in, table) : table_of<double, 3>(in, table);
+}
+
+std::vector<at::Tensor> table_steps_back_cuda(const TableInputs& in, const at::Tensor& g_table, const at::Tensor& order,
+                                              const at::Tensor& offsets, const bool need_h) {
+    const at::cuda::CUDAGuard guard(in.vel.device());
+    const bool flat = in.vel.size(2) == 2;
+    if (in.vel.scalar_type() == at::kFloat) {
+        return flat ? table_back_of<float, 2>(in, g_table, order, offsets, need_h) : table_back_of<float, 3>(in, g_table, order, offsets, need_h);
+    }
+    return flat ? table_back_of<double, 2>(in, g_table, order, offsets, need_h) : table_back_of<double, 3>(in, g_table, order, offsets, need_h);
+}
 
 void block_exp_cuda(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings, at::Tensor& eA, at::Tensor& ev) {
     const at::cuda::CUDAGuard guard(hA.device());

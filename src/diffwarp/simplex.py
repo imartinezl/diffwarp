@@ -428,10 +428,81 @@ class _BlockExpKernel(torch.autograd.Function):
         return ghA.reshape(*shape, d, d), ghv.reshape(*shape, d, 1)
 
 
+def _incidence(mesh):
+    """(order, offsets): the slots c (d + 1) + k of `mesh.cells` that hold each vertex, grouped
+    by vertex in ascending order (CSR), for the reverse of the gather in `_TableKernel`."""
+    kept = mesh.__dict__.get("_incidence")
+    if kept is None:
+        flat = mesh.cells.reshape(-1)
+        order = torch.sort(flat, stable=True).indices.contiguous()
+        counts = torch.bincount(flat, minlength=mesh.vertices.shape[0])
+        offsets = torch.cat([counts.new_zeros(1), counts.cumsum(0)]).contiguous()
+        kept = mesh.__dict__["_incidence"] = (order, offsets)
+    return kept
+
+
+def _table_mesh(mesh):
+    """(cells, slopes, at_corner, sides) of the mesh, contiguous, as the table kernel takes them
+    (kept as copies: the mesh's own tensors, views in float64, are left as they are)."""
+    kept = mesh.__dict__.get("_table_mesh")
+    if kept is None:
+        kept = mesh.__dict__["_table_mesh"] = tuple(a.contiguous() for a in (mesh.cells, mesh.slopes, mesh.at_corner, mesh.sides))
+    return kept
+
+
+class _TableKernel(torch.autograd.Function):
+    """The whole table of exact steps (`_steps` with step="exp") in one compiled kernel per pass
+    (`_kernels/table.h`): the gather of the vertex velocities, `_field`, the products by h, the
+    halvings, the block exponential and the scaling by the sides, one thread per piece; the
+    reverse is the derivative of that forward, and the reverse of the gather a fixed sum per
+    vertex over the pieces that hold it. Used on CUDA only: on the CPU the tensor code stays the
+    reference, bit for bit."""
+
+    @staticmethod
+    def forward(velocities, h, mesh):
+        from . import _kernels
+
+        return _kernels.module(velocities.device, "autograd").table_steps(
+            velocities.contiguous(), h.reshape(-1).contiguous(), *_table_mesh(mesh)
+        )
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        velocities, h, mesh = inputs
+        ctx.save_for_backward(velocities, h)
+        ctx.mesh = mesh
+        ctx.set_materialize_grads(False)
+
+    @staticmethod
+    @_no_graph("kernel")
+    def backward(ctx, g_table):
+        from . import _kernels
+
+        velocities, h = ctx.saved_tensors
+        need_v, need_h = ctx.needs_input_grad[:2]
+        if g_table is None or not (need_v or need_h):
+            return None, None, None
+        mesh = ctx.mesh
+        g_vel, gh = _kernels.module(velocities.device, "autograd").table_steps_back(
+            velocities.contiguous(), h.reshape(-1).contiguous(), *_table_mesh(mesh),
+            g_table.contiguous(), *_incidence(mesh), need_h,
+        )
+        if need_h:
+            gh = gh.sum(1)
+            gh = (gh.sum() if h.numel() == 1 else gh).reshape(h.shape)
+        return g_vel if need_v else None, gh if need_h else None, None
+
+
+def _functorch(*tensors):
+    return any(torch._C._functorch.is_functorch_wrapped_tensor(a) for a in tensors)
+
+
 def _steps(velocities, mesh, h, step, low_mem=False):
     """What a step of length h adds to a point, as a function of its coordinates u within its
     box (`_locate`): (D, p) [n_batch, n_pieces, d, d + 1], for D u + p. h is [1 or n_batch, 1];
     a negative one is a step backwards."""
+    if low_mem and step == "exp" and velocities.device.type == "cuda" and not _functorch(velocities, h):
+        return _TableKernel.apply(velocities, h, mesh)  # on the CPU the tensor code is kept: it is the reference, bit for bit
     A, v = _field(velocities, mesh)
     d = A.shape[-1]
     h = h.reshape(-1, 1, 1, 1)

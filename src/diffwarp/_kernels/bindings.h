@@ -81,6 +81,16 @@ std::vector<at::Tensor> steps_back_cuda(const StepInputs& in, const at::Tensor& 
 void block_exp_cuda(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings, at::Tensor& eA, at::Tensor& ev);
 void block_exp_back_cuda(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings, const at::Tensor& gA,
                          const at::Tensor& gv, at::Tensor& oA, at::Tensor& ov);
+// The whole table of the steps, from the velocities at the vertices (table.h): what Python
+// hands over is checked in steps.cpp
+struct TableInputs {
+    at::Tensor vel, h, cells, slopes, at_corner, sides;
+};
+void table_steps_cuda(const TableInputs& in, at::Tensor& table);
+// g_table [n_batch, pieces, D, D + 1]; order, offsets: the slots c (D + 1) + k of every vertex
+// (CSR); returns [g_vel, gh per piece [n_batch, pieces] or undefined]
+std::vector<at::Tensor> table_steps_back_cuda(const TableInputs& in, const at::Tensor& g_table, const at::Tensor& order,
+                                              const at::Tensor& offsets, bool need_h);
 std::vector<at::Tensor> steps_ld_cuda(const StepLdInputs& in);
 std::vector<at::Tensor> steps_ld_back_cuda(
     const StepLdInputs& in, const at::Tensor& gy, bool has_gy, const at::Tensor& gl, bool has_gl,
