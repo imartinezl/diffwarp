@@ -1,0 +1,6 @@
+FAILED tests/test_check_inputs.py::test_check_inputs_does_not_swallow_runtime_errors
+FAILED tests/test_kernel_unsorted.py::test_unsorted_neon_matches_autograd_and_float64[False-False-50]
+FAILED tests/test_kernel_unsorted.py::test_unsorted_neon_matches_autograd_and_float64[False-True-50]
+FAILED tests/test_stress.py::test_reverse_isolation_main_failure_does_not_corrupt_triangle
+FAILED tests/test_triangle.py::test_kernel_matches_autograd_across_regimes[float32]
+5 failed, 3299 passed, 73 skipped, 1 warning in 1555.88s (0:25:55)

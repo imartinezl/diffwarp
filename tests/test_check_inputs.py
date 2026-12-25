@@ -28,6 +28,8 @@ def test_check_inputs_does_not_swallow_runtime_errors(monkeypatch):
     """If the loaded compiled module raises inside all_finite, _check_inputs must propagate it, not swallow it."""
     fake = types.SimpleNamespace(all_finite=lambda x, p: (_ for _ in ()).throw(RuntimeError("kernel abi boom")))
     monkeypatch.setitem(_kernels._modules, (False, _kernels._no_neon()), fake)
+    if (True, _kernels._no_neon()) in _kernels._modules:  # a loaded CUDA module serves the CPU too
+        monkeypatch.setitem(_kernels._modules, (True, _kernels._no_neon()), fake)
     warp = CPAWarp(8, gradient="kernel")
     x = warp.grid(64, dtype=torch.float32)
     theta = torch.zeros(2, warp.n_params, dtype=torch.float32)
