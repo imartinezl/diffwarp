@@ -1,0 +1,15 @@
+config                               A fwd ms   B fwd ms   A bwd ms   B bwd ms fwd B/A bwd B/A
+8x8 B=4 N=5000 float32 s=0.3            60.08      60.92      10.57      10.14   1.014   0.959
+8x8 B=4 N=5000 float64 s=0.3            85.26      89.49      18.83      18.93   1.049   1.005
+8x8 B=4 N=5000 float32 s=1.0           128.41     147.95      23.65      27.58   1.152   1.166
+16x16 B=8 N=2000 float32 s=0.3          93.54     108.15      18.87      21.23   1.156   1.125
+
+A = main (e4dc554), B = consolidation (8072079); CPU, Apple M5 Max, PyTorch 2.15, 3 alternating
+rounds, minimum of per-round medians of 15 repetitions, 24 December 2026.
+Ablation (same harness, 2 rounds): with the float32 sink path and the closed forms for more than
+6 doublings both turned off, B/A was 1.007 / 0.965, 1.034 / 0.995, 1.032 / 0.953 and
+1.001 / 0.958 for the four rows. Each of the two paths is needed by the tests: running Taylor
+series up to 64 doublings instead of the closed forms fails
+tests/test_triangle_pair.py::test_strong_contraction_float32_accuracy_preserved (NaN), and moving
+the float32 sink threshold from m*t <= -13 to -16 fails
+tests/test_triangle.py::test_float32_strong_random_fields_no_false_crossings_or_nans.

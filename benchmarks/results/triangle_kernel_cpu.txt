@@ -1,0 +1,14 @@
+TriangleWarp compiled C++ kernel vs autograd benchmark (CPU)
+Grid: 512 x 512 (262,144 points), mesh: (8, 8) cells (256 triangles, 254 params), strength=0.3, t=1.0
+Measured as mean of 3 runs after warmup on host CPU:
+
+  dtype          | mode     | forward (ms) | fwd+bwd (ms) | fwd speedup | fwd+bwd speedup
+  -----------------------------------------------------------------------------------------
+  torch.float32  | autograd |       1387.8 |       2043.5 |         1.0x |            1.0x
+  torch.float32  | kernel   |         55.7 |        119.9 |        24.9x |           17.0x
+  torch.float64  | autograd |       1892.5 |       2748.3 |         1.0x |            1.0x
+  torch.float64  | kernel   |         66.8 |        146.2 |        28.3x |           18.8x
+
+Parity summary (gradient="kernel" vs gradient="autograd"):
+  float64: y max diff <= 6.4e-15, log_det <= 2.3e-14, grads (dx, dtheta, dt) rel diff <= 7.7e-15
+  float32: y max diff <= 2.0e-06, log_det <= 9.4e-06, grads (dx, dtheta, dt) rel diff <= 2.5e-05

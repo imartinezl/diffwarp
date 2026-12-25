@@ -9,10 +9,28 @@ import math
 import torch
 from torch import nn
 
+from . import _kernels
 from . import functional as F
 from .basis import step_basis
 
 __all__ = ["Warp", "CPAWarp", "NumericCPAWarp", "PiecewiseLinearWarp", "RationalQuadraticWarp", "ComposedWarp"]
+
+_STEP_BASIS_CACHE = {}
+
+
+def _cached_step_basis(n_cells, zero_boundary, periodic, dtype, device):
+    if torch.compiler.is_compiling():
+        return step_basis(n_cells, zero_boundary, dtype=dtype, device=device, periodic=periodic)
+    key = (n_cells, zero_boundary, periodic, dtype, device)
+    basis = _STEP_BASIS_CACHE.get(key)
+    if basis is None:
+        if len(_STEP_BASIS_CACHE) >= 64:
+            _STEP_BASIS_CACHE.clear()
+        # Built outside inference mode so that a basis first made there still serves training.
+        with torch.inference_mode(False):
+            basis = step_basis(n_cells, zero_boundary, dtype=dtype, device=device, periodic=periodic)
+        _STEP_BASIS_CACHE[key] = basis
+    return basis
 
 
 class Warp(nn.Module):
@@ -133,9 +151,13 @@ class Warp(nn.Module):
 class CPAWarp(Warp):
     """Flows of continuous piecewise-affine (CPA) velocity fields, integrated in closed form.
 
-    y = phi^t(x) solves dx/dt = v(x) from x for a time t. These maps are diffeomorphisms and form
-    a one-parameter group for each field: phi^0 is the identity, phi^-t is the inverse of phi^t and
-    phi^(t+s) = phi^t o phi^s, all at the cost of one evaluation.
+    y = phi^t(x) solves dx/dt = v(x) from x for a time t. Each map is a bi-Lipschitz homeomorphism
+    and they form a one-parameter group for each field: phi^0 is the identity, phi^-t is the
+    inverse of phi^t and phi^(t+s) = phi^t o phi^s, all at the cost of one evaluation. On the
+    interior of the domain, phi^t is C1 (a diffeomorphism) if and only if no interior vertex has
+    zero velocity with a change of slope; as a function of the parameters it is C1 wherever
+    v(x) != 0 (at an interior vertex with v = 0 and a slope change, only one-sided derivatives
+    exist).
 
     n_cells: cells in which v is affine, of equal width unless `vertices` are given.
     zero_boundary: v vanishes at both ends, so the ends do not move and the domain maps onto itself.
@@ -248,10 +270,41 @@ class CPAWarp(Warp):
 
     def vertex_velocities(self, theta, vertices=None):
         """The field of each row of parameters, as its values at the vertices [..., n_cells + 1]."""
+        if self.basis is None and vertices is None and self.vertices is None:
+            return theta @ _cached_step_basis(self.n_cells, self.zero_boundary, self.periodic, theta.dtype, theta.device).T
         basis = self.basis_matrix(theta.dtype, theta.device, vertices)
         if basis.dim() == 2:
             return theta @ basis.T
         return (basis @ theta[..., None])[..., 0]  # one basis per map: its vertices are its own
+
+    def _check_inputs(self, x, params):
+        name = self._params_name
+        if not (torch.is_tensor(x) and torch.is_tensor(params)):
+            raise TypeError("x and %s must be tensors" % name)
+        if params.dtype not in (torch.float32, torch.float64) or x.dtype != params.dtype:
+            raise TypeError("x and %s must both be float32 or both float64, got %s and %s" % (name, x.dtype, params.dtype))
+        if x.device != params.device:
+            raise ValueError("x (%s) and %s (%s) must be on the same device" % (x.device, name, params.device))
+        if params.dim() < 2 or params.shape[-1] != self.n_params:
+            raise ValueError("%s must be [n_batch, ..., %d], got %s" % (name, self.n_params, tuple(params.shape)))
+        lead = tuple(params.shape[:-1])
+        if x.dim() != 1 and (x.dim() != params.dim() or any(n not in (1, m) for n, m in zip(x.shape[:-1], lead))):
+            raise ValueError("x must be [n_points] or %s + [n_points], got %s" % (list(lead), tuple(x.shape)))
+        if (
+            self.gradient == "kernel"
+            and x.device.type == "cpu"
+            and x.is_contiguous()
+            and params.is_contiguous()
+            and not torch._C._functorch.is_functorch_wrapped_tensor(x)
+            and not torch._C._functorch.is_functorch_wrapped_tensor(params)
+        ):
+            mod = _kernels.loaded_module(x.device)
+            if mod is not None:
+                if not mod.all_finite(x, params):
+                    raise ValueError("x and %s must be finite" % name)
+                return
+        if not (torch.isfinite(x).all() and torch.isfinite(params).all()):
+            raise ValueError("x and %s must be finite" % name)
 
     def velocity(self, x, theta, vertices=None):
         """v(x) [n_batch, n_points]."""

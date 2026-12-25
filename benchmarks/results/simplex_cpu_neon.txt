@@ -1,0 +1,51 @@
+# SimplexWarp CPU NEON + block-triangular expm1 (Apple M5 Max, 6 threads, float32, 50 steps)
+# Scalar floor (benchmarks/simplex_floor_bench.cpp):
+dim,nc,points_kind,total_points,steps,threads,floor_ms,ns_per_pt_step,checksum
+2D,2,uniform,2000000,50,6,60.736,0.6074,0.9753
+2D,2,grid,2000000,50,6,60.547,0.6055,0.0439
+2D,10,uniform,2000000,50,6,61.022,0.6102,0.8110
+2D,10,grid,2000000,50,6,60.387,0.6039,0.0559
+2D,30,uniform,2000000,50,6,62.739,0.6274,1.2986
+2D,30,grid,2000000,50,6,61.347,0.6135,0.1237
+3D,2,uniform,2000000,50,6,99.318,0.9932,1.5293
+3D,2,grid,2000000,50,6,100.131,1.0013,0.0301
+3D,10,uniform,2000000,50,6,102.665,1.0266,1.4559
+3D,10,grid,2000000,50,6,101.258,1.0126,0.0397
+3D,20,uniform,2000000,50,6,133.257,1.3326,1.7504
+3D,20,grid,2000000,50,6,108.570,1.0857,0.0539
+
+# Baseline (consolidation, scalar steps.cpp):
+threads: 6
+case                   |   uni FWD   grd FWD |   uni BWD   grd BWD
+----------------------------------------------------------------------
+2D nc= 2 16x125000 |    190.9m    187.9m |    366.5m    349.0m
+2D nc=10 16x125000 |    191.2m    191.0m |    378.9m    377.5m
+2D nc=30 16x125000 |    193.8m    193.4m |    394.6m    390.5m
+3D nc= 2 16x125000 |    287.9m    287.1m |    628.9m    623.6m
+3D nc=10 16x125000 |    297.2m    296.2m |    653.4m    652.3m
+3D nc=20 16x125000 |    387.5m    360.2m |    798.1m    740.8m
+2D nc=10 32x  1000 |      5.1m      5.7m |      9.4m      9.4m
+3D nc=10 32x  1000 |     21.2m     21.6m |     30.5m     30.7m
+2D nc=10 64x250000 |   1517.1m   1528.6m |   3040.0m   3074.3m
+
+# Optimized (nd-kernels: 4-wide NEON steps.cpp + chunked _BlockExpMinusOne):
+case                   |   uni FWD   grd FWD |   uni BWD   grd BWD
+----------------------------------------------------------------------
+2D nc= 2 16x125000 |     39.4m     35.9m |    157.2m    133.8m
+2D nc=10 16x125000 |     39.1m     38.9m |    156.0m    144.9m
+2D nc=30 16x125000 |     42.3m     43.1m |    163.8m    159.8m
+3D nc= 2 16x125000 |     63.1m     58.6m |    235.6m    215.1m
+3D nc=10 16x125000 |     73.8m     73.4m |    257.2m    259.3m
+3D nc=20 16x125000 |    134.7m    127.0m |    396.4m    365.7m
+2D nc=10 32x  1000 |      2.4m      2.4m |      5.8m      5.9m
+3D nc=10 32x  1000 |     17.1m     15.2m |     33.5m     29.3m
+2D nc=10 64x250000 |    314.7m    308.5m |   1264.3m   1151.0m
+
+# 10-pair alternating subprocess A/B gates (H1 NEON and H1+H2):
+[G1-H1 2D nc=10 uniform] FWD 197.8-> 42.6ms (4.65x, ratio=0.215 CI95=[0.213,0.216], drift=0.9%) | BWD 381.4->160.5ms (2.38x, ratio=0.421 CI95=[0.411,0.423])
+[G1-H1 2D nc=10 grid   ] FWD 197.3-> 43.2ms (4.60x, ratio=0.217 CI95=[0.212,0.220], drift=1.3%) | BWD 379.1->150.4ms (2.52x, ratio=0.397 CI95=[0.393,0.398])
+[G1-H1 3D nc=10 uniform] FWD 308.2-> 78.4ms (3.96x, ratio=0.252 CI95=[0.251,0.257], drift=1.3%) | BWD 681.2->271.4ms (2.50x, ratio=0.400 CI95=[0.395,0.403])
+[G1-H1 3D nc=20 uniform] FWD 387.1->141.5ms (2.71x, ratio=0.369 CI95=[0.362,0.375], drift=1.9%) | BWD 785.3->364.1ms (2.16x, ratio=0.464 CI95=[0.459,0.467])
+[G1 H1+H2 2D nc=30 uniform] FWD 199.8-> 41.9ms (4.78x CI95=[0.208,0.215] drift=0.1%) | BWD 393.7->163.9ms (2.40x CI95=[0.414,0.419]) | RSS 302->300 MiB
+[G1 H1+H2 3D nc=20 uniform] FWD 386.9->133.4ms (2.89x CI95=[0.342,0.350] drift=1.9%) | BWD 799.9->410.3ms (1.93x CI95=[0.504,0.530]) | RSS 907->538 MiB
+[G1 H1+H2 3D nc=20 grid   ] FWD 366.4->129.3ms (2.86x CI95=[0.347,0.357] drift=1.1%) | BWD 753.8->377.5ms (1.99x CI95=[0.494,0.506]) | RSS 907->538 MiB

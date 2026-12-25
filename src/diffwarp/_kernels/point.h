@@ -98,6 +98,23 @@ DW_FN T beta(const T u) {
     return (m_log1p(u) - u / (T(1) + u)) / (u * u);
 }
 
+// ((1 + u) * log1p(u) - u) / u^2 = (1 + u) * beta(u), for u > -1.
+// Satisfies tau^2 * psi(a * tau) = (dx / v)^2 * gamma(u) when a * tau = log1p(u).
+template <typename T>
+DW_FN T gamma(const T u) {
+    const bool single = sizeof(T) == 4;
+    if (m_abs(u) < (single ? T(0.05) : T(0.01))) {
+        const T c[9] = {
+            T(1.0 / 2), T(-1.0 / 6), T(1.0 / 12), T(-1.0 / 20), T(1.0 / 30),
+            T(-1.0 / 42), T(1.0 / 56), T(-1.0 / 72), T(1.0 / 90),
+        };
+        return horner(u, c, single ? 8 : 9);
+    }
+    const T l = m_log1p(u);
+    if (u > (single ? T(1e18) : T(1e150))) return (l - T(1)) / u;
+    return ((T(1) + u) * l - u) / (u * u);
+}
+
 // phi1(z) and psi(z) at once: they share expm1(z), and `exp_z` is exp(z) if it is already known
 template <typename T>
 DW_FN void phi1_and_psi(const T z, const T* exp_z, T* phi, T* psi_) {
@@ -233,21 +250,33 @@ DW_FN void whole_cell(const T* V, const T h, const T t, const int c, const int n
 }
 
 // Number of entries of the increasing `sorted` that are <= value: searchsorted(..., right=True)
+// Branchless binary search (avoids branch mispredictions on unsorted / straddling queries).
 template <typename T>
 DW_FN int count_not_above(const T* sorted, const int n, const T value) {
-    int lo = 0, hi = n;
-    while (lo < hi) {
-        const int mid = (lo + hi) >> 1;
-        if (sorted[mid] <= value) lo = mid + 1; else hi = mid;
+    if (n <= 0) return 0;
+    int base = 0, len = n;
+    while (len > 1) {
+        const int half = len >> 1;
+        base += (sorted[base + half] <= value) ? half : 0;
+        len -= half;
     }
-    return lo;
+    return (sorted[base] <= value) ? base + 1 : base;
+}
+
+// Clamped destination cell m = clamp(count_not_above(Q, nc + 1, clock) - 1, lowest, highest).
+// Searches only Q[lowest + 1 .. highest] (exact mathematical equivalence!).
+template <typename T>
+DW_FN int search_m(const T* Q, const T clock, const int lowest, const int highest) {
+    if (lowest >= highest) return lowest;
+    return lowest + count_not_above(Q + lowest + 1, highest - lowest, clock);
 }
 
 template <typename T>
 DW_FN int cell_of(const T x, const Field<T>& f) {
     if (f.uniform) {
         const T q = m_floor((x - f.xmin) / f.width);
-        return q <= T(0) ? 0 : (q >= T(f.nc - 1) ? f.nc - 1 : (int)q);
+        if (!(q > T(0))) return 0;  // handles q <= 0 and NaN without UB
+        return q >= T(f.nc - 1) ? f.nc - 1 : (int)q;
     }
     const int c = count_not_above(f.verts, f.nc + 1, x) - 1;
     return c < 0 ? 0 : (c > f.nc - 1 ? f.nc - 1 : c);
@@ -262,7 +291,7 @@ template <typename T>
 struct Route {
     int c, m, k_ahead, k_entry;
     bool right, leaves;
-    T v, a, tau, since_entry, x0, v0, t0, a0;
+    T v, a, dx, dx_div_v, u, tau, since_entry, x0, v0, t0, a0;
 };
 
 template <typename T>
@@ -280,22 +309,20 @@ DW_FN Route<T> route(const T x, const Field<T>& f) {
     const T dx = f.verts[k_ahead] - x;
     bool can = (v != T(0)) && (f.V[k_ahead] * v > T(0)) && (right ? c < nc - 1 : c > 0);
     const T vs = can ? v : T(1);
-    const T u = a * dx / vs;
+    const T dx_div_v = dx / vs;
+    const T u = a * dx_div_v;
     can = can && (u > T(-1));
-    const T tau = dx / vs * lam(can ? u : T(0));
+    const T tau = dx_div_v * lam(can ? u : T(0));
     const bool leaves = can && (tau <= f.t);
     // cell in which the remaining time runs out, by binary search on the clock
     const T spare = leaves ? f.t - tau : T(0);
     const T Q_ahead = f.Q[k_ahead];
     const T clock = right ? Q_ahead + spare : Q_ahead - spare;
-    int m = count_not_above(f.Q, nc + 1, clock) - 1;
-    const int lowest = right ? c + 1 : (int)f.stop_left[c];
-    const int highest = right ? (int)f.stop_right[c + 1 < nc ? c + 1 : nc] : c - 1;
+    int m = c;
     if (leaves) {
-        if (m > highest) m = highest;
-        if (m < lowest) m = lowest;
-    } else {
-        m = c;
+        const int lowest = right ? c + 1 : (int)f.stop_left[c];
+        const int highest = right ? (int)f.stop_right[c + 1 < nc ? c + 1 : nc] : c - 1;
+        m = search_m(f.Q, clock, lowest, highest);
     }
     // closed form of the last cell, from where the point enters it
     const int k_entry = m + (right ? 0 : 1);
@@ -304,7 +331,7 @@ DW_FN Route<T> route(const T x, const Field<T>& f) {
     if (since_entry < T(0)) since_entry = T(0);
     r.c = c; r.m = m; r.k_ahead = k_ahead; r.k_entry = k_entry;
     r.right = right; r.leaves = leaves;
-    r.v = v; r.a = a; r.tau = tau; r.since_entry = since_entry;
+    r.v = v; r.a = a; r.dx = dx; r.dx_div_v = dx_div_v; r.u = u; r.tau = tau; r.since_entry = since_entry;
     r.x0 = leaves ? f.verts[k_entry] : x;
     r.v0 = leaves ? f.V[k_entry] : v;
     r.t0 = leaves ? since_entry : f.t;
@@ -373,10 +400,22 @@ DW_FN Shares<T> shares(const T x, const Field<T>& f, T gy, const bool has_gl, co
     const T v_start = leaves ? r.v : T(1);
 
     // the cell of the point: until it leaves it, or all the time
-    const T time = leaves ? r.tau : f.t;
-    const T z = clamp_exponent(r.a * time);
-    phi1_and_psi(z, (const T*)nullptr, &phi_own, &psi_own);
-    T flat = time * phi_own, tilt = r.v / h_own * time * time * psi_own;
+    T flat, tilt;
+    if (!leaves) {
+        // z == z_last, so phi_own == phi_last and psi_own == psi_last
+        flat = f.t * phi_last;
+        tilt = r.v / h_own * f.t * f.t * psi_last;
+    } else if (r.a * r.tau <= max_exponent<T>()) {
+        // Exact identity: a * tau = log1p(u) => tau * phi1(a * tau) = dx / v
+        // and (v / h_own) * tau^2 * psi(a * tau) = (dx / h_own) * (dx / v) * gamma(u)
+        flat = r.dx_div_v;
+        tilt = (r.dx / h_own) * r.dx_div_v * gamma(r.u);
+    } else {
+        const T z = max_exponent<T>();
+        phi1_and_psi(z, (const T*)nullptr, &phi_own, &psi_own);
+        flat = r.tau * phi_own;
+        tilt = r.v / h_own * r.tau * r.tau * psi_own;
+    }
     const T from_left = (x - f.verts[r.c]) / h_own, from_right = (f.verts[r.c + 1] - x) / h_own;
     const T carried = leaves ? weight / f.V[r.k_ahead] : gy;
     T to_left = carried * (from_right * flat - tilt), to_right = carried * (from_left * flat + tilt);

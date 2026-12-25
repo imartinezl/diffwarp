@@ -5,4 +5,5 @@ build/
 dist/
 .pytest_cache/
 .venv/
+.cache/
 diffwarp_bundle.zip

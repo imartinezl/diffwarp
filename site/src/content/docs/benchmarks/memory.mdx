@@ -27,7 +27,7 @@ The other rows are the ways out:
 ## The measurement of FG-CPAB
 
 ```bash
-python benchmarks/fgcpab_protocol.py cpu --compile --difw ../difw --libcpab ../terceros/libcpab
+python benchmarks/fgcpab_protocol.py cpu --compile --difw ../difw --libcpab ../third_party/libcpab
 ```
 
 The FG-CPAB paper (arXiv 2610.34766, appendix A) measures 16 maps of 125,000 points in float32: the latency of the forward pass, the latency of `backward()` alone and the peak memory, against the number of cells. Here it is repeated on two machines: the CPU of an Apple laptop with six threads, and a Tesla T4 in a Google Colab session ([On an NVIDIA GPU](../../guide/nvidia/) says how).

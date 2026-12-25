@@ -35,7 +35,7 @@ the other side. The gradients are those on each side of a jump and have no term 
 
 There is no logarithm of the determinant here. Summed over the steps it converges to that of
 the flow, but its gradient does not: it misses what the crossings of the pieces give
-(`analisis/extension_2d_3d.md` of the project has the measurement). `BoxWarp` and
+(`analysis/extension_2d_3d.md` of the project has the measurement). `BoxWarp` and
 `TriangleWarp` have an exact one.
 
 A step can leave a point outside the square or the cube; it then moves with the map of the
@@ -64,6 +64,28 @@ __all__ = ["SimplexWarp", "simplex_flow", "simplex_mesh", "simplex_velocity"]
 MAX_KERNEL_STEPS = 256  # of the compiled kernels: STEP_LIMIT in _kernels/steps.h
 _MAX_HALVINGS = 64  # of `_exp_minus_one`: beyond a row sum of 2^63 the result is not a number anyway
 _MESHES = {}
+_NEIGHBOURS = {}  # (n_cells, device) -> (neighbours, back), computed lazily on first access
+
+
+class _SimplexMesh:
+    """Mesh data returned by `simplex_mesh`, computing face adjacency lazily when first needed."""
+
+    def __init__(self, n_cells, vertices, cells, slopes, consts, at_corner, sides):
+        self.n_cells = n_cells
+        self.vertices = vertices
+        self.cells = cells
+        self.slopes = slopes
+        self.consts = consts
+        self.at_corner = at_corner
+        self.sides = sides
+
+    @property
+    def neighbours(self):
+        return _simplex_neighbours(self.n_cells, self.cells)[0]
+
+    @property
+    def back(self):
+        return _simplex_neighbours(self.n_cells, self.cells)[1]
 
 
 def _tetrahedra(n_cells):
@@ -89,6 +111,53 @@ def _tetrahedra(n_cells):
     return vertices, torch.stack(pieces, 1).reshape(-1, 4)
 
 
+def _build_neighbours(cells):
+    """(neighbours [n_pieces, d + 1], back [n_pieces, d + 1]) of the mesh: across face f
+    (opposite vertex f) lies `neighbours[c, f]` (-1 on the boundary), whose face `back[c, f]`
+    is the same face. Vectorized via stable lexicographic sort (zero Python loops, no int64 overflow)."""
+    n_pieces, dp1 = cells.shape
+    c_cpu = cells.detach().cpu()
+    # Extract the d vertices of each face f (opposite vertex f) and sort each face's vertices
+    faces = torch.stack([torch.cat([c_cpu[:, :f], c_cpu[:, f + 1 :]], dim=1) for f in range(dp1)], dim=1)  # [n_pieces, dp1, d]
+    faces = faces.sort(dim=-1).values.reshape(-1, dp1 - 1)  # [n_pieces * dp1, d]
+    order = torch.arange(faces.shape[0], dtype=torch.long)
+    for col in range(dp1 - 2, -1, -1):
+        sub = faces[order, col].argsort(stable=True)
+        order = order[sub]
+    sorted_faces = faces[order]
+    same = (sorted_faces[1:] == sorted_faces[:-1]).all(dim=-1)
+    idx_a = order[:-1][same]
+    idx_b = order[1:][same]
+    nbrs = torch.full((n_pieces * dp1,), -1, dtype=torch.long)
+    back = torch.full((n_pieces * dp1,), -1, dtype=torch.long)
+    nbrs[idx_a] = idx_b // dp1
+    nbrs[idx_b] = idx_a // dp1
+    back[idx_a] = idx_b % dp1
+    back[idx_b] = idx_a % dp1
+    return nbrs.reshape(n_pieces, dp1), back.reshape(n_pieces, dp1)
+
+
+def _simplex_neighbours(n_cells, cells):
+    """Cached (neighbours, back) keyed by (n_cells, device), independent of dtype."""
+    dev = cells.device
+    key = (n_cells, dev)
+    if key not in _NEIGHBOURS:
+        cpu_key = (n_cells, torch.device("cpu"))
+        if cpu_key not in _NEIGHBOURS:
+            if len(n_cells) == 2:
+                flat = triangle_mesh(n_cells, torch.float64)
+                nbrs = flat.neighbours
+                back = torch.tensor([1, 0, 2], dtype=torch.long).expand_as(nbrs).clone()
+                back = torch.where(nbrs >= 0, back, -1)
+                _NEIGHBOURS[cpu_key] = (nbrs, back)
+            else:
+                _NEIGHBOURS[cpu_key] = _build_neighbours(cells)
+        if dev.type != "cpu":
+            n_cpu, b_cpu = _NEIGHBOURS[cpu_key]
+            _NEIGHBOURS[key] = (n_cpu.to(dev), b_cpu.to(dev))
+    return _NEIGHBOURS[key]
+
+
 def simplex_mesh(n_cells, dtype=torch.float64, device=None):
     """The mesh of the unit square, `n_cells` = (n_0, n_1), or of the unit cube, (n_0, n_1, n_2).
 
@@ -99,9 +168,12 @@ def simplex_mesh(n_cells, dtype=torch.float64, device=None):
         (those on the sides second coordinate low, first high, second high, first low), or five
         tetrahedra (the one in the middle, then those on the corners that are cut off).
     slopes [n_pieces, d + 1, d]: the gradient of the barycentric coordinate of each vertex.
+    consts [n_pieces, d + 1]: the constant term of each barycentric coordinate (slopes . x + consts).
     at_corner [n_pieces, d + 1]: the barycentric coordinates, in the piece, of the lowest corner
         of its box, which is outside most pieces: the field of a piece there is what its affine
         expression gives.
+    neighbours [n_pieces, d + 1]: the piece across face f (opposite vertex f), or -1 on the border.
+    back [n_pieces, d + 1]: the face index of `neighbours[c, f]` that points back to piece c.
     """
     n_cells = tuple(int(n) for n in n_cells)
     if len(n_cells) not in (2, 3) or any(n < 1 for n in n_cells):
@@ -121,12 +193,14 @@ def simplex_mesh(n_cells, dtype=torch.float64, device=None):
         system = torch.cat([vertices[cells], torch.ones(len(cells), d + 1, 1, dtype=torch.float64)], -1)
         inverse = torch.linalg.inv(system).transpose(1, 2)  # row k: the barycentric coordinate k is (slope, constant) . (x, 1)
         slopes = inverse[:, :, :d]
-        at_corner = (slopes @ corner[:, :, None])[:, :, 0] + inverse[:, :, d]
-        _MESHES[key] = types.SimpleNamespace(
+        consts = inverse[:, :, d]
+        at_corner = (slopes @ corner[:, :, None])[:, :, 0] + consts
+        _MESHES[key] = _SimplexMesh(
             n_cells=n_cells,
             vertices=vertices.to(dtype=dtype, device=device),
             cells=cells.to(device),
             slopes=slopes.to(dtype=dtype, device=device),
+            consts=consts.to(dtype=dtype, device=device),
             at_corner=at_corner.to(dtype=dtype, device=device),
             sides=torch.tensor([1.0 / n for n in n_cells], dtype=dtype, device=device),
         )
@@ -197,22 +271,158 @@ def _exp_minus_one(generator):
     return total
 
 
-def _steps(velocities, mesh, h, step):
+_EXP_CHUNK = 65536  # matrices per chunk in _BlockExpMinusOne so intermediates stay L2-resident
+
+
+def _block_exp_fwd_chunk(hA, hv, halvings, terms):
+    """Forward block-triangular exp([[hA, hv], [0, 0]]) - I on a flat chunk [m, d, d], [m, d, 1].
+    Packs [sA | sv] into [m, d, d+1] so each Taylor term and squaring runs in ONE matmul."""
+    d = hA.shape[-1]
+    scale = (0.5**halvings)[:, None, None]
+    S = torch.cat([hA, hv], -1) * scale  # [m, d, d+1]
+    T = E = S
+    for k in range(2, terms + 1):
+        T = (T[..., :d] @ S) * (1.0 / k)
+        E = E + T
+    max_s = int(halvings.max()) if halvings.numel() else 0
+    for q in range(max_s):
+        mask = (halvings > q)[:, None, None]
+        E = torch.where(mask, 2 * E + E[..., :d] @ E, E)
+    return E[..., :d], E[..., d:]
+
+
+def _block_exp_bwd_chunk(hA, hv, halvings, gEA, gEv, terms):
+    """Exact reverse-mode adjoint of `_block_exp_fwd_chunk` on one flat chunk [m, d, d], [m, d, 1],
+    using fused [m, d, d+1] matmuls (2 matmuls per Taylor term instead of 4)."""
+    d = hA.shape[-1]
+    scale = (0.5**halvings)[:, None, None]
+    S = torch.cat([hA, hv], -1) * scale  # [m, d, d+1]
+    tA_list = [S[..., :d]]
+    T = E = S
+    for k in range(2, terms + 1):
+        T = (T[..., :d] @ S) * (1.0 / k)
+        tA_list.append(T[..., :d])
+        E = E + T
+    max_s = int(halvings.max()) if halvings.numel() else 0
+    sq_E = []
+    for q in range(max_s):
+        sq_E.append(E)
+        mask = (halvings > q)[:, None, None]
+        E = torch.where(mask, 2 * E + E[..., :d] @ E, E)
+    gE = torch.cat([gEA, gEv], -1)  # [m, d, d+1]
+    # Reverse squarings: E' = 2 E + E_A @ E
+    for q in range(max_s - 1, -1, -1):
+        Eq = sq_E[q]
+        mask = (halvings > q)[:, None, None]
+        gE_new = 2 * gE + Eq[..., :d].transpose(-1, -2) @ gE
+        gE_new[..., :d] = gE_new[..., :d] + gE @ Eq.transpose(-1, -2)
+        gE = torch.where(mask, gE_new, gE)
+    gEA = gE[..., :d]
+    gEv = gE[..., d:]
+    # Reverse Taylor series: T_k = (T_{k-1,A} @ S) / k
+    gTA = gEA
+    gS = torch.zeros_like(S)
+    gS[..., d:] = gEv
+    S_t = S.transpose(-1, -2)  # [m, d+1, d]
+    for k in range(terms, 1, -1):
+        Gk = torch.cat([gTA, gEv], -1) * (1.0 / k)  # [m, d, d+1]
+        prev_tA = tA_list[k - 2]
+        gS = gS + prev_tA.transpose(-1, -2) @ Gk
+        gTA = gEA + Gk @ S_t
+    gS[..., :d] = gS[..., :d] + gTA
+    gS = gS * scale
+    return gS[..., :d], gS[..., d:]
+
+
+class _BlockExpMinusOne(torch.autograd.Function):
+    """Low-memory block-triangular exp([[hA, hv], [0, 0]]) - I, chunked so intermediates never
+    scale with n_batch * n_pieces (crucial on fine 3D meshes where 8 Taylor matmuls otherwise
+    retain >400 MiB of autograd activations)."""
+
+    @staticmethod
+    def forward(hA, hv):
+        terms = 8 if hA.dtype == torch.float32 else 14
+        shape = hA.shape[:-2]
+        d = hA.shape[-1]
+        hA_f = hA.reshape(-1, d, d)
+        hv_f = hv.reshape(-1, d, 1)
+        m = hA_f.shape[0]
+        size = (hA_f.abs().sum(-1) + hv_f.abs().squeeze(-1)).amax(-1)
+        halvings = torch.nan_to_num(torch.log2(2 * size).ceil(), nan=0.0, posinf=_MAX_HALVINGS).clamp(0, _MAX_HALVINGS)
+        if m <= _EXP_CHUNK:
+            eA, ev = _block_exp_fwd_chunk(hA_f, hv_f, halvings, terms)
+        else:
+            eA = torch.empty_like(hA_f)
+            ev = torch.empty_like(hv_f)
+            for s in range(0, m, _EXP_CHUNK):
+                e = min(s + _EXP_CHUNK, m)
+                eA[s:e], ev[s:e] = _block_exp_fwd_chunk(hA_f[s:e], hv_f[s:e], halvings[s:e], terms)
+        return eA.reshape(*shape, d, d), ev.reshape(*shape, d, 1)
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        hA, hv = inputs
+        ctx.save_for_backward(hA, hv)
+        ctx.set_materialize_grads(True)
+
+    @staticmethod
+    @_no_graph("kernel")
+    def backward(ctx, gEA, gEv):
+        hA, hv = ctx.saved_tensors
+        terms = 8 if hA.dtype == torch.float32 else 14
+        shape = hA.shape[:-2]
+        d = hA.shape[-1]
+        hA_f = hA.reshape(-1, d, d)
+        hv_f = hv.reshape(-1, d, 1)
+        gEA_f = gEA.reshape(-1, d, d)
+        gEv_f = gEv.reshape(-1, d, 1)
+        m = hA_f.shape[0]
+        size = (hA_f.abs().sum(-1) + hv_f.abs().squeeze(-1)).amax(-1)
+        halvings = torch.nan_to_num(torch.log2(2 * size).ceil(), nan=0.0, posinf=_MAX_HALVINGS).clamp(0, _MAX_HALVINGS)
+        if m <= _EXP_CHUNK:
+            ghA, ghv = _block_exp_bwd_chunk(hA_f, hv_f, halvings, gEA_f, gEv_f, terms)
+        else:
+            ghA = torch.empty_like(hA_f)
+            ghv = torch.empty_like(hv_f)
+            for s in range(0, m, _EXP_CHUNK):
+                e = min(s + _EXP_CHUNK, m)
+                ghA[s:e], ghv[s:e] = _block_exp_bwd_chunk(hA_f[s:e], hv_f[s:e], halvings[s:e], gEA_f[s:e], gEv_f[s:e], terms)
+        return ghA.reshape(*shape, d, d), ghv.reshape(*shape, d, 1)
+
+
+def _steps(velocities, mesh, h, step, low_mem=False):
     """What a step of length h adds to a point, as a function of its coordinates u within its
     box (`_locate`): (D, p) [n_batch, n_pieces, d, d + 1], for D u + p. h is [1 or n_batch, 1];
     a negative one is a step backwards."""
     A, v = _field(velocities, mesh)
     d = A.shape[-1]
     h = h.reshape(-1, 1, 1, 1)
+    hA = h * A
+    hv = h * v[..., None]
     if step == "midpoint":
-        hA = h * A
-        hv = h * v[..., None]
         D, p = hA + 0.5 * hA @ hA, hv + 0.5 * hA @ hv
+    elif (
+        low_mem
+        and (hA.requires_grad or hv.requires_grad)
+        and not torch._C._functorch.is_functorch_wrapped_tensor(hA)
+        and not torch._C._functorch.is_functorch_wrapped_tensor(hv)
+    ):
+        D, p = _BlockExpMinusOne.apply(hA, hv)
     else:
-        # exp(h [[A, v], [0, 0]]) = [[exp(h A), the integral of exp(s A) v for s from 0 to h], [0, 1]]
-        generator = torch.cat([h * torch.cat([A, v[..., None]], -1), A.new_zeros(*A.shape[:2], 1, d + 1)], -2)
-        whole = _exp_minus_one(generator)
-        D, p = whole[..., :d, :d], whole[..., :d, d:]
+        terms = 8 if hA.dtype == torch.float32 else 14
+        shape = hA.shape[:-2]
+        hA_f, hv_f = hA.reshape(-1, d, d), hv.reshape(-1, d, 1)
+        size = (hA_f.detach().abs().sum(-1) + hv_f.detach().abs().squeeze(-1)).amax(-1)
+        halvings = torch.nan_to_num(torch.log2(2 * size).ceil(), nan=0.0, posinf=_MAX_HALVINGS).clamp(0, _MAX_HALVINGS)
+        if not (hA.requires_grad or hv.requires_grad) and hA_f.shape[0] > _EXP_CHUNK:
+            D_f = torch.empty_like(hA_f)
+            p_f = torch.empty_like(hv_f)
+            for s in range(0, hA_f.shape[0], _EXP_CHUNK):
+                e = min(s + _EXP_CHUNK, hA_f.shape[0])
+                D_f[s:e], p_f[s:e] = _block_exp_fwd_chunk(hA_f[s:e], hv_f[s:e], halvings[s:e], terms)
+        else:
+            D_f, p_f = _block_exp_fwd_chunk(hA_f, hv_f, halvings, terms)
+        D, p = D_f.reshape(*shape, d, d), p_f.reshape(*shape, d, 1)
     return torch.cat([D * mesh.sides, p], -1)
 
 
@@ -267,8 +477,139 @@ class _StepKernel(torch.autograd.Function):
         return dx if need_x else None, d_table if need_table else None, None, None
 
 
-def simplex_flow(points, velocities, n_cells, t=1.0, n_steps=50, step="exp", gradient="autograd"):
-    """Where the fixed steps take each point.
+class _StepLogDetKernel(torch.autograd.Function):
+    """Compiled fixed-step forward + log-determinant (with optional differentiable crossing term)
+    and its O(1)-memory checkpointed reverse-mode adjoint."""
+
+    @staticmethod
+    def forward(x, table, div, h_1d, slopes, consts, neighbours, back, n_cells, n_steps, crossing_term):
+        from . import _kernels
+
+        x_in, table_in = _step_inputs(x, table)
+        y, ld = _kernels.module(table.device, "autograd").steps_ld(
+            x_in, table_in, div.contiguous(), h_1d.contiguous(),
+            slopes.contiguous(), consts.contiguous(), neighbours.contiguous(), back.contiguous(),
+            *_boxes(n_cells), n_steps, bool(crossing_term),
+        )
+        return y, ld
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        x, table, div, h_1d, slopes, consts, neighbours, back, n_cells, n_steps, crossing_term = inputs
+        ctx.save_for_backward(x, table, div, h_1d, slopes, consts, neighbours, back)
+        ctx.set_materialize_grads(False)
+        ctx.options = (n_cells, n_steps, bool(crossing_term))
+
+    @staticmethod
+    @_no_graph("kernel")
+    def backward(ctx, gy, gl):
+        from . import _kernels
+
+        x, table, div, h_1d, slopes, consts, neighbours, back = ctx.saved_tensors
+        n_cells, n_steps, crossing_term = ctx.options
+        need_x, need_table, need_div, need_h = ctx.needs_input_grad[:4]
+        has_gy, has_gl = gy is not None, gl is not None
+        if (not has_gy and not has_gl) or not (need_x or need_table or need_div or need_h):
+            return (None,) * 11
+        tensors = [t for t in (gy, gl, x, table, div, h_1d) if t is not None]
+        if any(torch._C._functorch.is_functorch_wrapped_tensor(a) for a in tensors):
+            raise RuntimeError("gradient='kernel' has no gradients under the transforms of torch.func: use gradient='autograd' there")
+        x_in, table_in = _step_inputs(x, table)
+        empty = table.new_empty(0)
+        d_table, d_div, d_h, dx = _kernels.module(table.device, "autograd").steps_ld_back(
+            x_in, table_in, div.contiguous(), h_1d.contiguous(),
+            slopes.contiguous(), consts.contiguous(), neighbours.contiguous(), back.contiguous(),
+            *_boxes(n_cells), n_steps, crossing_term,
+            gy.contiguous() if has_gy else empty, has_gy,
+            gl.contiguous() if has_gl else empty, has_gl,
+            need_x, need_table, need_div, need_h,
+        )
+        if need_h and d_h.shape != h_1d.shape:
+            d_h = d_h.sum(0, keepdim=True)
+        return (
+            dx if need_x else None,
+            d_table if need_table else None,
+            d_div if need_div else None,
+            d_h if need_h else None,
+            None, None, None, None, None, None, None,
+        )
+
+
+def _crossing_log_det(x, x_next, piece, piece_next, shift, h_pt, div, mesh):
+    """Exact integral of the piecewise-constant divergence along each straight step [x, x_next].
+
+    For points that stay in one simplex (piece == piece_next), returns h * div[piece].
+    For points that cross one or more faces, walks the ray x(s) = x + s (x_next - x) through
+    the simplex mesh using closed-form differentiable barycentric crossing fractions
+    s_j = lam_j(x) / (lam_j(x) - lam_j(x_next)), accumulating h * (s_next - s_cur) * div[c].
+    """
+    step_ld = h_pt * div.index_select(0, shift + piece)
+    changed = piece_next != piece
+    if not bool(changed.any()):
+        return step_ld
+    d = x.shape[-1]
+    eps = torch.finfo(x.dtype).eps
+    active_idx = changed.nonzero().squeeze(1)
+    xa = x.index_select(0, active_idx)
+    xb = x_next.index_select(0, active_idx)
+    cur_c = piece.index_select(0, active_idx)
+    dst_c = piece_next.index_select(0, active_idx)
+    sh_a = shift.index_select(0, active_idx)
+    h_a = h_pt.index_select(0, active_idx)
+    s_cur = torch.zeros(active_idx.shape[0], dtype=x.dtype, device=x.device)
+    entry_f = torch.full((active_idx.shape[0],), -1, dtype=torch.long, device=x.device)
+    acc_ld = torch.zeros_like(s_cur)
+    local_ids = active_idx
+    done_ids, done_vals = [], []
+    faces_idx = torch.arange(d + 1, device=x.device)[None]
+    max_ray = 4 * sum(mesh.n_cells) + 8
+
+    for _ in range(max_ray):
+        sl = mesh.slopes.index_select(0, cur_c)   # [m, d+1, d]
+        co = mesh.consts.index_select(0, cur_c)   # [m, d+1]
+        lam_a = (sl @ xa[:, :, None])[:, :, 0] + co
+        lam_b = (sl @ xb[:, :, None])[:, :, 0] + co
+        d_lam = lam_a - lam_b
+        nb = mesh.neighbours.index_select(0, cur_c)
+        valid = (nb >= 0) & (faces_idx != entry_f[:, None]) & (d_lam > eps) & (lam_b < 0)
+        safe_d = torch.where(valid, d_lam, torch.ones_like(d_lam))
+        s_cand = torch.where(valid, lam_a / safe_d, torch.full_like(lam_a, 2.0))
+        s_min, f_best = s_cand.min(dim=-1)
+        exits = (cur_c != dst_c) & (s_min < 1.0)
+        s_next = torch.where(s_min > s_cur, s_min, s_cur)
+        div_c = div.index_select(0, sh_a + cur_c)
+        acc_ld = acc_ld + h_a * torch.where(exits, s_next - s_cur, 1.0 - s_cur) * div_c
+
+        finished = ~exits
+        if bool(finished.any()):
+            done_ids.append(local_ids[finished])
+            done_vals.append(acc_ld[finished])
+            keep = exits.nonzero().squeeze(1)
+            if keep.numel() == 0:
+                break
+            next_c = nb.gather(1, f_best[:, None])[:, 0]
+            next_entry = mesh.back.index_select(0, cur_c).gather(1, f_best[:, None])[:, 0]
+            local_ids = local_ids[keep]
+            xa, xb = xa[keep], xb[keep]
+            cur_c, dst_c = next_c[keep], dst_c[keep]
+            sh_a, h_a = sh_a[keep], h_a[keep]
+            s_cur = s_next[keep]
+            entry_f = next_entry[keep]
+            acc_ld = acc_ld[keep]
+        else:
+            next_c = nb.gather(1, f_best[:, None])[:, 0]
+            next_entry = mesh.back.index_select(0, cur_c).gather(1, f_best[:, None])[:, 0]
+            cur_c, entry_f, s_cur = next_c, next_entry, s_next
+    else:
+        div_c = div.index_select(0, sh_a + cur_c)
+        done_ids.append(local_ids)
+        done_vals.append(acc_ld + h_a * (1.0 - s_cur) * div_c)
+
+    return step_ld.scatter(0, torch.cat(done_ids), torch.cat(done_vals))
+
+
+def simplex_flow(points, velocities, n_cells, t=1.0, n_steps=50, step="exp", gradient="autograd", log_determinant=False, crossing_term=True):
+    """Where the fixed steps take each point, and optionally its log-determinant.
 
     points: [n_batch, n_points, d], d = 2 or 3, in the unit square or cube.
     velocities: [n_batch, n_vertices, d], at the vertices of `simplex_mesh(n_cells)`, in sides
@@ -276,8 +617,15 @@ def simplex_flow(points, velocities, n_cells, t=1.0, n_steps=50, step="exp", gra
     t: the time of the flow, a number or [n_batch, 1]; a negative one goes backwards, which
         undoes the map up to the error of the steps.
     n_steps, step, gradient: see `SimplexWarp`.
+    log_determinant: if True, returns `(images, log_det)` with `log_det` of shape
+        `[n_batch, n_points]`.
+    crossing_term: when `log_determinant=True`, if True (default), integrates the piecewise-
+        constant divergence along each step segment with differentiable barycentric face-crossing
+        fractions so the gradient wrt velocities converges to that of the true flow; if False,
+        uses the plain per-step sum `h * tr(A_{c_k})` (whose gradient misses the crossing terms).
 
-    Returns [n_batch, n_points, d]. Differentiable in the points, the velocities and the time.
+    Returns `[n_batch, n_points, d]`, or `([n_batch, n_points, d], [n_batch, n_points])` when
+    `log_determinant=True`. Differentiable in the points, the velocities and the time.
     """
     n_batch, n_points, d = points.shape
     if step not in ("exp", "midpoint"):
@@ -287,24 +635,61 @@ def simplex_flow(points, velocities, n_cells, t=1.0, n_steps=50, step="exp", gra
     if gradient == "kernel" and n_steps > MAX_KERNEL_STEPS:
         raise ValueError("gradient='kernel' takes %d steps at most, got %d" % (MAX_KERNEL_STEPS, n_steps))
     mesh = simplex_mesh(n_cells, velocities.dtype, velocities.device)
-    table = _steps(velocities, mesh, _as_time(t, velocities, n_batch) / n_steps, step)
-    if gradient == "kernel":
+    h_vec = _as_time(t, velocities, n_batch) / n_steps
+    table = _steps(velocities, mesh, h_vec, step, low_mem=(gradient == "kernel"))
+    if gradient == "kernel" and not log_determinant:
         return _StepKernel.apply(points, table, mesh.n_cells, n_steps)
+    if gradient == "kernel" and log_determinant:
+        if n_batch * n_points == 0:
+            return points, points.new_zeros(n_batch, n_points)
+        A, _ = _field(velocities, mesh)
+        div = A.diagonal(dim1=-2, dim2=-1).sum(-1)  # [n_batch, n_pieces]
+        return _StepLogDetKernel.apply(
+            points, table, div, h_vec.reshape(-1),
+            mesh.slopes, mesh.consts, mesh.neighbours, mesh.back,
+            mesh.n_cells, n_steps, crossing_term,
+        )
     rows = table.reshape(-1, d * (d + 1))
     shift = (torch.arange(n_batch, device=points.device) * mesh.cells.shape[0]).repeat_interleave(n_points)
     x = points.reshape(-1, d)
+    if not log_determinant:
+        for _ in range(n_steps):
+            piece, u = _locate(x, mesh.n_cells)
+            row = rows.index_select(0, shift + piece).unbind(-1)
+            u = u.unbind(-1)
+            add = []
+            for k in range(d):  # the operations of `step` in _kernels/steps.h, in its order
+                total = row[k * (d + 1)] * u[0]
+                for j in range(1, d):
+                    total = total + row[k * (d + 1) + j] * u[j]
+                add.append(total + row[k * (d + 1) + d])
+            x = x + torch.stack(add, -1)
+        return x.reshape(n_batch, n_points, d)
+
+    A, _ = _field(velocities, mesh)
+    div = A.diagonal(dim1=-2, dim2=-1).sum(-1).reshape(-1)
+    h_pt = h_vec.expand(n_batch, n_points).reshape(-1)
+    log_det = torch.zeros(x.shape[0], dtype=x.dtype, device=x.device)
+    if x.shape[0] == 0:
+        return x.reshape(n_batch, n_points, d), log_det.reshape(n_batch, n_points)
+    piece, u = _locate(x, mesh.n_cells)
     for _ in range(n_steps):
-        piece, u = _locate(x, mesh.n_cells)
         row = rows.index_select(0, shift + piece).unbind(-1)
-        u = u.unbind(-1)
+        u_ub = u.unbind(-1)
         add = []
-        for k in range(d):  # the operations of `step` in _kernels/steps.h, in its order
-            total = row[k * (d + 1)] * u[0]
+        for k in range(d):
+            total = row[k * (d + 1)] * u_ub[0]
             for j in range(1, d):
-                total = total + row[k * (d + 1) + j] * u[j]
+                total = total + row[k * (d + 1) + j] * u_ub[j]
             add.append(total + row[k * (d + 1) + d])
-        x = x + torch.stack(add, -1)
-    return x.reshape(n_batch, n_points, d)
+        x_next = x + torch.stack(add, -1)
+        piece_next, u_next = _locate(x_next, mesh.n_cells)
+        if crossing_term:
+            log_det = log_det + _crossing_log_det(x, x_next, piece, piece_next, shift, h_pt, div, mesh)
+        else:
+            log_det = log_det + h_pt * div.index_select(0, shift + piece)
+        x, piece, u = x_next, piece_next, u_next
+    return x.reshape(n_batch, n_points, d), log_det.reshape(n_batch, n_points)
 
 
 def simplex_velocity(points, velocities, n_cells):
@@ -429,9 +814,27 @@ class SimplexWarp(nn.Module):
         side = y.new_tensor([hi - lo for lo, hi in self.domain])
         return (lo + y * side).reshape(*lead, -1, self.n_dims)
 
+    def forward_with_log_determinant(self, points, theta, t=1.0, crossing_term=True):
+        """(images, log-determinant [..., n_points]). With `crossing_term=True` (default),
+        splits each step across the faces it crosses using differentiable barycentric fractions."""
+        unit, velocities, lead = self._prepare(points, theta, t)
+        if torch.is_tensor(t) and t.numel() > 1:
+            t = t.expand(*lead, 1).reshape(-1, 1) if t.dim() == len(lead) + 1 else t.expand(lead).reshape(-1, 1)
+        y, log_det = simplex_flow(
+            unit, velocities, self.n_cells, t, self.n_steps, self.step, self.gradient,
+            log_determinant=True, crossing_term=crossing_term,
+        )
+        lo = y.new_tensor([lo for lo, _ in self.domain])
+        side = y.new_tensor([hi - lo for lo, hi in self.domain])
+        return (lo + y * side).reshape(*lead, -1, self.n_dims), log_det.reshape(*lead, -1)
+
     def inverse(self, points, theta, t=1.0):
         """Where the points come from, up to the error of the steps: the same steps backwards."""
         return self.forward(points, theta, t.neg() if torch.is_tensor(t) else -t)
+
+    def inverse_with_log_determinant(self, points, theta, t=1.0, crossing_term=True):
+        """(preimages, log-determinant of the inverse [..., n_points])."""
+        return self.forward_with_log_determinant(points, theta, t.neg() if torch.is_tensor(t) else -t, crossing_term=crossing_term)
 
     def warp_image(self, image, theta, t=1.0, size=None, mode="bilinear"):
         """Images read at the warped positions: out(p) = image(w(p)).
