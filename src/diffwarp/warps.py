@@ -144,7 +144,7 @@ class Warp(nn.Module):
         lead = tuple(params.shape[:-1])
         if x.dim() != 1 and (x.dim() != params.dim() or any(n not in (1, m) for n, m in zip(x.shape[:-1], lead))):
             raise ValueError("x must be [n_points] or %s + [n_points], got %s" % (list(lead), tuple(x.shape)))
-        if not (torch.isfinite(x).all() and torch.isfinite(params).all()):
+        if not bool(torch.isfinite(x).all() & torch.isfinite(params).all()):  # one synchronisation on a GPU, not two
             raise ValueError("x and %s must be finite" % name)
 
 
@@ -303,7 +303,7 @@ class CPAWarp(Warp):
                 if not mod.all_finite(x, params):
                     raise ValueError("x and %s must be finite" % name)
                 return
-        if not (torch.isfinite(x).all() and torch.isfinite(params).all()):
+        if not bool(torch.isfinite(x).all() & torch.isfinite(params).all()):  # one synchronisation on a GPU, not two
             raise ValueError("x and %s must be finite" % name)
 
     def velocity(self, x, theta, vertices=None):

@@ -219,6 +219,8 @@ def _axis_flow(coords, U, axis, t, rounds, compiled=False):
 
 
 def _as_time(t, like, n_batch):
+    if isinstance(t, (int, float)):  # filled on the device: no copy from the host, which waits for the GPU
+        t = torch.full((), t, dtype=like.dtype, device=like.device)
     t = torch.as_tensor(t, dtype=like.dtype, device=like.device)
     return t.reshape(-1, 1) if t.numel() in (1, n_batch) else t
 

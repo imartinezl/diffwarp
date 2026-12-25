@@ -17,6 +17,7 @@
 
 #include "bindings.h"
 #include "launch.h"
+#include "blockexp.h"
 #include "steps.h"
 
 namespace {
@@ -217,9 +218,51 @@ std::vector<at::Tensor> steps_ld_back_of(
     return {need_table ? sums_t.sum(1) : sums_t, need_div ? sums_d.sum(1) : sums_d, d_h, dx};
 }
 
+template <typename T, int D>
+__global__ void block_exp_kernel(const T* __restrict__ hA, const T* __restrict__ hv, const T* __restrict__ halvings, const int64_t m,
+                                 T* __restrict__ eA, T* __restrict__ ev) {
+    const int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= m) return;
+    diffwarp::block_exp_one<T, D>(hA + i * D * D, hv + i * D, (int)halvings[i], sizeof(T) == 4 ? 8 : 14, eA + i * D * D, ev + i * D);
+}
+
+template <typename T, int D>
+__global__ void block_exp_back_kernel(const T* __restrict__ hA, const T* __restrict__ hv, const T* __restrict__ halvings, const int64_t m,
+                                      const T* __restrict__ gA, const T* __restrict__ gv, T* __restrict__ oA, T* __restrict__ ov) {
+    const int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= m) return;
+    diffwarp::block_exp_back_one<T, D>(hA + i * D * D, hv + i * D, (int)halvings[i], sizeof(T) == 4 ? 8 : 14, gA + i * D * D, gv + i * D,
+                                       oA + i * D * D, ov + i * D);
+}
+
 }  // namespace
 
 namespace diffwarp {
+
+void block_exp_cuda(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings, at::Tensor& eA, at::Tensor& ev) {
+    const at::cuda::CUDAGuard guard(hA.device());
+    const int64_t m = hA.size(0);
+    const auto stream = at::cuda::getCurrentCUDAStream();
+#define DW_BE(T, D) block_exp_kernel<T, D><<<blocks_for(m), THREADS, 0, stream>>>( \
+        hA.data_ptr<T>(), hv.data_ptr<T>(), halvings.data_ptr<T>(), m, eA.data_ptr<T>(), ev.data_ptr<T>())
+    if (hA.scalar_type() == at::kFloat) { if (hA.size(1) == 2) DW_BE(float, 2); else DW_BE(float, 3); }
+    else { if (hA.size(1) == 2) DW_BE(double, 2); else DW_BE(double, 3); }
+#undef DW_BE
+    check_launch("the kernel of the block exponential");
+}
+
+void block_exp_back_cuda(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings, const at::Tensor& gA,
+                         const at::Tensor& gv, at::Tensor& oA, at::Tensor& ov) {
+    const at::cuda::CUDAGuard guard(hA.device());
+    const int64_t m = hA.size(0);
+    const auto stream = at::cuda::getCurrentCUDAStream();
+#define DW_BEB(T, D) block_exp_back_kernel<T, D><<<blocks_for(m), THREADS, 0, stream>>>( \
+        hA.data_ptr<T>(), hv.data_ptr<T>(), halvings.data_ptr<T>(), m, gA.data_ptr<T>(), gv.data_ptr<T>(), oA.data_ptr<T>(), ov.data_ptr<T>())
+    if (hA.scalar_type() == at::kFloat) { if (hA.size(1) == 2) DW_BEB(float, 2); else DW_BEB(float, 3); }
+    else { if (hA.size(1) == 2) DW_BEB(double, 2); else DW_BEB(double, 3); }
+#undef DW_BEB
+    check_launch("the backward kernel of the block exponential");
+}
 
 at::Tensor steps_cuda(const StepInputs& in) {
     const at::cuda::CUDAGuard guard(in.table.device());

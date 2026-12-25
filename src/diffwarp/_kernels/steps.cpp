@@ -23,6 +23,7 @@
 #endif
 
 #include "bindings.h"
+#include "blockexp.h"
 #include "steps.h"
 #include "threads.h"
 
@@ -981,11 +982,94 @@ std::vector<at::Tensor> steps_ld_back(
                 : steps_ld_back_cpu<double, 3>(in, gy, has_gy, gl, has_gl, need_x, need_table, need_div, need_h);
 }
 
+// ---- the block exponential of the steps of every piece (`_BlockExpMinusOne` in simplex.py)
+
+void check_block_exp(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings) {
+    TORCH_CHECK(hA.dim() == 3 && (hA.size(1) == 2 || hA.size(1) == 3) && hA.size(2) == hA.size(1) && hA.is_contiguous(),
+                "diffwarp kernels: hA must be [m, D, D], D = 2 or 3, contiguous");
+    TORCH_CHECK(hv.dim() == 3 && hv.size(0) == hA.size(0) && hv.size(1) == hA.size(1) && hv.size(2) == 1 && hv.is_contiguous(),
+                "diffwarp kernels: hv must be [m, D, 1], contiguous");
+    TORCH_CHECK(halvings.dim() == 1 && halvings.size(0) == hA.size(0) && halvings.is_contiguous(),
+                "diffwarp kernels: halvings must be [m], contiguous");
+    TORCH_CHECK(hv.scalar_type() == hA.scalar_type() && halvings.scalar_type() == hA.scalar_type() &&
+                    (hA.scalar_type() == at::kFloat || hA.scalar_type() == at::kDouble),
+                "diffwarp kernels: hA, hv and halvings must be all float32 or all float64");
+    TORCH_CHECK(hv.device() == hA.device() && halvings.device() == hA.device(), "diffwarp kernels: one device");
+}
+
+template <typename T, int D>
+void block_exp_cpu(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings, at::Tensor& eA, at::Tensor& ev) {
+    const T *a = hA.data_ptr<T>(), *v = hv.data_ptr<T>(), *s = halvings.data_ptr<T>();
+    T *oa = eA.data_ptr<T>(), *ov = ev.data_ptr<T>();
+    const int terms = sizeof(T) == 4 ? 8 : 14;
+    at::parallel_for(0, hA.size(0), 1024, [&](int64_t lo, int64_t hi) {
+        for (int64_t i = lo; i < hi; ++i)
+            diffwarp::block_exp_one<T, D>(a + i * D * D, v + i * D, (int)s[i], terms, oa + i * D * D, ov + i * D);
+    });
+}
+
+template <typename T, int D>
+void block_exp_back_cpu(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings, const at::Tensor& gA,
+                        const at::Tensor& gv, at::Tensor& oA, at::Tensor& ov) {
+    const T *a = hA.data_ptr<T>(), *v = hv.data_ptr<T>(), *s = halvings.data_ptr<T>(), *ga = gA.data_ptr<T>(), *gvv = gv.data_ptr<T>();
+    T *pa = oA.data_ptr<T>(), *pv = ov.data_ptr<T>();
+    const int terms = sizeof(T) == 4 ? 8 : 14;
+    at::parallel_for(0, hA.size(0), 1024, [&](int64_t lo, int64_t hi) {
+        for (int64_t i = lo; i < hi; ++i)
+            diffwarp::block_exp_back_one<T, D>(a + i * D * D, v + i * D, (int)s[i], terms, ga + i * D * D, gvv + i * D,
+                                               pa + i * D * D, pv + i * D);
+    });
+}
+
+std::vector<at::Tensor> block_exp(at::Tensor hA, at::Tensor hv, at::Tensor halvings) {
+    check_block_exp(hA, hv, halvings);
+    at::Tensor eA = at::empty_like(hA), ev = at::empty_like(hv);
+    if (hA.size(0) == 0) return {eA, ev};
+    const pybind11::gil_scoped_release other_python_threads_can_run;
+    if (hA.is_cuda()) {
+#ifdef DIFFWARP_WITH_CUDA
+        diffwarp::block_exp_cuda(hA, hv, halvings, eA, ev);
+        return {eA, ev};
+#else
+        TORCH_CHECK(false, "diffwarp kernels: this module was compiled without CUDA");
+#endif
+    }
+    const bool flat = hA.size(1) == 2;
+    if (hA.scalar_type() == at::kFloat) flat ? block_exp_cpu<float, 2>(hA, hv, halvings, eA, ev) : block_exp_cpu<float, 3>(hA, hv, halvings, eA, ev);
+    else flat ? block_exp_cpu<double, 2>(hA, hv, halvings, eA, ev) : block_exp_cpu<double, 3>(hA, hv, halvings, eA, ev);
+    return {eA, ev};
+}
+
+std::vector<at::Tensor> block_exp_back(at::Tensor hA, at::Tensor hv, at::Tensor halvings, at::Tensor gA, at::Tensor gv) {
+    check_block_exp(hA, hv, halvings);
+    TORCH_CHECK(gA.sizes() == hA.sizes() && gv.sizes() == hv.sizes() && gA.is_contiguous() && gv.is_contiguous() &&
+                    gA.scalar_type() == hA.scalar_type() && gv.scalar_type() == hA.scalar_type() &&
+                    gA.device() == hA.device() && gv.device() == hA.device(),
+                "diffwarp kernels: the gradients must have the shapes of hA and hv, contiguous");
+    at::Tensor oA = at::empty_like(hA), ov = at::empty_like(hv);
+    if (hA.size(0) == 0) return {oA, ov};
+    const pybind11::gil_scoped_release other_python_threads_can_run;
+    if (hA.is_cuda()) {
+#ifdef DIFFWARP_WITH_CUDA
+        diffwarp::block_exp_back_cuda(hA, hv, halvings, gA, gv, oA, ov);
+        return {oA, ov};
+#else
+        TORCH_CHECK(false, "diffwarp kernels: this module was compiled without CUDA");
+#endif
+    }
+    const bool flat = hA.size(1) == 2;
+    if (hA.scalar_type() == at::kFloat) flat ? block_exp_back_cpu<float, 2>(hA, hv, halvings, gA, gv, oA, ov) : block_exp_back_cpu<float, 3>(hA, hv, halvings, gA, gv, oA, ov);
+    else flat ? block_exp_back_cpu<double, 2>(hA, hv, halvings, gA, gv, oA, ov) : block_exp_back_cpu<double, 3>(hA, hv, halvings, gA, gv, oA, ov);
+    return {oA, ov};
+}
+
 }  // namespace
 
 namespace diffwarp {
 
 void bind_steps(pybind11::module& m) {
+    m.def("block_exp", &block_exp, "exp([[hA, hv], [0, 0]]) - I of every piece: eA, ev");
+    m.def("block_exp_back", &block_exp_back, "The exact reverse of block_exp: d_hA, d_hv");
     m.def("steps", &steps, "Where the fixed steps take every point");
     m.def("steps_back", &steps_back, "The gradients of the fixed steps: d_table, dx");
     m.def("steps_ld", &steps_ld, "Fixed steps and log-determinant (with optional crossing term)");

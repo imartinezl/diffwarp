@@ -390,6 +390,44 @@ class _BlockExpMinusOne(torch.autograd.Function):
         return ghA.reshape(*shape, d, d), ghv.reshape(*shape, d, 1)
 
 
+def _halvings(hA_f, hv_f):
+    size = (hA_f.abs().sum(-1) + hv_f.abs().squeeze(-1)).amax(-1)
+    return torch.nan_to_num(torch.log2(2 * size).ceil(), nan=0.0, posinf=_MAX_HALVINGS).clamp(0, _MAX_HALVINGS)
+
+
+class _BlockExpKernel(torch.autograd.Function):
+    """`_BlockExpMinusOne` in one compiled kernel per pass (`_kernels/blockexp.h`), one thread per
+    piece, with the operations of `_block_exp_fwd_chunk` and `_block_exp_bwd_chunk` in their
+    order: the same function and its exact gradient, in two launches in place of hundreds."""
+
+    @staticmethod
+    def forward(hA, hv):
+        from . import _kernels
+
+        shape, d = hA.shape[:-2], hA.shape[-1]
+        hA_f, hv_f = hA.reshape(-1, d, d).contiguous(), hv.reshape(-1, d, 1).contiguous()
+        eA, ev = _kernels.module(hA.device, "autograd").block_exp(hA_f, hv_f, _halvings(hA_f, hv_f).contiguous())
+        return eA.reshape(*shape, d, d), ev.reshape(*shape, d, 1)
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        ctx.save_for_backward(*inputs)
+        ctx.set_materialize_grads(True)
+
+    @staticmethod
+    @_no_graph("kernel")
+    def backward(ctx, gEA, gEv):
+        from . import _kernels
+
+        hA, hv = ctx.saved_tensors
+        shape, d = hA.shape[:-2], hA.shape[-1]
+        hA_f, hv_f = hA.reshape(-1, d, d).contiguous(), hv.reshape(-1, d, 1).contiguous()
+        ghA, ghv = _kernels.module(hA.device, "autograd").block_exp_back(
+            hA_f, hv_f, _halvings(hA_f, hv_f).contiguous(), gEA.reshape(-1, d, d).contiguous(), gEv.reshape(-1, d, 1).contiguous()
+        )
+        return ghA.reshape(*shape, d, d), ghv.reshape(*shape, d, 1)
+
+
 def _steps(velocities, mesh, h, step, low_mem=False):
     """What a step of length h adds to a point, as a function of its coordinates u within its
     box (`_locate`): (D, p) [n_batch, n_pieces, d, d + 1], for D u + p. h is [1 or n_batch, 1];
@@ -401,6 +439,10 @@ def _steps(velocities, mesh, h, step, low_mem=False):
     hv = h * v[..., None]
     if step == "midpoint":
         D, p = hA + 0.5 * hA @ hA, hv + 0.5 * hA @ hv
+    elif low_mem and hA.device.type == "cuda" and not (  # on the CPU the tensor code is kept: it is the reference, bit for bit
+        torch._C._functorch.is_functorch_wrapped_tensor(hA) or torch._C._functorch.is_functorch_wrapped_tensor(hv)
+    ):
+        D, p = _BlockExpKernel.apply(hA, hv)
     elif (
         low_mem
         and (hA.requires_grad or hv.requires_grad)
@@ -810,9 +852,8 @@ class SimplexWarp(nn.Module):
         if torch.is_tensor(t) and t.numel() > 1:
             t = t.expand(*lead, 1).reshape(-1, 1) if t.dim() == len(lead) + 1 else t.expand(lead).reshape(-1, 1)
         y = simplex_flow(unit, velocities, self.n_cells, t, self.n_steps, self.step, self.gradient)
-        lo = y.new_tensor([lo for lo, _ in self.domain])
-        side = y.new_tensor([hi - lo for lo, hi in self.domain])
-        return (lo + y * side).reshape(*lead, -1, self.n_dims)
+        box = self._box(y)
+        return (y if box is None else box[0] + y * box[1]).reshape(*lead, -1, self.n_dims)
 
     def forward_with_log_determinant(self, points, theta, t=1.0, crossing_term=True):
         """(images, log-determinant [..., n_points]). With `crossing_term=True` (default),
@@ -824,9 +865,8 @@ class SimplexWarp(nn.Module):
             unit, velocities, self.n_cells, t, self.n_steps, self.step, self.gradient,
             log_determinant=True, crossing_term=crossing_term,
         )
-        lo = y.new_tensor([lo for lo, _ in self.domain])
-        side = y.new_tensor([hi - lo for lo, hi in self.domain])
-        return (lo + y * side).reshape(*lead, -1, self.n_dims), log_det.reshape(*lead, -1)
+        box = self._box(y)
+        return (y if box is None else box[0] + y * box[1]).reshape(*lead, -1, self.n_dims), log_det.reshape(*lead, -1)
 
     def inverse(self, points, theta, t=1.0):
         """Where the points come from, up to the error of the steps: the same steps backwards."""
@@ -849,10 +889,22 @@ class SimplexWarp(nn.Module):
             raise ValueError("image must be [n_batch, channels] + %d sizes, got %s" % (self.n_dims, tuple(image.shape)))
         size = spatial if size is None else tuple(size)
         y = self.forward(self.grid(size, image.dtype, image.device), theta, t)
-        lo = y.new_tensor([lo for lo, _ in self.domain])
-        side = y.new_tensor([hi - lo for lo, hi in self.domain])
+        box = self._box(y)
+        lo, side = (0.0, 1.0) if box is None else box
         where = (2 * (y - lo) / side - 1).flip(-1).reshape(image.shape[0], *size, self.n_dims)  # the last axis first
         return torch.nn.functional.grid_sample(image, where, mode=mode, padding_mode="border", align_corners=True)
+
+    def _box(self, like):
+        """(lowest corner, sides) of the domain as tensors like `like`, kept from one call to the
+        next (a tensor made from numbers is a copy from the host, which waits for the GPU), or
+        None for the unit box."""
+        if all(lo == 0.0 and hi == 1.0 for lo, hi in self.domain):
+            return None
+        key = (like.dtype, like.device)
+        kept = self.__dict__.setdefault("_boxes", {})
+        if key not in kept:
+            kept[key] = (like.new_tensor([lo for lo, _ in self.domain]), like.new_tensor([hi - lo for lo, hi in self.domain]))
+        return kept[key]
 
     def _prepare(self, points, theta, t=1.0):
         """(points in the unit box [n, n_points, d], velocities [n, n_vertices, d], leading dimensions)."""
@@ -860,9 +912,8 @@ class SimplexWarp(nn.Module):
             self._check(points, theta, t)
         lead = theta.shape[:-1]
         n = math.prod(lead)
-        lo = points.new_tensor([lo for lo, _ in self.domain])
-        side = points.new_tensor([hi - lo for lo, hi in self.domain])
-        unit = (points - lo) / side
+        box = self._box(points)
+        unit = points if box is None else (points - box[0]) / box[1]
         unit = unit.expand(n, -1, -1) if unit.dim() == 2 else unit.expand(*lead, -1, -1).reshape(n, -1, self.n_dims)
         return unit, self.velocities(theta).reshape(n, -1, self.n_dims), lead
 
@@ -880,7 +931,7 @@ class SimplexWarp(nn.Module):
         fits = points.dim() == 2 or (points.dim() == theta.dim() + 1 and all(n in (1, m) for n, m in zip(points.shape[:-2], lead)))
         if points.dim() < 2 or points.shape[-1] != d or not fits:
             raise ValueError("points must be [n_points, %d] or %s + [n_points, %d], got %s" % (d, list(lead), d, tuple(points.shape)))
-        if not (torch.isfinite(points).all() and torch.isfinite(theta).all()):
+        if not bool(torch.isfinite(points).all() & torch.isfinite(theta).all()):  # one synchronisation on a GPU, not two
             raise ValueError("points and theta must be finite")
         if torch.is_tensor(t):
             shape = t.shape[:-1] if t.dim() == len(lead) + 1 and t.shape[-1] == 1 else t.shape
