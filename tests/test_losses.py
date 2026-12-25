@@ -164,6 +164,50 @@ def test_a_squeeze_shared_by_the_class_does_not_lower_inverse_consistency():
     assert float(losses.inverse_consistency(warp, series, theta, LABELS, 2)) > 0.95 * float(losses.within_class_variance(series, LABELS, 2))
 
 
+def test_inverse_consistency_triplet_at_the_identity_by_hand():
+    warp, series = CPAWarp(8), waves(60)
+    zero = warp.identity_params(6, dtype=torch.float64)
+    m0, m1 = series[:3].mean(0), series[3:].mean(0)
+    expected = 0.0
+    for mine, own, other in ((series[:3], m0, m1), (series[3:], m1, m0)):
+        expected += float((mine - own).square().mean())
+        expected += float(((mine - own + 1e-6).norm(dim=-1) - (mine - other + 1e-6).norm(dim=-1) + 1.0).clamp(min=0).mean())
+    np.testing.assert_allclose(float(losses.inverse_consistency_triplet(warp, series, zero, LABELS)), expected, rtol=1e-12)
+
+
+def test_inverse_consistency_triplet_against_torch_triplet_loss_through_the_inverse_maps():
+    warp = CPAWarp(8)
+    series = waves(60)[:, None, :]  # [n, channels, length], as RF-DTAN
+    theta = 0.3 * t64(np.random.default_rng(4).normal(size=(6, warp.n_params)))  # a map per series
+    aligned = warp.warp_signal(series, theta)
+    m0, m1 = aligned[:3].mean(0), aligned[3:].mean(0)
+    triplet, mse = torch.nn.TripletMarginLoss(margin=1.0, p=2), torch.nn.MSELoss()
+    expected = 0.0
+    for rows, own, other in ((slice(0, 3), m0, m1), (slice(3, 6), m1, m0)):  # two classes: the negative is the other one
+        positions = warp.inverse(warp.grid(60, dtype=torch.float64), theta[rows])
+        back = lambda m: torch.stack([resample(m[0].expand(3, -1), positions, *warp.domain)], dim=1)
+        expected += float(mse(series[rows], back(own)) + triplet(series[rows], back(own), back(other)))
+    np.testing.assert_allclose(float(losses.inverse_consistency_triplet(warp, series, theta, LABELS)), expected, rtol=1e-10)
+
+
+def test_inverse_consistency_triplet_with_one_class_is_inverse_consistency():
+    warp = CPAWarp(8)
+    series, theta = seen_through_warps(warp, 200)
+    labels = torch.zeros(5, dtype=torch.long)
+    np.testing.assert_allclose(float(losses.inverse_consistency_triplet(warp, series, theta, labels)), float(losses.inverse_consistency(warp, series, theta, labels, 1)), rtol=1e-12)
+
+
+def test_inverse_consistency_triplet_draws_the_negative_among_the_other_classes():
+    warp, series = CPAWarp(8), waves(60, n_series=9)
+    labels = torch.tensor([0, 0, 0, 1, 1, 1, 2, 2, 2])
+    zero = warp.identity_params(9, dtype=torch.float64)
+    values = {float(losses.inverse_consistency_triplet(warp, series, zero, labels, margin=100.0, generator=torch.Generator().manual_seed(s))) for s in range(40)}
+    assert 1 < len(values) <= 8  # 2 choices for each of the 3 classes
+    theta = shared(warp, 0.3, 4, n_maps=9).requires_grad_()
+    losses.inverse_consistency_triplet(warp, series, theta, labels).backward()
+    assert torch.isfinite(theta.grad).all() and theta.grad.abs().sum() > 0
+
+
 # square_root_velocity
 
 

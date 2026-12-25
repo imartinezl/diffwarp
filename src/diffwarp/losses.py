@@ -109,6 +109,50 @@ def inverse_consistency(warp, series, params, labels, n_classes, aligned=None):
     return (back - series).square().mean()
 
 
+def inverse_consistency_triplet(warp, series, params, labels, margin=1.0, aligned=None, generator=None):
+    """ICAE with the triplet term of the DTAN journal paper (Shapira Weber, Freifeld et al.,
+    arXiv 2502.06591, section 4.3), written after `ICAETriplet` of github.com/BGU-CS-VIL/RF-DTAN.
+
+    For every class k present in the batch, with x a series of k and w its map:
+        mean over the series of k of |x - mean_k o w^-1|^2 / length                  (ICAE of k)
+      + mean over the series of k of max(0, |x - mean_k o w^-1| - |x - mean_j o w^-1| + margin)
+    where mean_k is the mean of the aligned series of k, j another class of the batch drawn at
+    random (one per class and call, with `generator`), and |.| the Euclidean norm along time.
+    The terms of the classes are added, not averaged, as in RF-DTAN. With one class in the batch
+    there is no triplet term.
+
+    In RF-DTAN the negative class is meant to be random, but `n_classes[n_classes != i]` indexes
+    a Python list with True: it is always class 0 when classes 0 and 1 are in the batch, and
+    class 0 gets no triplet. Here it is random, as the paper says.
+
+    series: [n, length] or [n, channels, length]; params: one map per series.
+    """
+    if aligned is None:
+        aligned = warp.warp_signal(series, params)
+    present = labels.unique()
+    n_classes = int(present.max()) + 1
+    means = class_means(aligned, labels, n_classes)
+    negative = torch.empty(n_classes, dtype=torch.long)
+    for i, k in enumerate(present.tolist()):
+        others = torch.cat([present[:i], present[i + 1 :]])
+        negative[k] = others[torch.randint(len(others), (1,), generator=generator)] if len(others) else k
+    negative = negative.to(labels.device)
+    grid = warp.grid(series.shape[-1], dtype=series.dtype, device=series.device)
+    back = warp.inverse(grid, params)
+    positive = F.resample(means[labels], back, *warp.domain, periodic=warp.periodic)
+    distance = lambda a, b: (a - b + 1e-6).norm(dim=-1)  # as torch.nn.TripletMarginLoss
+    loss = series.new_zeros(())
+    if len(present) > 1:
+        other = F.resample(means[negative[labels]], back, *warp.domain, periodic=warp.periodic)
+        hinge = (distance(series, positive) - distance(series, other) + margin).clamp(min=0)
+    for k in present:
+        mine = labels == k
+        loss = loss + (positive[mine] - series[mine]).square().mean()
+        if len(present) > 1:
+            loss = loss + hinge[mine].mean()
+    return loss
+
+
 def square_root_velocity(series, length=1.0, periodic=False):
     """q = sign(f') sqrt|f'| of series sampled on a uniform grid that covers `length`.
 
