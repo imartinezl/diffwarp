@@ -183,3 +183,41 @@ runs earlier and loads the CUDA module: `loaded_module(cpu)` then returns the CU
 the fake patched under the CPU key is never called. The test now patches both keys; on the T4,
 `test_block_exp_kernel.py` + `test_check_inputs.py` in that order: 16 passed (the CUDA tests
 of the block exponential included). Summary in `results/perf_t4/pytest_full_t4_summary.txt`.
+
+## Branch `perf2` (from `main` after the merge of `perf`)
+
+Two items of "What remains" are done; neither has been timed yet.
+
+1. **The whole step table in one CUDA kernel** (`src/diffwarp/_kernels/table.h`, `table_steps` /
+   `table_steps_back`, `simplex._TableKernel`). One thread per piece and map does the gather of
+   the vertex velocities, `_field`, the products by h, the halvings, the block exponential of
+   `blockexp.h` and the scaling by the sides. In the old path these were about 30 launches and
+   the sort-based `index` backward. The reverse recomputes the forward of the piece, then runs
+   `block_exp_back_one` and the chain rule through the field. The gradient in h (a time that
+   requires grad) comes as one share per piece. The reverse of the gather is a fixed sum per
+   vertex over its slots, through a vertex -> (piece, corner) incidence kept on the mesh. It
+   uses no atomics, so it is deterministic. Like the block exponential of `perf`, it is used
+   for `gradient="kernel"`, `step="exp"`, **on CUDA only**. On the CPU the tensor code is still
+   the bit-for-bit reference; the kernel also has a CPU build, which is used only by the tests.
+   Exactness on the Mac CPU, float64 (`tests/test_table_kernel.py`): table equal to
+   `_steps(..., low_mem=False)` within 256 eps; reverse equal to autograd of the tensor code to
+   1e-11 relative, in the velocities and in h, with one h for all maps and one h per map;
+   `gradcheck` of `_TableKernel` passes. Two CUDA tests (whole warp, with a time per map that
+   requires grad, against the tensor table) skip on the Mac.
+2. **Backward memory.** The partial sums of `steps_back` and `steps_ld_back` on CUDA are now
+   laid out `[lanes, n_batch, pieces, ...]` and added into lane 0, which is returned. The old
+   `sums.sum(1)` allocated a second table-sized tensor. With one lane nothing more is
+   allocated; with several lanes, one buffer less. At 3D/20 (2 lanes of 31 MB) this should save
+   about 31 MB, so 152 -> ~121 MiB expected, not measured. Not done: reusing the table buffer
+   for its gradient.
+
+Tests on the Mac (Apple M5 Max, CPU): full suite, 3294 passed, 102 skipped, with NEON and with
+`DIFFWARP_NO_NEON=1`.
+
+**T4: not run.** On 2026-12-25 from 12:15 on, `colab new --gpu T4` answered HTTP 503 at five
+tries over about seven minutes, the day after one T4 VM and on the morning of another (the
+`perf` run). The driver, bundles and pollers are ready in a scratch folder (`run.sh`: build
+`main` and `perf2`, three interleaved rounds of `perf_profile.py` of main / perf2 / FG-CPAB, then
+the full suite of `perf2`). Still owed: the timing and memory table and the CUDA suite,
+including the two new CUDA tests and the changed `steps_back` layout. The CUDA code has not
+been compiled anywhere yet.
