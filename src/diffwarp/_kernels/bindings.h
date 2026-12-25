@@ -78,6 +78,9 @@ struct StepLdInputs {
 // Defined in steps.cu
 at::Tensor steps_cuda(const StepInputs& in);
 std::vector<at::Tensor> steps_back_cuda(const StepInputs& in, const at::Tensor& gy, bool need_x, bool need_table);
+void block_exp_cuda(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings, at::Tensor& eA, at::Tensor& ev);
+void block_exp_back_cuda(const at::Tensor& hA, const at::Tensor& hv, const at::Tensor& halvings, const at::Tensor& gA,
+                         const at::Tensor& gv, at::Tensor& oA, at::Tensor& ov);
 std::vector<at::Tensor> steps_ld_cuda(const StepLdInputs& in);
 std::vector<at::Tensor> steps_ld_back_cuda(
     const StepLdInputs& in, const at::Tensor& gy, bool has_gy, const at::Tensor& gl, bool has_gl,

@@ -1,0 +1,830 @@
+[
+ {
+  "impl": "fgcpab",
+  "dims": 1,
+  "cells": 2,
+  "forward_ms": 0.4032109998206579,
+  "backward_ms": 4.768158999922889,
+  "forward": {
+   "wall_ms": 3.14004899973952,
+   "kernel_ms": 0.13141999999999915,
+   "copy_ms": 0.0,
+   "launches": 13,
+   "host_overhead_ms": 3.008628999739521,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_forward_1D_closed_form(int, int, float*, float const*, float const*, int,",
+     0.08028600000000005
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.029183000000000448
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.006174999999999728
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.005759999999999764
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.0043199999999997095
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0022399999999997817
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.0017599999999997635
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, true, long, fl",
+     0.0016959999999999126
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 5.057444999692962,
+   "kernel_ms": 2.217220999999999,
+   "copy_ms": 0.0029760000000005676,
+   "launches": 12,
+   "host_overhead_ms": 2.837247999692962,
+   "sync_calls": 4,
+   "top": [
+    [
+     "cpab_cuda_kernel_fused_backward_1D(int, int, int, int, float*, float*, float const*, float",
+     2.167591
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.02838299999999981
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.006751999999999498
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.00492699999999968
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.004352000000000771
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0021119999999991705
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.0016000000000003637
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, false, long, f",
+     0.0015039999999999054
+    ]
+   ]
+  },
+  "memory_mib": 7.6318359375
+ },
+ {
+  "impl": "fgcpab",
+  "dims": 1,
+  "cells": 10,
+  "forward_ms": 0.40045200012173154,
+  "backward_ms": 3.423759500037704,
+  "forward": {
+   "wall_ms": 2.8195760000926384,
+   "kernel_ms": 0.21157999999999993,
+   "copy_ms": 0.0,
+   "launches": 13,
+   "host_overhead_ms": 2.6079960000926383,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_forward_1D_closed_form(int, int, float*, float const*, float const*, int,",
+     0.138846
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.038238000000000286
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.00995199999999977
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.009632000000000062
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.005536000000000058
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.00355199999999968
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.0033279999999999746
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, true, long, fl",
+     0.0024960000000000945
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 6.73131600024135,
+   "kernel_ms": 3.5737529999999977,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 3.157563000241352,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_fused_backward_1D(int, int, int, int, float*, float*, float const*, float",
+     3.4985549999999996
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.0402869999999998
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.010207999999998718
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.009726999999999862
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.006271999999999935
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.00355199999999968
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.002943999999999505
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, false, long, f",
+     0.0022080000000005385
+    ]
+   ]
+  },
+  "memory_mib": 7.63427734375
+ },
+ {
+  "impl": "fgcpab",
+  "dims": 1,
+  "cells": 50,
+  "forward_ms": 0.39719949995742354,
+  "backward_ms": 3.8503284999933385,
+  "forward": {
+   "wall_ms": 3.422664000026998,
+   "kernel_ms": 0.2085999999999999,
+   "copy_ms": 0.0,
+   "launches": 13,
+   "host_overhead_ms": 3.2140640000269984,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_forward_1D_closed_form(int, int, float*, float const*, float const*, int,",
+     0.13858800000000018
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.03455799999999954
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.010079000000000178
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.009790999999999713
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.006304000000000087
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.00377599999999984
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0032640000000001236
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, true, long, fl",
+     0.0022400000000002366
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 6.327386000066326,
+   "kernel_ms": 3.281269999999999,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 3.0461160000663274,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_fused_backward_1D(int, int, int, int, float*, float*, float const*, float",
+     3.2105829999999997
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.038367000000000186
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.009216000000000349
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.00889599999999973
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.006239999999998872
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.0031359999999995124
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.002912000000000262
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, false, long, f",
+     0.0019200000000000727
+    ]
+   ]
+  },
+  "memory_mib": 7.646484375
+ },
+ {
+  "impl": "fgcpab",
+  "dims": 2,
+  "cells": 2,
+  "forward_ms": 1.9205089997740288,
+  "backward_ms": 10.817748999897958,
+  "forward": {
+   "wall_ms": 3.932945000087784,
+   "kernel_ms": 1.9587350000000006,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 1.9742100000877836,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_forward_2D_optimized(int, int, float*, float const*, float const*, float ",
+     1.845618
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.07126300000000015
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.010527000000000043
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.010336000000000014
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.006080000000000155
+    ],
+    [
+     "cpab_cuda_kernel_expm3x3(int, float, float*, float const*)",
+     0.004735000000000127
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0039360000000001494
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.003839999999999918
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 13.493176999872958,
+   "kernel_ms": 10.366303,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 3.1268739998729576,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_fused_backward(int, int, int, int, float*, float*, float const*, float co",
+     10.259298999999999
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.07414000000000033
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.00966399999999885
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.00905600000000004
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.006208000000000539
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0032000000000007274
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.0026880000000001018
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, false, long, f",
+     0.002048000000000684
+    ]
+   ]
+  },
+  "memory_mib": 16.0185546875
+ },
+ {
+  "impl": "fgcpab",
+  "dims": 2,
+  "cells": 10,
+  "forward_ms": 7.2405895000429155,
+  "backward_ms": 24.132019000035143,
+  "forward": {
+   "wall_ms": 9.410425000169198,
+   "kernel_ms": 7.490092000000001,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 1.9203330001691974,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_forward_2D_optimized(int, int, float*, float const*, float const*, float ",
+     7.390958
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.06671900000000028
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.008894999999999983
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.007264000000000124
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.005695999999999913
+    ],
+    [
+     "cpab_cuda_kernel_expm3x3(int, float, float*, float const*)",
+     0.003392000000000053
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.003360000000000127
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0022719999999999347
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 25.655025000105525,
+   "kernel_ms": 22.778313999999998,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 2.8767110001055265,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_fused_backward(int, int, int, int, float*, float*, float const*, float co",
+     22.684876
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.0688299999999963
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.006847999999998138
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.006176000000003115
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.005440000000002328
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.002592000000000553
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0022400000000016005
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, false, long, f",
+     0.0013119999999980792
+    ]
+   ]
+  },
+  "memory_mib": 16.4619140625
+ },
+ {
+  "impl": "fgcpab",
+  "dims": 2,
+  "cells": 30,
+  "forward_ms": 8.914497500200014,
+  "backward_ms": 31.44353599986971,
+  "forward": {
+   "wall_ms": 12.588821000008465,
+   "kernel_ms": 9.291207000000002,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 3.2976140000084637,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_forward_2D_optimized(int, int, float*, float const*, float const*, float ",
+     9.138476
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.07593399999999974
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.03138999999999987
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.017791000000000168
+    ],
+    [
+     "cpab_cuda_kernel_expm3x3(int, float, float*, float const*)",
+     0.008863999999999579
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.008416000000000166
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.004544000000000324
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, true, long, fl",
+     0.0029440000000004146
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 32.20538400000805,
+   "kernel_ms": 29.269539,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 2.935845000008051,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_fused_backward(int, int, int, int, float*, float*, float const*, float co",
+     29.152038
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.07094200000000182
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.017983000000000176
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.012159999999999855
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.008511999999998807
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.003231999999999971
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0026559999999990398
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, false, long, f",
+     0.002015999999999622
+    ]
+   ]
+  },
+  "memory_mib": 20.16796875
+ },
+ {
+  "impl": "fgcpab",
+  "dims": 3,
+  "cells": 2,
+  "forward_ms": 9.096356000100059,
+  "backward_ms": 30.723373499995432,
+  "forward": {
+   "wall_ms": 11.332402999869373,
+   "kernel_ms": 9.393699,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 1.9387039998693734,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_forward_3D_optimized(int, int, float*, float const*, float const*, float ",
+     9.260997
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.10191800000000012
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.007104000000000043
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.0060799999999999275
+    ],
+    [
+     "cpab_cuda_kernel_expm4x4(int, float, float*, float const*)",
+     0.0059199999999998455
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.0038720000000000707
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0035840000000000602
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.002751999999999953
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 30.196327999874484,
+   "kernel_ms": 28.82371299999999,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 1.372614999874493,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_fused_backward_3D(int, int, int, int, float*, float*, float const*, float",
+     28.698850999999998
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.10351800000000366
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.006496000000000095
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.005759999999998399
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.004031999999995605
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.0021119999999973517
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.001504000000000815
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, false, long, f",
+     0.0014399999999986904
+    ]
+   ]
+  },
+  "memory_mib": 22.9765625
+ },
+ {
+  "impl": "fgcpab",
+  "dims": 3,
+  "cells": 10,
+  "forward_ms": 21.964938499877462,
+  "backward_ms": 71.34355800008052,
+  "forward": {
+   "wall_ms": 24.817987000005814,
+   "kernel_ms": 23.023092000000002,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 1.7948950000058126,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_forward_3D_optimized(int, int, float*, float const*, float const*, float ",
+     22.57443
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.1718050000000005
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.13020600000000057
+    ],
+    [
+     "cpab_cuda_kernel_expm4x4(int, float, float*, float const*)",
+     0.06255799999999999
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.04495900000000006
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.015871000000000093
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, true, long, fl",
+     0.010079999999999928
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.008126999999999952
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 71.47076599994762,
+   "kernel_ms": 69.76660000000001,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 1.7041659999476053,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_fused_backward_3D(int, int, int, int, float*, float*, float const*, float",
+     69.573933
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.10879700000000117
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.038111000000004426
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.023422999999994087
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.013696000000010826
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.003487999999997555
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.003423999999999069
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, false, long, f",
+     0.001728000000002794
+    ]
+   ]
+  },
+  "memory_mib": 34.00830078125
+ },
+ {
+  "impl": "fgcpab",
+  "dims": 3,
+  "cells": 20,
+  "forward_ms": 30.345740500024476,
+  "backward_ms": 80.22566999989067,
+  "forward": {
+   "wall_ms": 33.568416999969486,
+   "kernel_ms": 32.170479,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 1.3979379999694856,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_forward_3D_optimized(int, int, float*, float const*, float const*, float ",
+     25.315536
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     4.411448999999999
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     1.2392349999999996
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.48626
+    ],
+    [
+     "cpab_cuda_kernel_expm4x4(int, float, float*, float const*)",
+     0.4273180000000002
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, true, long, fl",
+     0.12806100000000015
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.11065300000000003
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.038975000000000135
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 80.50714199998765,
+   "kernel_ms": 78.86540800000003,
+   "copy_ms": 0.0,
+   "launches": 15,
+   "host_overhead_ms": 1.641733999987622,
+   "sync_calls": 2,
+   "top": [
+    [
+     "cpab_cuda_kernel_fused_backward_3D(int, int, int, int, float*, float*, float const*, float",
+     78.101394
+    ],
+    [
+     "void cusparse::csrmm_alg1_kernel<false, true, true, int, int, float, float, float, float>(",
+     0.33327300000000104
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.14505200000000945
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.1351650000000127
+    ],
+    [
+     "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso",
+     0.10514999999999418
+    ],
+    [
+     "void convert_CooToCsr_kernel<0>(int const*, int, int, int*)",
+     0.032319000000003144
+    ],
+    [
+     "void cusparse::(anonymous namespace)::csr_partition_kernel<int, int>(int const*, int, int,",
+     0.006592000000004191
+    ],
+    [
+     "void cusparse::matrix_scalar_multiply_kernel<cusparse::MatrixWiseMulPolicy, false, long, f",
+     0.006463000000003376
+    ]
+   ]
+  },
+  "memory_mib": 114.529296875
+ }
+]

@@ -1,0 +1,818 @@
+[
+ {
+  "impl": "diffwarp",
+  "dims": 1,
+  "cells": 2,
+  "forward_ms": 0.9337774999949033,
+  "backward_ms": 1.2369799999873976,
+  "forward": {
+   "wall_ms": 4.522055999927943,
+   "kernel_ms": 0.39368600000000015,
+   "copy_ms": 0.0039039999999995415,
+   "launches": 15,
+   "host_overhead_ms": 4.124465999927944,
+   "sync_calls": 6,
+   "top": [
+    [
+     "void (anonymous namespace)::flow_kernel<float>(diffwarp::Tables<float>, float const*, long",
+     0.3003130000000001
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<bool, at::native::func_wrapper",
+     0.047583000000000084
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<float>, std::arra",
+     0.009119000000000143
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFunctor<float, float, ",
+     0.007648000000000137
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<float, float, ",
+     0.007583999999999832
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<bool, bool, bo",
+     0.007295999999999822
+    ],
+    [
+     "void (anonymous namespace)::tables_kernel<float>(diffwarp::Tables<float>, long, float*, fl",
+     0.005119999999999891
+    ],
+    [
+     "void gemmk1_kernel<int, float, 256, 5, false, false, false, false, cublasGemvTensorStrided",
+     0.0038400000000001454
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 3.7457820000099673,
+   "kernel_ms": 0.9713720000000003,
+   "copy_ms": 0.0,
+   "launches": 9,
+   "host_overhead_ms": 2.7744100000099667,
+   "sync_calls": 2,
+   "top": [
+    [
+     "void (anonymous namespace)::gradients_kernel<float>(diffwarp::Tables<float>, float const*,",
+     0.866703
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.04390300000000025
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.03459099999999989
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.00838299999999981
+    ],
+    [
+     "void (anonymous namespace)::whole_cells_kernel<float>(diffwarp::Tables<float>, long, float",
+     0.007456000000000131
+    ],
+    [
+     "void (anonymous namespace)::tables_kernel<float>(diffwarp::Tables<float>, long, float*, fl",
+     0.005440000000000054
+    ],
+    [
+     "std::enable_if<!(false), void>::type internal::gemvx::kernel<int, int, float, float, float",
+     0.004896000000000186
+    ]
+   ]
+  },
+  "memory_mib": 8.51123046875
+ },
+ {
+  "impl": "diffwarp",
+  "dims": 1,
+  "cells": 10,
+  "forward_ms": 0.9630184999878111,
+  "backward_ms": 2.329556000006505,
+  "forward": {
+   "wall_ms": 3.5911589999386706,
+   "kernel_ms": 0.44158700000000045,
+   "copy_ms": 0.0034559999999996763,
+   "launches": 15,
+   "host_overhead_ms": 3.1461159999386705,
+   "sync_calls": 6,
+   "top": [
+    [
+     "void (anonymous namespace)::flow_kernel<float>(diffwarp::Tables<float>, float const*, long",
+     0.33634199999999964
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<bool, at::native::func_wrapper",
+     0.04652700000000004
+    ],
+    [
+     "void (anonymous namespace)::tables_kernel<float>(diffwarp::Tables<float>, long, float*, fl",
+     0.015358999999999923
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<float>, std::arra",
+     0.008191000000000259
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFunctor<float, float, ",
+     0.007967999999999847
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<float, float, ",
+     0.007936000000000604
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<bool, bool, bo",
+     0.007552000000000135
+    ],
+    [
+     "void gemmSN_TN_kernel<float, 128, 16, 2, 4, 8, 9, false, cublasGemvTensorStridedBatched<fl",
+     0.006463999999999942
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 5.251156999975137,
+   "kernel_ms": 1.995915999999999,
+   "copy_ms": 0.0,
+   "launches": 9,
+   "host_overhead_ms": 3.2552409999751384,
+   "sync_calls": 2,
+   "top": [
+    [
+     "void (anonymous namespace)::gradients_kernel<float>(diffwarp::Tables<float>, float const*,",
+     1.8793109999999997
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.03455899999999974
+    ],
+    [
+     "void (anonymous namespace)::whole_cells_kernel<float>(diffwarp::Tables<float>, long, float",
+     0.030430999999999587
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.02147199999999975
+    ],
+    [
+     "void (anonymous namespace)::tables_kernel<float>(diffwarp::Tables<float>, long, float*, fl",
+     0.01580699999999979
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.008
+    ],
+    [
+     "void gemmSN_NN_kernel<float, 256, 4, 2, 8, 4, 4, false, cublasGemvTensorStridedBatched<flo",
+     0.00633600000000024
+    ]
+   ]
+  },
+  "memory_mib": 8.36083984375
+ },
+ {
+  "impl": "diffwarp",
+  "dims": 1,
+  "cells": 50,
+  "forward_ms": 1.0906520000162345,
+  "backward_ms": 2.1325335000028645,
+  "forward": {
+   "wall_ms": 4.18015299999297,
+   "kernel_ms": 0.37000499999999964,
+   "copy_ms": 0.003262999999999465,
+   "launches": 15,
+   "host_overhead_ms": 3.806884999992971,
+   "sync_calls": 6,
+   "top": [
+    [
+     "void (anonymous namespace)::flow_kernel<float>(diffwarp::Tables<float>, float const*, long",
+     0.24770399999999973
+    ],
+    [
+     "void (anonymous namespace)::tables_kernel<float>(diffwarp::Tables<float>, long, float*, fl",
+     0.05295899999999983
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<bool, at::native::func_wrapper",
+     0.03391899999999987
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<float>, std::arra",
+     0.008159000000000105
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFunctor<float, float, ",
+     0.006047999999999774
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<float, float, ",
+     0.005952000000000226
+    ],
+    [
+     "void gemmSN_TN_kernel<float, 128, 16, 2, 4, 8, 9, false, cublasGemvTensorStridedBatched<fl",
+     0.005760000000000218
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<bool, bool, bo",
+     0.005600000000000363
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 2.8847190000078626,
+   "kernel_ms": 1.2176610000000008,
+   "copy_ms": 0.0,
+   "launches": 9,
+   "host_overhead_ms": 1.6670580000078619,
+   "sync_calls": 2,
+   "top": [
+    [
+     "void (anonymous namespace)::gradients_kernel<float>(diffwarp::Tables<float>, float const*,",
+     0.9727720000000002
+    ],
+    [
+     "void (anonymous namespace)::whole_cells_kernel<float>(diffwarp::Tables<float>, long, float",
+     0.10738900000000012
+    ],
+    [
+     "void (anonymous namespace)::tables_kernel<float>(diffwarp::Tables<float>, long, float*, fl",
+     0.06019100000000003
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.03379099999999994
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.031007000000000062
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.0071350000000002176
+    ],
+    [
+     "void gemmSN_NN_kernel<float, 256, 4, 2, 8, 4, 4, false, cublasGemvTensorStridedBatched<flo",
+     0.0053760000000002035
+    ]
+   ]
+  },
+  "memory_mib": 8.47607421875
+ },
+ {
+  "impl": "diffwarp",
+  "dims": 2,
+  "cells": 2,
+  "forward_ms": 5.06064400002515,
+  "backward_ms": 9.062569500031259,
+  "forward": {
+   "wall_ms": 7.131187000027239,
+   "kernel_ms": 3.3034619999999997,
+   "copy_ms": 0.007104000000000724,
+   "launches": 44,
+   "host_overhead_ms": 3.8206210000272387,
+   "sync_calls": 16,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_kernel<float, 2>(float const*, long, int, int, int, int,",
+     2.8655209999999998
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.3133369999999991
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<bool, at::native::func_wrapper",
+     0.016607000000000198
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.015360000000000127
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<float>, std::arra",
+     0.015134999999999763
+    ],
+    [
+     "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native:",
+     0.008992000000000189
+    ],
+    [
+     "volta_sgemm_64x64_nn",
+     0.008798999999999979
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFunctor<float, float, ",
+     0.008768000000000256
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 9.785523000005014,
+   "kernel_ms": 6.658649000000001,
+   "copy_ms": 0.0,
+   "launches": 38,
+   "host_overhead_ms": 3.126874000005013,
+   "sync_calls": 2,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_back_kernel<float, 2>(float const*, long, int, int, int,",
+     6.480318
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.09574000000000298
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.012288000000000465
+    ],
+    [
+     "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.0108799999999992
+    ],
+    [
+     "void at_cuda_detail::cub::detail::radix_sort::DeviceRadixSortSingleTileKernel<at_cuda_deta",
+     0.007615999999999986
+    ],
+    [
+     "volta_sgemm_64x64_tn",
+     0.006784000000001469
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.006112000000001444
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<2, at::native::BUnaryFunctor<long, long, lo",
+     0.0050239999999994326
+    ]
+   ]
+  },
+  "memory_mib": 48.22900390625
+ },
+ {
+  "impl": "diffwarp",
+  "dims": 2,
+  "cells": 10,
+  "forward_ms": 9.76046950000864,
+  "backward_ms": 21.370147500022085,
+  "forward": {
+   "wall_ms": 12.295954000023812,
+   "kernel_ms": 7.9617330000000015,
+   "copy_ms": 0.005312000000000126,
+   "launches": 44,
+   "host_overhead_ms": 4.328909000023811,
+   "sync_calls": 16,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_kernel<float, 2>(float const*, long, int, int, int, int,",
+     7.550769
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.3028080000000004
+    ],
+    [
+     "volta_sgemm_64x64_nn",
+     0.019552000000000135
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<float>, std::arra",
+     0.012830999999999676
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<bool, at::native::func_wrapper",
+     0.012639999999999874
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.011359999999999672
+    ],
+    [
+     "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native:",
+     0.006559000000000197
+    ],
+    [
+     "void at::native::(anonymous namespace)::CatArrayBatchedCopy_alignedK_contig<at::native::(a",
+     0.006304000000000542
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 20.24019199996019,
+   "kernel_ms": 18.547510000000006,
+   "copy_ms": 0.0,
+   "launches": 38,
+   "host_overhead_ms": 1.6926819999601825,
+   "sync_calls": 2,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_back_kernel<float, 2>(float const*, long, int, int, int,",
+     18.354940000000003
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.0892760000000046
+    ],
+    [
+     "volta_sgemm_64x64_tn",
+     0.016736000000000785
+    ],
+    [
+     "void (anonymous namespace)::indexing_backward_kernel_small_stride<float>(long const*, long",
+     0.016606999999999972
+    ],
+    [
+     "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.012351999999998952
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.010399999999997817
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.009055000000002564
+    ],
+    [
+     "void at_cuda_detail::cub::detail::radix_sort::DeviceRadixSortSingleTileKernel<at_cuda_deta",
+     0.006655999999999039
+    ]
+   ]
+  },
+  "memory_mib": 48.55908203125
+ },
+ {
+  "impl": "diffwarp",
+  "dims": 2,
+  "cells": 30,
+  "forward_ms": 11.501093499987292,
+  "backward_ms": 29.420733499989637,
+  "forward": {
+   "wall_ms": 15.141034999942349,
+   "kernel_ms": 10.404284,
+   "copy_ms": 0.005535999999998693,
+   "launches": 44,
+   "host_overhead_ms": 4.731214999942349,
+   "sync_calls": 16,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_kernel<float, 2>(float const*, long, int, int, int, int,",
+     9.734859
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.3309670000000001
+    ],
+    [
+     "volta_sgemm_128x32_nn",
+     0.18188400000000046
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.024063000000001014
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<bool, at::native::func_wrapper",
+     0.01980800000000045
+    ],
+    [
+     "void at::native::(anonymous namespace)::CatArrayBatchedCopy_alignedK_contig<at::native::(a",
+     0.01955099999999993
+    ],
+    [
+     "std::enable_if<!(false), void>::type internal::gemvx::kernel<int, int, float, float, float",
+     0.01676800000000003
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<float>, std::arra",
+     0.015840000000000146
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 28.271594999978333,
+   "kernel_ms": 25.017969,
+   "copy_ms": 0.004607999999996537,
+   "launches": 41,
+   "host_overhead_ms": 3.249017999978335,
+   "sync_calls": 2,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_back_kernel<float, 2>(float const*, long, int, int, int,",
+     24.371233999999998
+    ],
+    [
+     "volta_sgemm_128x32_tn",
+     0.15388400000000182
+    ],
+    [
+     "void (anonymous namespace)::indexing_backward_kernel_small_stride<float>(long const*, long",
+     0.14095699999999853
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.12303800000000274
+    ],
+    [
+     "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.06700700000000143
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.05126300000000083
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.020575999999997294
+    ],
+    [
+     "void at_cuda_detail::cub::detail::radix_sort::DeviceRadixSortOnesweepKernel<at_cuda_detail",
+     0.016830999999998313
+    ]
+   ]
+  },
+  "memory_mib": 51.29833984375
+ },
+ {
+  "impl": "diffwarp",
+  "dims": 3,
+  "cells": 2,
+  "forward_ms": 11.368101499954264,
+  "backward_ms": 28.65589949999503,
+  "forward": {
+   "wall_ms": 16.21249100003297,
+   "kernel_ms": 10.967372999999995,
+   "copy_ms": 0.0056639999999988505,
+   "launches": 47,
+   "host_overhead_ms": 5.239454000032975,
+   "sync_calls": 16,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_kernel<float, 3>(float const*, long, int, int, int, int,",
+     10.411705999999999
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.4488539999999989
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<float>, std::arra",
+     0.01606399999999894
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<bool, at::native::func_wrapper",
+     0.012863999999999577
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.011646999999999935
+    ],
+    [
+     "void (anonymous namespace)::block_exp_kernel<float, 3>(float const*, float const*, float c",
+     0.0105600000000004
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFunctor<float, float, ",
+     0.007423999999999523
+    ],
+    [
+     "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native:",
+     0.007071999999999662
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 26.12302600005023,
+   "kernel_ms": 24.30223600000001,
+   "copy_ms": 0.0,
+   "launches": 39,
+   "host_overhead_ms": 1.82079000005022,
+   "sync_calls": 2,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_back_kernel<float, 3>(float const*, long, int, int, int,",
+     24.103329000000002
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.1241560000000004
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.009727999999999156
+    ],
+    [
+     "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.009216000000000349
+    ],
+    [
+     "void (anonymous namespace)::block_exp_back_kernel<float, 3>(float const*, float const*, fl",
+     0.007359000000000378
+    ],
+    [
+     "void at_cuda_detail::cub::detail::radix_sort::DeviceRadixSortSingleTileKernel<at_cuda_deta",
+     0.006176000000003114
+    ],
+    [
+     "void (anonymous namespace)::indexing_backward_kernel_small_stride<float>(long const*, long",
+     0.006175999999999476
+    ],
+    [
+     "volta_sgemm_64x64_tn",
+     0.005664000000000669
+    ]
+   ]
+  },
+  "memory_mib": 70.16259765625
+ },
+ {
+  "impl": "diffwarp",
+  "dims": 3,
+  "cells": 10,
+  "forward_ms": 24.48298550001482,
+  "backward_ms": 72.46433850002632,
+  "forward": {
+   "wall_ms": 30.241241999988233,
+   "kernel_ms": 26.555614,
+   "copy_ms": 0.005728000000000521,
+   "launches": 47,
+   "host_overhead_ms": 3.6798999999882334,
+   "sync_calls": 16,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_kernel<float, 3>(float const*, long, int, int, int, int,",
+     25.379616
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.6112780000000002
+    ],
+    [
+     "volta_sgemm_64x64_nn",
+     0.2141379999999999
+    ],
+    [
+     "void at::native::(anonymous namespace)::CatArrayBatchedCopy_alignedK_contig<at::native::(a",
+     0.07378999999999997
+    ],
+    [
+     "void (anonymous namespace)::block_exp_kernel<float, 3>(float const*, float const*, float c",
+     0.05430199999999968
+    ],
+    [
+     "std::enable_if<!(false), void>::type internal::gemvx::kernel<int, int, float, float, float",
+     0.04479899999999998
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<float>, std::arra",
+     0.042463000000000195
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.04022299999999995
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 71.16864099998566,
+   "kernel_ms": 69.30168700000009,
+   "copy_ms": 0.006463999999978114,
+   "launches": 42,
+   "host_overhead_ms": 1.8604899999855888,
+   "sync_calls": 2,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_back_kernel<float, 3>(float const*, long, int, int, int,",
+     67.79824099999999
+    ],
+    [
+     "void (anonymous namespace)::indexing_backward_kernel_small_stride<float>(long const*, long",
+     0.37435800000000746
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     0.3165020000000154
+    ],
+    [
+     "volta_sgemm_64x64_tn",
+     0.22306600000000618
+    ],
+    [
+     "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.16418700000000536
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::arr",
+     0.1349079999999956
+    ],
+    [
+     "void (anonymous namespace)::block_exp_back_kernel<float, 3>(float const*, float const*, fl",
+     0.06284700000000885
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctor_add<float>, std:",
+     0.05359900000000198
+    ]
+   ]
+  },
+  "memory_mib": 77.86474609375
+ },
+ {
+  "impl": "diffwarp",
+  "dims": 3,
+  "cells": 20,
+  "forward_ms": 32.33390849999296,
+  "backward_ms": 96.4921509999499,
+  "forward": {
+   "wall_ms": 41.31162399994537,
+   "kernel_ms": 38.296355000000005,
+   "copy_ms": 0.007360000000002401,
+   "launches": 47,
+   "host_overhead_ms": 3.007908999945357,
+   "sync_calls": 16,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_kernel<float, 3>(float const*, long, int, int, int, int,",
+     31.529276000000003
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     2.119015999999999
+    ],
+    [
+     "volta_sgemm_64x64_nn",
+     2.0436869999999994
+    ],
+    [
+     "void at::native::(anonymous namespace)::CatArrayBatchedCopy_alignedK_contig<at::native::(a",
+     0.6418379999999997
+    ],
+    [
+     "void (anonymous namespace)::block_exp_kernel<float, 3>(float const*, float const*, float c",
+     0.4629950000000008
+    ],
+    [
+     "std::enable_if<!(false), void>::type internal::gemvx::kernel<int, int, float, float, float",
+     0.4075730000000003
+    ],
+    [
+     "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.31109500000000023
+    ],
+    [
+     "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native:",
+     0.3008240000000001
+    ]
+   ]
+  },
+  "backward": {
+   "wall_ms": 95.68238599990764,
+   "kernel_ms": 93.49190199999998,
+   "copy_ms": 0.010399999999979627,
+   "launches": 43,
+   "host_overhead_ms": 2.18008399990768,
+   "sync_calls": 2,
+   "top": [
+    [
+     "void (anonymous namespace)::steps_back_kernel<float, 3>(float const*, long, int, int, int,",
+     83.054718
+    ],
+    [
+     "void (anonymous namespace)::indexing_backward_kernel_small_stride<float>(long const*, long",
+     3.7458819999999977
+    ],
+    [
+     "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native:",
+     2.112389000000001
+    ],
+    [
+     "volta_sgemm_64x64_tn",
+     2.038152000000002
+    ],
+    [
+     "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctor_add<float>, std:",
+     0.4728189999999886
+    ],
+    [
+     "void (anonymous namespace)::block_exp_back_kernel<float, 3>(float const*, float const*, fl",
+     0.44913899999999557
+    ],
+    [
+     "_bmm_outer_product_kernel",
+     0.3890139999999956
+    ],
+    [
+     "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at::native::func_wrappe",
+     0.32047099999999046
+    ]
+   ]
+  },
+  "memory_mib": 152.3369140625
+ }
+]

@@ -1,0 +1,756 @@
++ cd /content/perf/benchmarks
++ TORCH_EXTENSIONS_DIR=/content/ext_perf
++ PYTHONPATH=/content/perf/src
++ timeout 900 /usr/local/cuda/bin/ncu --target-processes all -k regex:cpab --launch-skip 20 --launch-count 12 --section LaunchStats --section Occupancy --section SpeedOfLight python perf_profile.py --impl fgcpab --fgcpab /content/FG-CPAB --cases 1:10,3:20 --rounds 2 --out /content/out/ncu_dummy_fg.json
+==PROF== Connected to process 4671 (/usr/bin/python3.13)
+/content/FG-CPAB/cpab/cpab.py:103: UserWarning: Sparse invariant checks are implicitly disabled. Memory errors (e.g. SEGFAULT) will occur when operating on a sparse tensor which violates the invariants, but checks incur performance overhead. To silence this warning, explicitly opt in or out. See `torch.sparse.check_sparse_tensor_invariants.__doc__` for guidance.  (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/Context.cpp:848.)
+  B = torch.sparse_coo_tensor(
+==PROF== Profiling "cpab_cuda_kernel_fused_backward_1D": 0%....50%....100% - 8 passes
+WARNING:2026-12-25 10:00:04 4671:4671 init.cpp:102] function cbapi.getCuptiStatus() failed with error CUPTI_ERROR_MULTIPLE_SUBSCRIBERS_NOT_SUPPORTED (39)
+WARNING:2026-12-25 10:00:04 4671:4671 init.cpp:103] CUPTI initialization failed - CUDA profiler activities will be missing
+INFO:2026-12-25 10:00:04 4671:4671 init.cpp:105] If you see CUPTI_ERROR_INSUFFICIENT_PRIVILEGES, refer to https://developer.nvidia.com/nvidia-development-tools-solutions-err-nvgpuctrperm-cupti
+USDT:2026-12-25 10:00:04 4671:4671 SyncActivityProfilerHandler.cpp:39] profiler_start
+==PROF== Profiling "cpab_cuda_kernel_forward_1D_closed_form": 0%....50%....100% - 8 passes
+USDT:2026-12-25 10:00:06 4671:4671 SyncActivityProfilerHandler.cpp:46] profiler_stop
+==PROF== Profiling "cpab_cuda_kernel_forward_1D_closed_form": 0%....50%....100% - 8 passes
+USDT:2026-12-25 10:00:07 4671:4671 SyncActivityProfilerHandler.cpp:39] profiler_start
+==PROF== Profiling "cpab_cuda_kernel_fused_backward_1D": 0%....50%....100% - 8 passes
+USDT:2026-12-25 10:00:09 4671:4671 SyncActivityProfilerHandler.cpp:46] profiler_stop
+==PROF== Profiling "cpab_cuda_kernel_forward_1D_closed_form": 0%....50%....100% - 8 passes
+==PROF== Profiling "cpab_cuda_kernel_fused_backward_1D": 0%....50%....100% - 8 passes
+{"impl": "fgcpab", "dims": 1, "cells": 10, "forward_ms": 4.130960000054529, "backward_ms": 1140.2071800000044, "memory_mib": 7.63427734375}
+==PROF== Profiling "cpab_cuda_kernel_expm4x4": 0%....50%....100% - 8 passes
+==PROF== Profiling "cpab_cuda_kernel_forward_3D_optimized": 0%....50%....100% - 8 passes
+==PROF== Profiling "cpab_cuda_kernel_expm4x4": 0%....50%....100% - 8 passes
+==PROF== Profiling "cpab_cuda_kernel_forward_3D_optimized": 0%....50%....100% - 8 passes
+==PROF== Profiling "cpab_cuda_kernel_fused_backward_3D": 0%....50%....100% - 8 passes
+==PROF== Profiling "cpab_cuda_kernel_expm4x4": 0%....50%....100% - 8 passes
+USDT:2026-12-25 10:00:26 4671:4671 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-25 10:00:26 4671:4671 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-25 10:00:26 4671:4671 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-25 10:00:26 4671:4671 SyncActivityProfilerHandler.cpp:46] profiler_stop
+{"impl": "fgcpab", "dims": 3, "cells": 20, "forward_ms": 35.46162100002448, "backward_ms": 87.91081699996539, "memory_mib": 114.14453125}
+==PROF== Disconnected from process 4671
+[4671] python3.13@127.0.0.1
+  cpab_cuda_kernel_fused_backward_1D(int, int, int, int, float *, float *, const float *, const float *, const float *, int, int, int) (489, 16, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         5.00
+    SM Frequency                    Mhz       585.00
+    Elapsed Cycles                cycle    2,792,223
+    Memory Throughput                 %        67.06
+    DRAM Throughput                   %        30.53
+    Duration                         ms         4.77
+    L1/TEX Cache Throughput           %        79.66
+    L2 Cache Throughput               %        25.53
+    SM Active Cycles              cycle 2,769,341.92
+    Compute (SM) Throughput           %        73.86
+    ----------------------- ----------- ------------
+
+    INF   Compute and Memory are well-balanced: To reduce runtime, both computation and memory traffic must be reduced. 
+          Check both the Compute Workload Analysis and Memory Workload Analysis sections.                               
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  7,824
+    Registers Per Thread             register/thread              50
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread       2,002,944
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               48.90
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            4
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        89.96
+    Achieved Active Warps Per SM           warp        28.79
+    ------------------------------- ----------- ------------
+
+    OPT   Est. Local Speedup: 10.04%                                                                                    
+          The difference between calculated theoretical (100.0%) and measured achieved occupancy (90.0%) can be the     
+          result of warp scheduling overheads or workload imbalances during the kernel execution. Load imbalances can   
+          occur between warps within a block as well as across blocks of the same kernel. See the CUDA Best Practices   
+          Guide (https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#occupancy) for more details on     
+          optimizing occupancy.                                                                                         
+
+  cpab_cuda_kernel_forward_1D_closed_form(int, int, float *, const float *, const float *, int, int) (489, 16, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         4.99
+    SM Frequency                    Mhz       584.94
+    Elapsed Cycles                cycle      103,721
+    Memory Throughput                 %        20.01
+    DRAM Throughput                   %        14.19
+    Duration                         us       177.31
+    L1/TEX Cache Throughput           %        20.53
+    L2 Cache Throughput               %        10.34
+    SM Active Cycles              cycle   101,960.77
+    Compute (SM) Throughput           %        74.98
+    ----------------------- ----------- ------------
+
+    OPT   Compute is more heavily utilized than Memory: Look at the Compute Workload Analysis section to see what the   
+          compute pipelines are spending their time doing. Also, consider whether any computation is redundant and      
+          could be reduced or moved to look-up tables.                                                                  
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  7,824
+    Registers Per Thread             register/thread              28
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread       2,002,944
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               48.90
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            8
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        87.31
+    Achieved Active Warps Per SM           warp        27.94
+    ------------------------------- ----------- ------------
+
+    OPT   Est. Local Speedup: 12.69%                                                                                    
+          The difference between calculated theoretical (100.0%) and measured achieved occupancy (87.3%) can be the     
+          result of warp scheduling overheads or workload imbalances during the kernel execution. Load imbalances can   
+          occur between warps within a block as well as across blocks of the same kernel. See the CUDA Best Practices   
+          Guide (https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#occupancy) for more details on     
+          optimizing occupancy.                                                                                         
+
+  cpab_cuda_kernel_forward_1D_closed_form(int, int, float *, const float *, const float *, int, int) (489, 16, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         4.99
+    SM Frequency                    Mhz       584.99
+    Elapsed Cycles                cycle      103,635
+    Memory Throughput                 %        19.99
+    DRAM Throughput                   %        14.16
+    Duration                         us       177.15
+    L1/TEX Cache Throughput           %        20.51
+    L2 Cache Throughput               %        10.35
+    SM Active Cycles              cycle   101,955.60
+    Compute (SM) Throughput           %        74.90
+    ----------------------- ----------- ------------
+
+    OPT   Compute is more heavily utilized than Memory: Look at the Compute Workload Analysis section to see what the   
+          compute pipelines are spending their time doing. Also, consider whether any computation is redundant and      
+          could be reduced or moved to look-up tables.                                                                  
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  7,824
+    Registers Per Thread             register/thread              28
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread       2,002,944
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               48.90
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            8
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        87.22
+    Achieved Active Warps Per SM           warp        27.91
+    ------------------------------- ----------- ------------
+
+    OPT   Est. Local Speedup: 12.78%                                                                                    
+          The difference between calculated theoretical (100.0%) and measured achieved occupancy (87.2%) can be the     
+          result of warp scheduling overheads or workload imbalances during the kernel execution. Load imbalances can   
+          occur between warps within a block as well as across blocks of the same kernel. See the CUDA Best Practices   
+          Guide (https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#occupancy) for more details on     
+          optimizing occupancy.                                                                                         
+
+  cpab_cuda_kernel_fused_backward_1D(int, int, int, int, float *, float *, const float *, const float *, const float *, int, int, int) (489, 16, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         5.00
+    SM Frequency                    Mhz       584.99
+    Elapsed Cycles                cycle    2,790,111
+    Memory Throughput                 %        67.07
+    DRAM Throughput                   %        30.65
+    Duration                         ms         4.77
+    L1/TEX Cache Throughput           %        79.67
+    L2 Cache Throughput               %        25.55
+    SM Active Cycles              cycle 2,770,087.12
+    Compute (SM) Throughput           %        73.87
+    ----------------------- ----------- ------------
+
+    INF   Compute and Memory are well-balanced: To reduce runtime, both computation and memory traffic must be reduced. 
+          Check both the Compute Workload Analysis and Memory Workload Analysis sections.                               
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  7,824
+    Registers Per Thread             register/thread              50
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread       2,002,944
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               48.90
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            4
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        89.91
+    Achieved Active Warps Per SM           warp        28.77
+    ------------------------------- ----------- ------------
+
+    OPT   Est. Local Speedup: 10.09%                                                                                    
+          The difference between calculated theoretical (100.0%) and measured achieved occupancy (89.9%) can be the     
+          result of warp scheduling overheads or workload imbalances during the kernel execution. Load imbalances can   
+          occur between warps within a block as well as across blocks of the same kernel. See the CUDA Best Practices   
+          Guide (https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#occupancy) for more details on     
+          optimizing occupancy.                                                                                         
+
+  cpab_cuda_kernel_forward_1D_closed_form(int, int, float *, const float *, const float *, int, int) (489, 16, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         5.00
+    SM Frequency                    Mhz       584.99
+    Elapsed Cycles                cycle      103,840
+    Memory Throughput                 %        19.98
+    DRAM Throughput                   %        14.11
+    Duration                         us       177.50
+    L1/TEX Cache Throughput           %        20.50
+    L2 Cache Throughput               %        10.34
+    SM Active Cycles              cycle   102,050.35
+    Compute (SM) Throughput           %        74.85
+    ----------------------- ----------- ------------
+
+    OPT   Compute is more heavily utilized than Memory: Look at the Compute Workload Analysis section to see what the   
+          compute pipelines are spending their time doing. Also, consider whether any computation is redundant and      
+          could be reduced or moved to look-up tables.                                                                  
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  7,824
+    Registers Per Thread             register/thread              28
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread       2,002,944
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               48.90
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            8
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        87.25
+    Achieved Active Warps Per SM           warp        27.92
+    ------------------------------- ----------- ------------
+
+    OPT   Est. Local Speedup: 12.75%                                                                                    
+          The difference between calculated theoretical (100.0%) and measured achieved occupancy (87.2%) can be the     
+          result of warp scheduling overheads or workload imbalances during the kernel execution. Load imbalances can   
+          occur between warps within a block as well as across blocks of the same kernel. See the CUDA Best Practices   
+          Guide (https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#occupancy) for more details on     
+          optimizing occupancy.                                                                                         
+
+  cpab_cuda_kernel_fused_backward_1D(int, int, int, int, float *, float *, const float *, const float *, const float *, int, int, int) (489, 16, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         5.00
+    SM Frequency                    Mhz       584.99
+    Elapsed Cycles                cycle    2,787,258
+    Memory Throughput                 %        67.09
+    DRAM Throughput                   %        30.62
+    Duration                         ms         4.76
+    L1/TEX Cache Throughput           %        79.70
+    L2 Cache Throughput               %        25.56
+    SM Active Cycles              cycle 2,769,807.67
+    Compute (SM) Throughput           %        73.90
+    ----------------------- ----------- ------------
+
+    INF   Compute and Memory are well-balanced: To reduce runtime, both computation and memory traffic must be reduced. 
+          Check both the Compute Workload Analysis and Memory Workload Analysis sections.                               
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  7,824
+    Registers Per Thread             register/thread              50
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread       2,002,944
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               48.90
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            4
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        89.90
+    Achieved Active Warps Per SM           warp        28.77
+    ------------------------------- ----------- ------------
+
+    OPT   Est. Local Speedup: 10.1%                                                                                     
+          The difference between calculated theoretical (100.0%) and measured achieved occupancy (89.9%) can be the     
+          result of warp scheduling overheads or workload imbalances during the kernel execution. Load imbalances can   
+          occur between warps within a block as well as across blocks of the same kernel. See the CUDA Best Practices   
+          Guide (https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#occupancy) for more details on     
+          optimizing occupancy.                                                                                         
+
+  cpab_cuda_kernel_expm4x4(int, float, float *, const float *) (2500, 1, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         5.00
+    SM Frequency                    Mhz       584.99
+    Elapsed Cycles                cycle      533,822
+    Memory Throughput                 %        48.19
+    DRAM Throughput                   %        39.92
+    Duration                         us       912.51
+    L1/TEX Cache Throughput           %        96.38
+    L2 Cache Throughput               %        41.28
+    SM Active Cycles              cycle   524,075.22
+    Compute (SM) Throughput           %         9.41
+    ----------------------- ----------- ------------
+
+    OPT   This workload exhibits low compute throughput and memory bandwidth utilization relative to the peak           
+          performance of this device. Achieved compute throughput and/or memory bandwidth below 60.0% of peak           
+          typically indicate latency issues. Look at Scheduler Statistics and Warp State Statistics for potential       
+          reasons.                                                                                                      
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  2,500
+    Registers Per Thread             register/thread              44
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread         640,000
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               15.62
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            5
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        91.44
+    Achieved Active Warps Per SM           warp        29.26
+    ------------------------------- ----------- ------------
+
+  cpab_cuda_kernel_forward_3D_optimized(int, int, float *, const float *, const float *, const float *, int, int, int, int, int, int) (489, 16, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- -------------
+    Metric Name             Metric Unit  Metric Value
+    ----------------------- ----------- -------------
+    DRAM Frequency                  Ghz          5.00
+    SM Frequency                    Mhz        585.00
+    Elapsed Cycles                cycle    32,372,654
+    Memory Throughput                 %         49.18
+    DRAM Throughput                   %          0.69
+    Duration                         ms         55.34
+    L1/TEX Cache Throughput           %         98.35
+    L2 Cache Throughput               %          8.72
+    SM Active Cycles              cycle 32,296,628.68
+    Compute (SM) Throughput           %          6.25
+    ----------------------- ----------- -------------
+
+    OPT   This workload exhibits low compute throughput and memory bandwidth utilization relative to the peak           
+          performance of this device. Achieved compute throughput and/or memory bandwidth below 60.0% of peak           
+          typically indicate latency issues. Look at Scheduler Statistics and Warp State Statistics for potential       
+          reasons.                                                                                                      
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  7,824
+    Registers Per Thread             register/thread              50
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread       2,002,944
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               48.90
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            4
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        98.39
+    Achieved Active Warps Per SM           warp        31.48
+    ------------------------------- ----------- ------------
+
+  cpab_cuda_kernel_expm4x4(int, float, float *, const float *) (2500, 1, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         5.00
+    SM Frequency                    Mhz       584.98
+    Elapsed Cycles                cycle      532,441
+    Memory Throughput                 %        48.60
+    DRAM Throughput                   %        40.00
+    Duration                         us       910.18
+    L1/TEX Cache Throughput           %        97.20
+    L2 Cache Throughput               %        41.68
+    SM Active Cycles              cycle   527,353.50
+    Compute (SM) Throughput           %         9.47
+    ----------------------- ----------- ------------
+
+    OPT   This workload exhibits low compute throughput and memory bandwidth utilization relative to the peak           
+          performance of this device. Achieved compute throughput and/or memory bandwidth below 60.0% of peak           
+          typically indicate latency issues. Look at Scheduler Statistics and Warp State Statistics for potential       
+          reasons.                                                                                                      
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  2,500
+    Registers Per Thread             register/thread              44
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread         640,000
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               15.62
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            5
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        90.32
+    Achieved Active Warps Per SM           warp        28.90
+    ------------------------------- ----------- ------------
+
+  cpab_cuda_kernel_forward_3D_optimized(int, int, float *, const float *, const float *, const float *, int, int, int, int, int, int) (489, 16, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- -------------
+    Metric Name             Metric Unit  Metric Value
+    ----------------------- ----------- -------------
+    DRAM Frequency                  Ghz          5.00
+    SM Frequency                    Mhz        585.00
+    Elapsed Cycles                cycle    32,375,764
+    Memory Throughput                 %         49.18
+    DRAM Throughput                   %          0.69
+    Duration                         ms         55.34
+    L1/TEX Cache Throughput           %         98.35
+    L2 Cache Throughput               %          8.69
+    SM Active Cycles              cycle 32,285,921.18
+    Compute (SM) Throughput           %          6.25
+    ----------------------- ----------- -------------
+
+    OPT   This workload exhibits low compute throughput and memory bandwidth utilization relative to the peak           
+          performance of this device. Achieved compute throughput and/or memory bandwidth below 60.0% of peak           
+          typically indicate latency issues. Look at Scheduler Statistics and Warp State Statistics for potential       
+          reasons.                                                                                                      
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  7,824
+    Registers Per Thread             register/thread              50
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread       2,002,944
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               48.90
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            4
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        98.44
+    Achieved Active Warps Per SM           warp        31.50
+    ------------------------------- ----------- ------------
+
+  cpab_cuda_kernel_fused_backward_3D(int, int, int, int, float *, float *, const float *, const float *, const float *, int, int, int, int, int) (489, 16, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- --------------
+    Metric Name             Metric Unit   Metric Value
+    ----------------------- ----------- --------------
+    DRAM Frequency                  Ghz           5.00
+    SM Frequency                    Mhz         585.00
+    Elapsed Cycles                cycle    101,966,055
+    Memory Throughput                 %          49.70
+    DRAM Throughput                   %           4.23
+    Duration                         ms         174.30
+    L1/TEX Cache Throughput           %          99.40
+    L2 Cache Throughput               %          11.58
+    SM Active Cycles              cycle 101,767,172.10
+    Compute (SM) Throughput           %           7.89
+    ----------------------- ----------- --------------
+
+    OPT   This workload exhibits low compute throughput and memory bandwidth utilization relative to the peak           
+          performance of this device. Achieved compute throughput and/or memory bandwidth below 60.0% of peak           
+          typically indicate latency issues. Look at Scheduler Statistics and Warp State Statistics for potential       
+          reasons.                                                                                                      
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  7,824
+    Registers Per Thread             register/thread              72
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread       2,002,944
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               65.20
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            3
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           24
+    Theoretical Occupancy                     %           75
+    Achieved Occupancy                        %        71.63
+    Achieved Active Warps Per SM           warp        22.92
+    ------------------------------- ----------- ------------
+
+    OPT   Est. Local Speedup: 25%                                                                                       
+          The 6.00 theoretical warps per scheduler this kernel can issue according to its occupancy are below the       
+          hardware maximum of 8. This kernel's theoretical occupancy (75.0%) is limited by the number of required       
+          registers.                                                                                                    
+
+  cpab_cuda_kernel_expm4x4(int, float, float *, const float *) (2500, 1, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ----------- ------------
+    Metric Name             Metric Unit Metric Value
+    ----------------------- ----------- ------------
+    DRAM Frequency                  Ghz         5.00
+    SM Frequency                    Mhz       584.98
+    Elapsed Cycles                cycle      536,954
+    Memory Throughput                 %        48.16
+    DRAM Throughput                   %        39.72
+    Duration                         us       917.89
+    L1/TEX Cache Throughput           %        96.32
+    L2 Cache Throughput               %        41.12
+    SM Active Cycles              cycle   524,489.75
+    Compute (SM) Throughput           %         9.42
+    ----------------------- ----------- ------------
+
+    OPT   This workload exhibits low compute throughput and memory bandwidth utilization relative to the peak           
+          performance of this device. Achieved compute throughput and/or memory bandwidth below 60.0% of peak           
+          typically indicate latency issues. Look at Scheduler Statistics and Warp State Statistics for potential       
+          reasons.                                                                                                      
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Block Size                                                   256
+    Function Cache Configuration                     CachePreferNone
+    Grid Size                                                  2,500
+    Registers Per Thread             register/thread              44
+    Shared Memory Configuration Size           Kbyte           32.77
+    Driver Shared Memory Per Block        byte/block               0
+    Dynamic Shared Memory Per Block       byte/block               0
+    Static Shared Memory Per Block        byte/block               0
+    # SMs                                         SM              40
+    Stack Size                                                 1,024
+    Threads                                   thread         640,000
+    # TPCs                                                        20
+    Enabled TPC IDs                                              all
+    Uses Green Context                                             0
+    Waves Per SM                                               15.62
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Block Limit SM                        block           16
+    Block Limit Registers                 block            5
+    Block Limit Shared Mem                block           16
+    Block Limit Warps                     block            4
+    Theoretical Active Warps per SM        warp           32
+    Theoretical Occupancy                     %          100
+    Achieved Occupancy                        %        91.75
+    Achieved Active Warps Per SM           warp        29.36
+    ------------------------------- ----------- ------------
+
