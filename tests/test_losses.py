@@ -208,6 +208,27 @@ def test_inverse_consistency_triplet_draws_the_negative_among_the_other_classes(
     assert torch.isfinite(theta.grad).all() and theta.grad.abs().sum() > 0
 
 
+def test_inverse_consistency_triplet_with_several_maps_inverts_their_composition():
+    warp, series = CPAWarp(8), waves(60)
+    first, second = shared(warp, 0.3, 4), shared(warp, 0.2, 5)
+    grid = warp.grid(60, dtype=torch.float64)
+    aligned = resample(series, warp(warp(grid, second), first), *warp.domain)  # series(w_1(w_2(x)))
+    zero = warp.identity_params(6, dtype=torch.float64)
+    single = losses.inverse_consistency_triplet(warp, series, first, LABELS, per_point=True)
+    np.testing.assert_allclose(float(losses.inverse_consistency_triplet(warp, series, [first, zero], LABELS, aligned=warp.warp_signal(series, first), per_point=True)), float(single), rtol=1e-10)
+    back = warp.inverse(warp.inverse(grid, first), second)  # (w_1 o w_2)^-1 = w_2^-1 o w_1^-1
+    np.testing.assert_allclose(warp(warp(back, second), first).numpy(), grid.expand(6, -1).numpy(), atol=1e-8)
+    m0, m1 = aligned[:3].mean(0), aligned[3:].mean(0)
+    rms = lambda a, b: (a - b + 1e-6).norm(dim=-1) / 60**0.5
+    expected = 0.0
+    for rows, own, other in ((slice(0, 3), m0, m1), (slice(3, 6), m1, m0)):
+        pos, neg = resample(own.expand(3, -1), back[rows], *warp.domain), resample(other.expand(3, -1), back[rows], *warp.domain)
+        expected += float((pos - series[rows]).square().mean() + (rms(series[rows], pos) - rms(series[rows], neg) + 1.0).clamp(min=0).mean())
+    np.testing.assert_allclose(float(losses.inverse_consistency_triplet(warp, series, [first, second], LABELS, aligned=aligned, per_point=True)), expected, rtol=1e-10)
+    with pytest.raises(ValueError):
+        losses.inverse_consistency_triplet(warp, series, [first, second], LABELS)
+
+
 # square_root_velocity
 
 

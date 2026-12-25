@@ -125,12 +125,18 @@ def inverse_consistency_triplet(warp, series, params, labels, margin=1.0, aligne
     a Python list with True: it is always class 0 when classes 0 and 1 are in the batch, and
     class 0 gets no triplet. Here it is random, as the paper says.
 
-    series: [n, length] or [n, channels, length]; params: one map per series.
+    series: [n, length] or [n, channels, length]; params: one map per series, or a list of them
+        [p_1, ..., p_r] for the composition w_1 o ... o w_r of R-DTAN's recurrences (`aligned`
+        must then be given); its inverse w_r^-1 o ... o w_1^-1 is applied as RF-DTAN's
+        `transform_data_inverse` does.
     per_point: the norms of the triplet are divided by sqrt(length), so that the margin is on the
         root mean square difference and means the same whatever the length of the series.
     """
+    maps = list(params) if isinstance(params, (list, tuple)) else [params]
     if aligned is None:
-        aligned = warp.warp_signal(series, params)
+        if len(maps) > 1:
+            raise ValueError("with several maps, give `aligned`")
+        aligned = warp.warp_signal(series, maps[0])
     present = labels.unique()
     n_classes = int(present.max()) + 1
     means = class_means(aligned, labels, n_classes)
@@ -140,7 +146,9 @@ def inverse_consistency_triplet(warp, series, params, labels, margin=1.0, aligne
         negative[k] = others[torch.randint(len(others), (1,), generator=generator)] if len(others) else k
     negative = negative.to(labels.device)
     grid = warp.grid(series.shape[-1], dtype=series.dtype, device=series.device)
-    back = warp.inverse(grid, params)
+    back = grid
+    for p in maps:
+        back = warp.inverse(back, p)
     positive = F.resample(means[labels], back, *warp.domain, periodic=warp.periodic)
     scale = series.shape[-1] ** 0.5 if per_point else 1.0
     distance = lambda a, b: (a - b + 1e-6).norm(dim=-1) / scale  # as torch.nn.TripletMarginLoss
