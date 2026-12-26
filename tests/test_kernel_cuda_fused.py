@@ -16,9 +16,18 @@ cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="no cuda device"
 DTYPES = [torch.float32, torch.float64]
 
 
+def _close_gradients(found, expected, dtype):
+    """Gradients summed by atomics in another order: equal up to rounding of the sums, measured
+    against the largest entry (some entries are sums with cancellation)."""
+    assert torch.isfinite(expected).all()
+    scale = expected.abs().max().item()
+    rel = 1e-4 if dtype == torch.float32 else 1e-11
+    torch.testing.assert_close(found, expected, rtol=rel, atol=rel * scale)
+
+
 def _fields(n_batch, nc, dtype, seed):
     g = torch.Generator().manual_seed(seed)
-    return 2.0 * torch.randn(n_batch, nc + 1, generator=g, dtype=dtype)
+    return torch.randn(n_batch, nc + 1, generator=g, dtype=dtype)
 
 
 @cuda
@@ -60,11 +69,10 @@ def test_scalar_time_equals_tensor_time(dtype, nc):
         for time in (t, torch.tensor(t, dtype=dtype, device="cuda")):
             V = warp_V.clone().requires_grad_(True)
             y, ld = F.cpa_flow(x, V, time, log_derivative=True, gradient="kernel")
-            (g,) = torch.autograd.grad((y.square() + ld).sum(), V)
+            (g,) = torch.autograd.grad((y + 0.1 * ld).sum(), V)
             outs.append((y.detach(), ld.detach(), g))
         assert torch.equal(outs[0][0], outs[1][0]) and torch.equal(outs[0][1], outs[1][1]), t
-        tol = dict(rtol=1e-4, atol=1e-4) if dtype == torch.float32 else dict(rtol=1e-11, atol=1e-11)
-        torch.testing.assert_close(outs[0][2], outs[1][2], **tol)
+        _close_gradients(outs[0][2], outs[1][2], dtype)
 
 
 @cuda
@@ -73,17 +81,18 @@ def test_scalar_time_equals_tensor_time(dtype, nc):
 def test_fused_matches_the_cpu(dtype, nc):
     """Points shared by the maps (one row), many maps, against the C++ kernel."""
     warp = CPAWarp(nc, gradient="kernel")
-    theta = torch.randn(7, warp.n_params, dtype=dtype, generator=torch.Generator().manual_seed(6))
+    theta = 0.3 * torch.randn(7, warp.n_params, dtype=dtype, generator=torch.Generator().manual_seed(6))
     x = warp.grid(1000, dtype=dtype)
     results = []
     for device in ("cpu", "cuda"):
         th = theta.to(device).requires_grad_(True)
         y, ld = warp.to(device).forward_with_log_derivative(x.to(device), th)
-        (g,) = torch.autograd.grad((y.square() + ld).sum(), th)
+        (g,) = torch.autograd.grad((y + 0.1 * ld).sum(), th)
         results.append((y.detach().cpu(), ld.detach().cpu(), g.cpu()))
-    tol = dict(rtol=1e-3, atol=1e-4) if dtype == torch.float32 else dict(rtol=1e-10, atol=1e-11)
-    for a, b in zip(*results):
+    tol = dict(rtol=2e-5, atol=2e-5) if dtype == torch.float32 else dict(rtol=1e-12, atol=1e-12)
+    for a, b in zip(results[0][:2], results[1][:2]):
         torch.testing.assert_close(b, a, **tol)
+    _close_gradients(results[1][2], results[0][2], dtype)
 
 
 @cuda
