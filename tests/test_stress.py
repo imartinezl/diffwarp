@@ -15,6 +15,7 @@ from diffwarp import CPAWarp, SimplexWarp, TriangleWarp, _kernels
 from diffwarp import functional as F
 from diffwarp import simplex
 from diffwarp.triangle import _affine, triangle_flow, triangle_mesh
+from forking import child_threads
 
 _REPO_DIR = pathlib.Path(__file__).resolve().parent.parent
 _SRC_DIR = str(_REPO_DIR / "src")
@@ -99,6 +100,7 @@ def test_grandchild_double_fork_and_parent_reuse():
     if pid == 0:
         try:
             signal.alarm(10)
+            child_threads()
             c_res = _cpa_fwd(32768, 32, 8)
             for a, b in zip(c_res, ref):
                 if abs(a - b) > 1e-3 * max(1.0, abs(b)):
@@ -107,6 +109,7 @@ def test_grandchild_double_fork_and_parent_reuse():
             if gpid == 0:
                 try:
                     signal.alarm(10)
+                    child_threads()
                     gc_res = _cpa_fwd(32768, 32, 8)
                     for a, b in zip(gc_res, ref):
                         if abs(a - b) > 1e-3 * max(1.0, abs(b)):
@@ -204,6 +207,7 @@ def test_fork_while_background_thread_hammers_kernel():
             if pid == 0:
                 try:
                     signal.alarm(10)
+                    child_threads()
                     c_res = _cpa_fwd(16384, 32, 4)
                     for a, b in zip(c_res, ref):
                         if abs(a - b) > 1e-3 * max(1.0, abs(b)):

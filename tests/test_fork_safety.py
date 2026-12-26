@@ -12,6 +12,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from diffwarp import CPAWarp
+from forking import child_threads
 
 
 def _skip_if_no_kernel():
@@ -66,7 +67,7 @@ class _WarpDataset(Dataset):
 
 
 def _dl_worker_init(_worker_id):
-    torch.set_num_threads(2)
+    child_threads(2)
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork not available")
@@ -81,6 +82,7 @@ def test_os_fork_child_does_not_hang(child_points):
     if pid == 0:
         try:
             signal.alarm(10)
+            child_threads()
             y_sum = _kernel_fwd(child_points, 50)
             assert y_sum == y_sum
             os._exit(0)
@@ -115,7 +117,7 @@ def test_multiprocessing_contexts(start_method):
     _kernel_fwd(125000, 50)
 
     ctx = mp.get_context(start_method)
-    pool = ctx.Pool(processes=2)
+    pool = ctx.Pool(processes=2, initializer=child_threads if start_method == "fork" else None)
     worker_fn = _mp_worker_fwd if start_method == "fork" else _mp_worker_fwd_bwd
     try:
         async_res = pool.map_async(worker_fn, [(200, 50), (32768, 50)])
@@ -184,7 +186,12 @@ def test_concurrent_python_threads():
 def test_100_interpreter_start_exit_cycles():
     """100 consecutive Python start/use/exit cycles with zero destructor hang."""
     _skip_if_no_kernel()
-    src_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/src"
+    # The diffwarp under test, which is not always the one in src/ (CI tests the installed
+    # package): importing the other one would make torch compile its kernel again, in the
+    # same cache folder, inside the 15 seconds this test gives each interpreter.
+    import diffwarp
+
+    src_dir = os.path.dirname(os.path.dirname(os.path.abspath(diffwarp.__file__)))
     snippet = (
         f"import sys, torch; sys.path.insert(0, {src_dir!r}); "
         "from diffwarp import CPAWarp; "
