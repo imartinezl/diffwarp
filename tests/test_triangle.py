@@ -451,7 +451,16 @@ def compiled():
         pytest.skip("the C++ kernel cannot be compiled here: %s" % kernel_missing())
 
 
-def _assert_kernel_parity(n_cells, points, theta, t, dtype, atol_y, atol_ld, rtol_g, grad_vs_float64=False):
+def _assert_ld_vs_float64(ldk, lda, points, theta, t, n_cells, atol_ld):
+    # float32 log-determinants of both paths are compared with float64 autograd: the kernel's error may not
+    # exceed twice float32 autograd's worst error on the same points plus atol_ld.
+    _, ld6 = TriangleWarp(n_cells, gradient="autograd").forward_with_log_determinant(points.to(D), theta.to(D), t.to(D))
+    err_k, err_a = (ldk.detach().to(D) - ld6).abs(), (lda.detach().to(D) - ld6).abs()
+    bound = 2.0 * float(err_a.max()) + atol_ld
+    assert float(err_k.max()) <= bound, (float(err_k.max()), float(err_a.max()))
+
+
+def _assert_kernel_parity(n_cells, points, theta, t, dtype, atol_y, atol_ld, rtol_g, grad_vs_float64=False, ld_vs_float64=False):
     pa = points.to(dtype).clone().requires_grad_(True)
     tha = theta.to(dtype).clone().requires_grad_(True)
     ta = t.to(dtype).clone().requires_grad_(True)
@@ -461,7 +470,10 @@ def _assert_kernel_parity(n_cells, points, theta, t, dtype, atol_y, atol_ld, rto
     ya, lda = TriangleWarp(n_cells, gradient="autograd").forward_with_log_determinant(pa, tha, ta)
     yk, ldk = TriangleWarp(n_cells, gradient="kernel").forward_with_log_determinant(pk, thk, tk)
     torch.testing.assert_close(yk, ya, rtol=0, atol=atol_y)
-    torch.testing.assert_close(ldk, lda, rtol=1e-11 if dtype == D else 2e-5, atol=atol_ld)
+    if ld_vs_float64:
+        _assert_ld_vs_float64(ldk, lda, points, theta, t, n_cells, atol_ld)
+    else:
+        torch.testing.assert_close(ldk, lda, rtol=1e-11 if dtype == D else 2e-5, atol=atol_ld)
     gen = torch.Generator().manual_seed(99)
     wy = torch.randn(ya.shape, dtype=dtype, generator=gen)
     wld = torch.randn(lda.shape, dtype=dtype, generator=gen)
@@ -509,12 +521,16 @@ def test_kernel_matches_autograd_across_regimes(compiled, dtype, ay, ald, rg):
     if dtype == D:
         _assert_kernel_parity((4, 5), grid, theta[:1], torch.tensor([1.0], dtype=D), dtype, ay, ald, rg)
     else:
+        # On the lattice |log det| reaches 10.75 and both float32 paths are ~4e-5 off float64 (Mac: kernel
+        # 3.95e-5, autograd 4.0e-5, kernel vs autograd 2.4e-5); on x86 (T4 CPU) the kernel-autograd gap was
+        # 1.12e-4 at 1 of 154 points. Both errors are float32 accumulation, so the log-determinant is checked
+        # against float64: the kernel no worse than twice float32 autograd's worst error plus ald.
         interior = ((grid > 0) & (grid < 1)).all(-1)
-        _assert_kernel_parity((4, 5), grid[interior], theta[:1], torch.tensor([1.0], dtype=D), dtype, ay, ald, rg)
+        _assert_kernel_parity((4, 5), grid[interior], theta[:1], torch.tensor([1.0], dtype=D), dtype, ay, ald, rg, ld_vs_float64=True)
         yk, ldk = TriangleWarp((4, 5), gradient="kernel").forward_with_log_determinant(grid.float(), theta[:1].float())
         ya, lda = TriangleWarp((4, 5), gradient="autograd").forward_with_log_determinant(grid.float(), theta[:1].float())
         torch.testing.assert_close(yk, ya, rtol=0, atol=ay)
-        torch.testing.assert_close(ldk, lda, rtol=2e-5, atol=ald)
+        _assert_ld_vs_float64(ldk, lda, grid, theta[:1], torch.tensor(1.0, dtype=D), (4, 5), ald)
 
 
 def test_kernel_gradcheck(compiled):

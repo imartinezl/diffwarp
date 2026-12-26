@@ -30,6 +30,7 @@ Each page gives the command that made its numbers. The repository keeps the outp
 | The families, the parameters, `BoxWarp`, `TriangleWarp` | An Apple Silicon laptop, 6 CPU threads and its GPU, PyTorch 2.15; 8 and 9 December 2026 |
 | Memory and the measurement of FG-CPAB, on the CPU | The same laptop; the rows of `gradient="kernel"` on 13 December 2026 |
 | The same, on a GPU | A Tesla T4 in a Google Colab session, PyTorch 2.14.1, CUDA 13.0; 13 December 2026 |
+| The same in two and three dimensions, on a GPU | A Tesla T4 in a Google Colab session, PyTorch 2.14.1, CUDA 13.0, against FG-CPAB `542b20c`; 26 December 2026 |
 
 ## What these numbers are not
 

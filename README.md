@@ -629,27 +629,32 @@ CPU and GPU picture:
   (`benchmarks/t4_suite.py`, `benchmarks/gradient_accuracy_nd.py`, where diffwarp's float64
   gradients match central differences to 1e-10–1e-9 across 2D 2..30 and 3D 2..20) has not yet
   been run on a GPU.
-- **Tesla T4 with the compiled block exponential** (25 December 2026, run of the `perf` branch,
+- **Tesla T4 after the second performance pass** (26 December 2026, run of the `perf2` branch,
   merged; Colab T4, CUDA 13.0, torch 2.14.1; FG-CPAB at `542b20c` built with its own defaults;
   16 maps x 125,000 points, float32, 50 steps for `SimplexWarp`; median of three interleaved
-  rounds of 30 passes; `benchmarks/perf_report.md`, raw files in `benchmarks/results/perf_t4/`).
-  Milliseconds, and MiB for one forward and backward pass:
+  rounds of 30 passes; `benchmarks/perf_report.md`). Milliseconds, and peak MiB for one forward
+  and backward pass:
 
   | dims, cells per axis | forward diffwarp / FG-CPAB | backward diffwarp / FG-CPAB | memory diffwarp / FG-CPAB |
   |---|---|---|---|
-  | 1D 2 | 0.67 / 0.40 | 0.93 / 4.76 | 8.5 / 7.6 |
-  | 1D 10 | 0.82 / 0.42 | 1.68 / 4.41 | 8.4 / 7.6 |
-  | 1D 50 | 0.92 / 0.43 | 1.56 / 4.60 | 8.5 / 7.7 |
-  | 2D 2 | 4.51 / 2.25 | 8.39 / 11.76 | 15.3 / 16.0 |
-  | 2D 10 | 8.31 / 7.50 | 21.06 / 25.61 | 16.9 / 16.5 |
-  | 2D 30 | 10.23 / 9.44 | 28.73 / 33.40 | 30.1 / 20.2 |
-  | 3D 2 | 10.55 / 9.51 | 28.02 / 32.80 | 23.2 / 23.0 |
-  | 3D 10 | 23.92 / 23.13 | 69.90 / 75.45 | 64.1 / 34.0 |
-  | 3D 20 | 30.59 / 31.82 | 92.55 / 86.40 | 151.9 / 114.5 |
+  | 1D 2 | 0.72 / 0.40 | 1.02 / 4.68 | 9 / 8 |
+  | 1D 10 | 0.85 / 0.44 | 2.31 / 3.60 | 8 / 8 |
+  | 1D 50 | 1.02 / 0.43 | 1.61 / 3.90 | 8 / 8 |
+  | 2D 2 | 3.45 / 1.99 | 8.43 / 10.77 | 15 / 16 |
+  | 2D 10 | 7.92 / 7.38 | 20.49 / 24.75 | 17 / 16 |
+  | 2D 30 | 9.66 / 9.17 | 27.62 / 32.34 | 28 / 20 |
+  | 3D 2 | 9.83 / 9.36 | 27.28 / 31.46 | 23 / 23 |
+  | 3D 10 | 22.08 / 22.40 | 66.87 / 73.00 | 57 / 34 |
+  | 3D 20 | 24.41 / 30.79 | 79.13 / 81.50 | 86 / 115 |
 
-  diffwarp's backward pass (exact gradients) is faster than FG-CPAB's (approximate ones) at
-  every size but 3D/20 (7% slower); the forward pass is within 3-10% from 2D/10 up and equal at
-  3D/20, and still about twice as slow in 1D and at 2D/2.
+  diffwarp's backward pass (exact gradients) is faster than FG-CPAB's (approximate ones, 50
+  midpoint steps) at every size, by 3% at 3D/20 and up to 4.6 times at 1D/2. FG-CPAB is still
+  faster forward in 1D (about 0.4 ms against 0.7 to 1.0 ms) and at 2D/2 (2.0 against 3.5 ms);
+  from 2D/10 up the forward passes are within 3-7% of each other, and diffwarp's is faster at
+  3D/20 (24.4 against 30.8 ms). FG-CPAB uses less memory at 2D/30 (20 against 28 MiB) and 3D/10
+  (34 against 57 MiB); diffwarp uses less at 3D/20 (86 against 115 MiB). The earlier run of
+  25 December 2026 (`perf` branch, raw files in `benchmarks/results/perf_t4/`) is in
+  `benchmarks/perf_report.md`.
 
 ## Install
 

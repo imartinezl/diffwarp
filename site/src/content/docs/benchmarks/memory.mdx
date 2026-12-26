@@ -56,6 +56,27 @@ On the maps of this measurement, diffwarp agrees with difw to 3 × 10⁻⁷.
 
 On the maps of this measurement, diffwarp agrees with difw to 9 × 10⁻⁷.
 
+### In two and three dimensions, on an NVIDIA T4
+
+The same size of problem (16 maps of 125,000 points, float32, 50 steps) with `SimplexWarp` and `gradient="kernel"` on triangles and tetrahedra, against FG-CPAB at its commit `542b20c`, built with its own defaults. Colab Tesla T4, CUDA 13.0, PyTorch 2.14.1, 26 December 2026. Each figure is the median of three interleaved rounds, each the median of 30 passes. Milliseconds, and peak MiB for one forward and backward pass:
+
+| dims, cells per axis | forward diffwarp / FG-CPAB | backward diffwarp / FG-CPAB | memory diffwarp / FG-CPAB |
+|---|---|---|---|
+| 1D 2 | 0.72 / 0.40 | 1.02 / 4.68 | 9 / 8 |
+| 1D 10 | 0.85 / 0.44 | 2.31 / 3.60 | 8 / 8 |
+| 1D 50 | 1.02 / 0.43 | 1.61 / 3.90 | 8 / 8 |
+| 2D 2 | 3.45 / 1.99 | 8.43 / 10.77 | 15 / 16 |
+| 2D 10 | 7.92 / 7.38 | 20.49 / 24.75 | 17 / 16 |
+| 2D 30 | 9.66 / 9.17 | 27.62 / 32.34 | 28 / 20 |
+| 3D 2 | 9.83 / 9.36 | 27.28 / 31.46 | 23 / 23 |
+| 3D 10 | 22.08 / 22.40 | 66.87 / 73.00 | 57 / 34 |
+| 3D 20 | 24.41 / 30.79 | 79.13 / 81.50 | 86 / 115 |
+
+- **The backward pass of diffwarp is faster at every size**, by 3% at 3D/20 and up to 4.6 times at 1D/2. As in one dimension, the two do not do the same work: diffwarp computes exact gradients, FG-CPAB integrates again with 50 midpoint steps.
+- **FG-CPAB is still faster forward in 1D** (about 0.4 ms against 0.7 to 1.0 ms) **and in 2D with 2 cells** (2.0 against 3.5 ms). From 2D/10 up the two forward passes are within 3 to 7% of each other, and diffwarp's is faster at 3D/20 (24.4 against 30.8 ms).
+- **FG-CPAB uses less memory at 2D/30** (20 against 28 MiB) **and at 3D/10** (34 against 57 MiB). diffwarp uses less at 3D/20 (86 against 115 MiB).
+- Round times drift upward from one round to the next for both libraries as the GPU warms, which is why the rounds were interleaved; the spread between rounds is about ±5%.
+
 ## What it says and what it does not
 
 **What it says.** The cost of diffwarp does not grow with the number of cells, and that of difw and of libcpab does. Without compiling anything, diffwarp pays for it in memory. `gradient="kernel"` brings the memory to that of the result and is the fastest way that the library has. On an NVIDIA GPU, FG-CPAB is still faster forward, and the kernel is faster backward, where it does less work.
