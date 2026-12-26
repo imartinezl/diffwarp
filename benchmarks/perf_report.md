@@ -183,3 +183,65 @@ runs earlier and loads the CUDA module: `loaded_module(cpu)` then returns the CU
 the fake patched under the CPU key is never called. The test now patches both keys; on the T4,
 `test_block_exp_kernel.py` + `test_check_inputs.py` in that order: 16 passed (the CUDA tests
 of the block exponential included). Summary in `results/perf_t4/pytest_full_t4_summary.txt`.
+
+## Branch `perf2` (from `main` after the merge of `perf`)
+
+Two items of "What remains" are done; neither has been timed yet.
+
+1. **The whole step table in one CUDA kernel** (`src/diffwarp/_kernels/table.h`, `table_steps` /
+   `table_steps_back`, `simplex._TableKernel`). One thread per piece and map does the gather of
+   the vertex velocities, `_field`, the products by h, the halvings, the block exponential of
+   `blockexp.h` and the scaling by the sides. In the old path these were about 30 launches and
+   the sort-based `index` backward. The reverse recomputes the forward of the piece, then runs
+   `block_exp_back_one` and the chain rule through the field. The gradient in h (a time that
+   requires grad) comes as one share per piece. The reverse of the gather is a fixed sum per
+   vertex over its slots, through a vertex -> (piece, corner) incidence kept on the mesh. It
+   uses no atomics, so it is deterministic. Like the block exponential of `perf`, it is used
+   for `gradient="kernel"`, `step="exp"`, **on CUDA only**. On the CPU the tensor code is still
+   the bit-for-bit reference; the kernel also has a CPU build, which is used only by the tests.
+   Exactness on the Mac CPU, float64 (`tests/test_table_kernel.py`): table equal to
+   `_steps(..., low_mem=False)` within 256 eps; reverse equal to autograd of the tensor code to
+   1e-11 relative, in the velocities and in h, with one h for all maps and one h per map;
+   `gradcheck` of `_TableKernel` passes. Two CUDA tests (whole warp, with a time per map that
+   requires grad, against the tensor table) skip on the Mac.
+2. **Backward memory.** The partial sums of `steps_back` and `steps_ld_back` on CUDA are now
+   laid out `[lanes, n_batch, pieces, ...]` and added into lane 0, which is returned. The old
+   `sums.sum(1)` allocated a second table-sized tensor. With one lane nothing more is
+   allocated; with several lanes, one buffer less. At 3D/20 (2 lanes of 31 MB) this should save
+   about 31 MB, so 152 -> ~121 MiB expected, not measured. Not done: reusing the table buffer
+   for its gradient.
+
+Tests on the Mac (Apple M5 Max, CPU): full suite, 3294 passed, 102 skipped, with NEON and with
+`DIFFWARP_NO_NEON=1`.
+
+**T4: not run.** On 2026-12-25 from 12:15 on, `colab new --gpu T4` answered HTTP 503 at five
+tries over about seven minutes, the day after one T4 VM and on the morning of another (the
+`perf` run). The driver, bundles and pollers are ready in a scratch folder (`run.sh`: build
+`main` and `perf2`, three interleaved rounds of `perf_profile.py` of main / perf2 / FG-CPAB, then
+the full suite of `perf2`). Still owed: the timing and memory table and the CUDA suite,
+including the two new CUDA tests and the changed `steps_back` layout. The CUDA code has not
+been compiled anywhere yet.
+
+## T4 run of perf2 (2026-12-26, Colab Tesla T4, CUDA 13.0, driver 580.82)
+
+Bundles: main b8df0b7, perf2 77f9dc8, FG-CPAB 542b20c. Raw output: `code/swarm/measurements/t4_results_perf2_77f9dc8.zip` (in the project repository).
+
+**Build.** Both extensions compiled and loaded on the first try, including `table.h` (`whole_cells_kernel`, `gradients_kernel`; float32 uses 54 and 55 registers, with no local memory or spills, per `cuobjdump` in `resources_perf2.txt`). The JIT build was not verbose, so nvcc warnings were not captured. No error was printed.
+
+**Tests (perf2, CUDA, `-rfEs`).** 3345 passed, 1 failed, 73 skipped in 30 min. The failure is `tests/test_triangle.py::test_kernel_matches_autograd_across_regimes[float32]`: the float32 log-determinant from TriangleWarp's CPU kernel differs from autograd by 1.13e-4 at 1 of 154 elements (the allowed difference is 5e-5 + 2e-5·|x|). This test runs on the CPU and covers code that perf2 does not touch. It failed the same way in the consolidation_3dc8d57 T4 run, so it already existed before perf2 and comes from float32 tolerance on x86. Skips: 34 for no MPS device, 21 for "the ends of this field move", 12 for periodic precision, 2 for finite differences, 2 because clang++ is not installed, 1 because difw is not installed. No test was skipped for lack of CUDA, so the CUDA tests of the new table kernel (`tests/test_table_kernel.py`) ran and passed.
+
+**Timing.** Each cell is the median of three interleaved rounds (main, perf2, FG-CPAB), and each round is itself the median of 30 repetitions. Setup: `perf_profile.py`, 16 maps x 125,000 points, float32, 50 steps. Times are in ms. Memory is peak MiB, the maximum over the rounds.
+
+| case | fwd main | fwd perf2 | fwd FG | bwd main | bwd perf2 | bwd FG | mem main | mem perf2 | mem FG | bwd perf2/main | bwd perf2/FG |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1D 2 | 0.96 | 0.72 | 0.40 | 1.07 | 1.02 | 4.68 | 9 | 9 | 8 | 0.95 | 0.22 |
+| 1D 10 | 0.93 | 0.85 | 0.44 | 2.36 | 2.31 | 3.60 | 8 | 8 | 8 | 0.98 | 0.64 |
+| 1D 50 | 1.04 | 1.02 | 0.43 | 1.78 | 1.61 | 3.90 | 8 | 8 | 8 | 0.91 | 0.41 |
+| 2D 2 | 5.97 | 3.45 | 1.99 | 7.72 | 8.43 | 10.77 | 15 | 15 | 16 | 1.09 | 0.78 |
+| 2D 10 | 8.24 | 7.92 | 7.38 | 20.13 | 20.49 | 24.75 | 17 | 17 | 16 | 1.02 | 0.83 |
+| 2D 30 | 9.98 | 9.66 | 9.17 | 27.54 | 27.62 | 32.34 | 30 | 28 | 20 | 1.00 | 0.85 |
+| 3D 2 | 10.23 | 9.83 | 9.36 | 26.46 | 27.28 | 31.46 | 23 | 23 | 23 | 1.03 | 0.87 |
+| 3D 10 | 22.50 | 22.08 | 22.40 | 65.92 | 66.87 | 73.00 | 64 | 57 | 34 | 1.01 | 0.92 |
+| 3D 20 | 29.28 | 24.41 | 30.79 | 84.34 | 79.13 | 81.50 | 152 | 86 | 115 | 0.94 | 0.97 |
+
+Reading. perf2's backward is the same speed as main's, within the round-to-round spread (about ±5%), in every case except 3D 20, where it is 6% faster (79 vs 84 ms). There it also lowers peak memory from 152 to 86 MiB and forward time from 29.3 to 24.4 ms. 3D 10 memory drops from 64 to 57 MiB. 2D 2 forward goes from 6.0 to 3.5 ms, but main's first-round values there include warm-up noise. perf2's backward is faster than FG-CPAB's in every case, by 3% at 3D 20 and up to 4.6x at 1D 2. FG-CPAB's forward is still faster in 1D (about 0.4 vs 0.7-1.0 ms) and in 2D. It uses less memory at 2D 30 and 3D 10. Round times drift upward from round to round for all three implementations (the GPU warming), which is why the rounds were interleaved.

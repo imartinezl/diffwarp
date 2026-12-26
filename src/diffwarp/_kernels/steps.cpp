@@ -25,6 +25,7 @@
 #include "bindings.h"
 #include "blockexp.h"
 #include "steps.h"
+#include "table.h"
 #include "threads.h"
 
 namespace {
@@ -1063,6 +1064,120 @@ std::vector<at::Tensor> block_exp_back(at::Tensor hA, at::Tensor hv, at::Tensor 
     return {oA, ov};
 }
 
+// ---- the whole table of the steps from the velocities (table.h); used on CUDA, here for tests
+
+diffwarp::TableInputs table_inputs(at::Tensor vel, at::Tensor h, at::Tensor cells, at::Tensor slopes, at::Tensor at_corner, at::Tensor sides) {
+    const auto dtype = vel.scalar_type();
+    TORCH_CHECK(dtype == at::kFloat || dtype == at::kDouble, "diffwarp kernels: float32 or float64, got ", dtype);
+    TORCH_CHECK(vel.dim() == 3 && (vel.size(2) == 2 || vel.size(2) == 3), "diffwarp kernels: the velocities must be [n_batch, n_vertices, D]");
+    const int64_t D = vel.size(2), P = cells.size(0);
+    TORCH_CHECK(h.dim() == 1 && (h.size(0) == 1 || h.size(0) == vel.size(0)), "diffwarp kernels: h must be [1 or n_batch]");
+    TORCH_CHECK(cells.dim() == 2 && cells.size(1) == D + 1 && cells.scalar_type() == at::kLong, "diffwarp kernels: cells must be [pieces, D + 1], int64");
+    TORCH_CHECK(slopes.dim() == 3 && slopes.size(0) == P && slopes.size(1) == D + 1 && slopes.size(2) == D, "diffwarp kernels: slopes must be [pieces, D + 1, D]");
+    TORCH_CHECK(at_corner.dim() == 2 && at_corner.size(0) == P && at_corner.size(1) == D + 1, "diffwarp kernels: at_corner must be [pieces, D + 1]");
+    TORCH_CHECK(sides.dim() == 1 && sides.size(0) == D, "diffwarp kernels: sides must be [D]");
+    for (const at::Tensor* t : {&vel, &h, &cells, &slopes, &at_corner, &sides}) {
+        TORCH_CHECK(t->is_contiguous() && t->device() == vel.device(), "diffwarp kernels: the inputs of the table must be contiguous, on one device");
+    }
+    for (const at::Tensor* t : {&h, &slopes, &at_corner, &sides}) {
+        TORCH_CHECK(t->scalar_type() == dtype, "diffwarp kernels: the inputs of the table must be of one precision");
+    }
+    return diffwarp::TableInputs{vel, h, cells, slopes, at_corner, sides};
+}
+
+template <typename T, int D>
+void table_steps_cpu(const diffwarp::TableInputs& in, at::Tensor& table) {
+    const int64_t B = in.vel.size(0), P = in.cells.size(0), V = in.vel.size(1), hr = in.h.size(0);
+    const T *vel = in.vel.data_ptr<T>(), *h = in.h.data_ptr<T>(), *sl = in.slopes.data_ptr<T>(), *ac = in.at_corner.data_ptr<T>(), *sd = in.sides.data_ptr<T>();
+    const int64_t* cells = in.cells.data_ptr<int64_t>();
+    T* out = table.data_ptr<T>();
+    at::parallel_for(0, B * P, 1024, [&](int64_t lo, int64_t hi) {
+        for (int64_t j = lo; j < hi; ++j) {
+            const int64_t b = j / P, c = j - b * P;
+            diffwarp::table_one<T, D>(vel + b * V * D, cells, sl, ac, sd, c, h[hr == 1 ? 0 : b], out + j * D * (D + 1));
+        }
+    });
+}
+
+template <typename T, int D>
+void table_steps_back_cpu(const diffwarp::TableInputs& in, const at::Tensor& g, const at::Tensor& order, const at::Tensor& offsets,
+                          at::Tensor& g_vel, at::Tensor& gh) {
+    const int64_t B = in.vel.size(0), P = in.cells.size(0), V = in.vel.size(1), hr = in.h.size(0);
+    const T *vel = in.vel.data_ptr<T>(), *h = in.h.data_ptr<T>(), *sl = in.slopes.data_ptr<T>(), *ac = in.at_corner.data_ptr<T>(), *sd = in.sides.data_ptr<T>();
+    const int64_t* cells = in.cells.data_ptr<int64_t>();
+    const T* gt = g.data_ptr<T>();
+    at::Tensor g_at = at::empty({B, P, D + 1, D}, in.vel.options());
+    T* ga = g_at.data_ptr<T>();
+    T* ghp = gh.defined() ? gh.data_ptr<T>() : nullptr;
+    at::parallel_for(0, B * P, 1024, [&](int64_t lo, int64_t hi) {
+        for (int64_t j = lo; j < hi; ++j) {
+            const int64_t b = j / P, c = j - b * P;
+            diffwarp::table_back_one<T, D>(vel + b * V * D, cells, sl, ac, sd, c, h[hr == 1 ? 0 : b], gt + j * D * (D + 1),
+                                           ga + j * (D + 1) * D, ghp == nullptr ? (T*)nullptr : ghp + j);
+        }
+    });
+    const int64_t *ord = order.data_ptr<int64_t>(), *off = offsets.data_ptr<int64_t>();
+    T* gv = g_vel.data_ptr<T>();
+    at::parallel_for(0, B * V, 1024, [&](int64_t lo, int64_t hi) {
+        for (int64_t j = lo; j < hi; ++j) {
+            const int64_t b = j / V, v = j - b * V;
+            T acc[D];
+            for (int i = 0; i < D; ++i) acc[i] = T(0);
+            for (int64_t e = off[v]; e < off[v + 1]; ++e) {
+                const T* src = ga + (b * P * (D + 1) + ord[e]) * D;
+                for (int i = 0; i < D; ++i) acc[i] = acc[i] + src[i];
+            }
+            for (int i = 0; i < D; ++i) gv[j * D + i] = acc[i];
+        }
+    });
+}
+
+at::Tensor table_steps(at::Tensor vel, at::Tensor h, at::Tensor cells, at::Tensor slopes, at::Tensor at_corner, at::Tensor sides) {
+    const diffwarp::TableInputs in = table_inputs(vel, h, cells, slopes, at_corner, sides);
+    const int64_t D = vel.size(2);
+    at::Tensor table = at::empty({vel.size(0), cells.size(0), D, D + 1}, vel.options());
+    if (table.numel() == 0) return table;
+    const pybind11::gil_scoped_release other_python_threads_can_run;
+    if (vel.is_cuda()) {
+#ifdef DIFFWARP_WITH_CUDA
+        diffwarp::table_steps_cuda(in, table);
+        return table;
+#else
+        TORCH_CHECK(false, "diffwarp kernels: this module was compiled without CUDA");
+#endif
+    }
+    if (vel.scalar_type() == at::kFloat) D == 2 ? table_steps_cpu<float, 2>(in, table) : table_steps_cpu<float, 3>(in, table);
+    else D == 2 ? table_steps_cpu<double, 2>(in, table) : table_steps_cpu<double, 3>(in, table);
+    return table;
+}
+
+std::vector<at::Tensor> table_steps_back(at::Tensor vel, at::Tensor h, at::Tensor cells, at::Tensor slopes, at::Tensor at_corner, at::Tensor sides,
+                                         at::Tensor g_table, at::Tensor order, at::Tensor offsets, const bool need_h) {
+    const diffwarp::TableInputs in = table_inputs(vel, h, cells, slopes, at_corner, sides);
+    const int64_t D = vel.size(2), B = vel.size(0), P = cells.size(0), V = vel.size(1);
+    TORCH_CHECK(g_table.dim() == 4 && g_table.size(0) == B && g_table.size(1) == P && g_table.size(2) == D && g_table.size(3) == D + 1 &&
+                    g_table.is_contiguous() && g_table.scalar_type() == vel.scalar_type() && g_table.device() == vel.device(),
+                "diffwarp kernels: the gradient in the table must be [n_batch, pieces, D, D + 1], contiguous");
+    TORCH_CHECK(order.dim() == 1 && order.size(0) == P * (D + 1) && order.scalar_type() == at::kLong && order.is_contiguous() &&
+                    offsets.dim() == 1 && offsets.size(0) == V + 1 && offsets.scalar_type() == at::kLong && offsets.is_contiguous() &&
+                    order.device() == vel.device() && offsets.device() == vel.device(),
+                "diffwarp kernels: order must be [pieces (D + 1)] and offsets [n_vertices + 1], int64");
+    if (B * P == 0) return {at::zeros_like(vel), need_h ? at::zeros({B, P}, vel.options()) : at::Tensor()};
+    const pybind11::gil_scoped_release other_python_threads_can_run;
+    if (vel.is_cuda()) {
+#ifdef DIFFWARP_WITH_CUDA
+        return diffwarp::table_steps_back_cuda(in, g_table, order, offsets, need_h);
+#else
+        TORCH_CHECK(false, "diffwarp kernels: this module was compiled without CUDA");
+#endif
+    }
+    at::Tensor g_vel = at::empty_like(vel);
+    at::Tensor gh = need_h ? at::empty({B, P}, vel.options()) : at::Tensor();
+    if (vel.scalar_type() == at::kFloat) D == 2 ? table_steps_back_cpu<float, 2>(in, g_table, order, offsets, g_vel, gh) : table_steps_back_cpu<float, 3>(in, g_table, order, offsets, g_vel, gh);
+    else D == 2 ? table_steps_back_cpu<double, 2>(in, g_table, order, offsets, g_vel, gh) : table_steps_back_cpu<double, 3>(in, g_table, order, offsets, g_vel, gh);
+    return {g_vel, gh};
+}
+
 }  // namespace
 
 namespace diffwarp {
@@ -1070,6 +1185,8 @@ namespace diffwarp {
 void bind_steps(pybind11::module& m) {
     m.def("block_exp", &block_exp, "exp([[hA, hv], [0, 0]]) - I of every piece: eA, ev");
     m.def("block_exp_back", &block_exp_back, "The exact reverse of block_exp: d_hA, d_hv");
+    m.def("table_steps", &table_steps, "The table of the steps of every piece from the velocities at the vertices");
+    m.def("table_steps_back", &table_steps_back, "The exact reverse of table_steps: d_velocities, d_h per piece");
     m.def("steps", &steps, "Where the fixed steps take every point");
     m.def("steps_back", &steps_back, "The gradients of the fixed steps: d_table, dx");
     m.def("steps_ld", &steps_ld, "Fixed steps and log-determinant (with optional crossing term)");
