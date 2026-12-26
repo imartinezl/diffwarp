@@ -16,12 +16,13 @@ cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="no cuda device"
 DTYPES = [torch.float32, torch.float64]
 
 
-def _close_gradients(found, expected, dtype):
+def _close_gradients(found, expected, dtype, rel=None):
     """Gradients summed by atomics in another order: equal up to rounding of the sums, measured
     against the largest entry (some entries are sums with cancellation)."""
     assert torch.isfinite(expected).all()
     scale = expected.abs().max().item()
-    rel = 1e-4 if dtype == torch.float32 else 1e-11
+    if rel is None:
+        rel = 1e-4 if dtype == torch.float32 else 1e-11
     torch.testing.assert_close(found, expected, rtol=rel, atol=rel * scale)
 
 
@@ -94,7 +95,8 @@ def test_fused_matches_the_cpu(dtype, nc):
     tol = dict(rtol=1e-3, atol=1e-4) if dtype == torch.float32 else dict(rtol=1e-12, atol=1e-12)
     for a, b in zip(results[0][:2], results[1][:2]):
         torch.testing.assert_close(b, a, **tol)
-    _close_gradients(results[1][2], results[0][2], dtype)
+    # against another libm and another order of the sums: 2e-3, as test_cuda_matches_the_cpu
+    _close_gradients(results[1][2], results[0][2], dtype, rel=2e-3 if dtype == torch.float32 else 1e-10)
 
 
 @cuda
