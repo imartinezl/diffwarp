@@ -245,3 +245,55 @@ Bundles: main b8df0b7, perf2 77f9dc8, FG-CPAB 542b20c. Raw output: `code/swarm/m
 | 3D 20 | 29.28 | 24.41 | 30.79 | 84.34 | 79.13 | 81.50 | 152 | 86 | 115 | 0.94 | 0.97 |
 
 Reading. perf2's backward is the same speed as main's, within the round-to-round spread (about ±5%), in every case except 3D 20, where it is 6% faster (79 vs 84 ms). There it also lowers peak memory from 152 to 86 MiB and forward time from 29.3 to 24.4 ms. 3D 10 memory drops from 64 to 57 MiB. 2D 2 forward goes from 6.0 to 3.5 ms, but main's first-round values there include warm-up noise. perf2's backward is faster than FG-CPAB's in every case, by 3% at 3D 20 and up to 4.6x at 1D 2. FG-CPAB's forward is still faster in 1D (about 0.4 vs 0.7-1.0 ms) and in 2D. It uses less memory at 2D 30 and 3D 10. Round times drift upward from round to round for all three implementations (the GPU warming), which is why the rounds were interleaved.
+
+## Branch `perf3`: the 1D forward on CUDA (2026-12-26)
+
+Goal: close the 1D forward gap with FG-CPAB (T4: 0.7-1.0 ms vs ~0.4 ms). Changes:
+
+1. **Tables and flow in one kernel** (`fused_flow_kernel`, `kernels.cu`). With at most 256 cells
+   and at least 256 points per map, each block builds the tables of its one or two maps in shared
+   memory: `cell()` of every cell runs in parallel, one thread per cell, and one thread per map
+   then forms the running sums Q and W and the stop tables in the order of `fill_tables`. With
+   `--fmad=false` these are the same operations as before, so the tables and the outputs are
+   bit-identical. This removes the tables kernel and five allocations per call. Otherwise
+   (more cells, or fewer points) and in the backward pass, the separate tables kernel stays.
+2. **int32** stop tables on CUDA (the CPU tables were already int32), and **32-bit point
+   indices** (`j / n_points`) in the flow and gradients kernels whenever the total fits.
+3. **The time goes in by value**: `cpa_flow` takes the existing scalar-time fast path on CUDA
+   too (uniform cells, a Python number for t, not periodic). There is no `new_full` tensor for t,
+   and the vertices come from a per-device cache of the same `torch.linspace` (same numbers).
+   `flow_scalar` / `gradients_scalar` now dispatch to CUDA.
+4. **Finiteness check in one kernel**: `all_finite` on CUDA is a memset, one kernel and one
+   `.item()`, in place of isfinite / all / isfinite / all / & / item (five launches and one sync).
+   `CPAWarp._check_inputs` uses it when the CUDA module is loaded.
+
+Not done: moving the basis product into the C++ call (V must stay an autograd tensor; a kernel
+product would change the summation order of cuBLAS), and reciprocals in place of divisions.
+Reciprocals would break the bit-for-bit agreement with the CPU kernel and the tensor path,
+which share `point.h`'s arithmetic.
+
+**Exactness.** On the T4, the CUDA outputs of perf3 equal main's bit for bit in 80 cases: y and
+the log-derivative, float32 and float64, 2/10/50/256/300 cells, t = 1 and -0.6, scalar and
+tensor time, fused and non-fused paths. The gradient kernel only changed its index type and
+table width. The 1D CUDA tests on the T4 (`test_kernel_cuda_fused.py` (new, 31 tests),
+`test_kernel.py`, `test_check_inputs.py`): 114 passed, 1 skipped (MPS). The new tests check:
+fused vs separate tables bit for bit (blocks that straddle two maps, unequal cells,
+log-derivative), scalar vs tensor time (outputs equal, gradients within atomic-order rounding),
+fused vs the CPU kernel, and the CUDA finiteness check (NaN/±inf in x or theta still raise).
+Two float32 tolerances in the new CPU comparison had to match those of the existing CUDA
+tests (1e-3 for outputs, 2e-3 of the largest gradient). The CPU/CUDA gap comes from the two
+libm's, not from perf3: main's CUDA numbers are reproduced exactly. Mac (M5 Max, CPU): full
+suite 3295 passed, 133 skipped, with NEON and with `DIFFWARP_NO_NEON=1`.
+
+**Timing: not measured.** The T4 VM (allocated 12:40, the first try) compiled perf3 on the first
+attempt and ran the tests above. It was reclaimed by Colab between about 13:00 and 13:30, during
+the three timing rounds, before anything was downloaded. From 13:32 to 14:57, `colab new --gpu T4`
+answered HTTP 503 at all eight tries (about 8 minutes apart), and the brief's one-hour limit was
+reached. Still owed: three interleaved rounds of `perf_profile.py` (main / perf3 / FG-CPAB,
+all 9 sizes), ncu of `fused_flow_kernel` against `flow_kernel` + `tables_kernel` and
+`forward_1D_closed_form`, and the full CUDA suite. The driver (`run_all.sh`: build, CUDA tests,
+the bitwise comparison with main, timing, ncu, full suite) is in `/tmp/perf3_t4/`.
+Expected effect, not measured: one launch and ~0.03-0.05 ms GPU from the fusion; two fewer
+launches (t, linspace) and four fewer from the check, which is most of the ~0.3 ms host share.
+The per-point arithmetic is unchanged (root cause 3), so the kernel itself should stay at
+~0.2 ms against FG-CPAB's 0.17.
