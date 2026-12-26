@@ -355,9 +355,17 @@ std::vector<at::Tensor> flow(
 std::vector<at::Tensor> flow_scalar(
     at::Tensor x, at::Tensor V, at::Tensor verts, const double t_scalar, const bool uniform, const double xmin, const double width,
     const bool contained, const bool log_derivative) {
-    const Inputs in = inputs(x, V, verts, at::Tensor(), true, uniform, xmin, width, contained);
+    Inputs in = inputs(x, V, verts, at::Tensor(), true, uniform, xmin, width, contained);
     const pybind11::gil_scoped_release other_python_threads_can_run;
-    TORCH_CHECK(!V.is_cuda(), "diffwarp kernels: flow_scalar is CPU-only");
+    if (V.is_cuda()) {
+#ifdef DIFFWARP_WITH_CUDA
+        in.t_is_scalar = true;
+        in.t_scalar = t_scalar;
+        return diffwarp::flow_cuda(in, log_derivative);
+#else
+        TORCH_CHECK(false, "diffwarp kernels: this module was compiled without CUDA");
+#endif
+    }
     return V.scalar_type() == at::kFloat ? flow_cpu<float>(in, true, t_scalar, log_derivative)
                                          : flow_cpu<double>(in, true, t_scalar, log_derivative);
 }
@@ -389,7 +397,7 @@ std::vector<at::Tensor> gradients(
 std::vector<at::Tensor> gradients_scalar(
     at::Tensor x, at::Tensor V, at::Tensor verts, const double t_scalar, const bool uniform, const double xmin, const double width,
     const bool contained, at::Tensor gy, const bool has_gy, at::Tensor gl, const bool has_gl, const bool need_x) {
-    const Inputs in = inputs(x, V, verts, at::Tensor(), true, uniform, xmin, width, contained);
+    Inputs in = inputs(x, V, verts, at::Tensor(), true, uniform, xmin, width, contained);
     const int64_t n_batch = V.size(0), n_points = x.size(1);
     for (const auto& g : {std::make_pair(&gy, has_gy), std::make_pair(&gl, has_gl)}) {
         if (!g.second) continue;
@@ -399,7 +407,15 @@ std::vector<at::Tensor> gradients_scalar(
             "diffwarp kernels: the gradients of the outputs must be [n_batch, n_points], contiguous");
     }
     const pybind11::gil_scoped_release other_python_threads_can_run;
-    TORCH_CHECK(!V.is_cuda(), "diffwarp kernels: gradients_scalar is CPU-only");
+    if (V.is_cuda()) {
+#ifdef DIFFWARP_WITH_CUDA
+        in.t_is_scalar = true;
+        in.t_scalar = t_scalar;
+        return diffwarp::gradients_cuda(in, gy, has_gy, gl, has_gl, need_x);
+#else
+        TORCH_CHECK(false, "diffwarp kernels: this module was compiled without CUDA");
+#endif
+    }
     if (V.scalar_type() == at::kFloat) return gradients_cpu<float>(in, true, t_scalar, gy, has_gy, gl, has_gl, need_x, false);
     return gradients_cpu<double>(in, true, t_scalar, gy, has_gy, gl, has_gl, need_x, false);
 }
@@ -431,6 +447,17 @@ bool check_tensor_finite(const at::Tensor& a) {
 }
 
 bool all_finite(at::Tensor a, at::Tensor b) {
+    if (a.is_cuda()) {
+#ifdef DIFFWARP_WITH_CUDA
+        TORCH_CHECK(b.device() == a.device() && a.scalar_type() == b.scalar_type() && a.is_contiguous() && b.is_contiguous() &&
+                        (a.scalar_type() == at::kFloat || a.scalar_type() == at::kDouble),
+                    "all_finite expects contiguous tensors of one precision on one device");
+        const pybind11::gil_scoped_release nogil;
+        return diffwarp::all_finite_cuda(a, b);
+#else
+        TORCH_CHECK(false, "diffwarp kernels: this module was compiled without CUDA");
+#endif
+    }
     TORCH_CHECK(a.device().is_cpu() && b.device().is_cpu() && a.is_contiguous() && b.is_contiguous(),
                 "all_finite expects contiguous CPU tensors");
     const pybind11::gil_scoped_release nogil;
@@ -441,10 +468,10 @@ bool all_finite(at::Tensor a, at::Tensor b) {
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("flow", &flow, "The flow of every point: y, and the log-derivative if asked");
-    m.def("flow_scalar", &flow_scalar, "CPU flow with scalar time and optional synthesized uniform vertices");
+    m.def("flow_scalar", &flow_scalar, "Flow with one time for all the maps, passed by value (CPU and CUDA)");
     m.def("gradients", &gradients, "The gradients of the flow: dV, dt, dx");
-    m.def("gradients_scalar", &gradients_scalar, "CPU gradients with scalar time and optional synthesized uniform vertices");
-    m.def("all_finite", &all_finite, "Zero-allocation finiteness check for two contiguous CPU tensors");
+    m.def("gradients_scalar", &gradients_scalar, "Gradients with one time for all the maps, passed by value (CPU and CUDA)");
+    m.def("all_finite", &all_finite, "Finiteness of two contiguous tensors: CPU, or CUDA with one kernel and one synchronisation");
     diffwarp::bind_steps(m);
 #if defined(__aarch64__) && !defined(DIFFWARP_NO_NEON)
     m.attr("use_neon") = true;

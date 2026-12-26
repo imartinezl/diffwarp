@@ -292,14 +292,15 @@ class CPAWarp(Warp):
             raise ValueError("x must be [n_points] or %s + [n_points], got %s" % (list(lead), tuple(x.shape)))
         if (
             self.gradient == "kernel"
-            and x.device.type == "cpu"
+            and x.device.type in ("cpu", "cuda")
             and x.is_contiguous()
             and params.is_contiguous()
             and not torch._C._functorch.is_functorch_wrapped_tensor(x)
             and not torch._C._functorch.is_functorch_wrapped_tensor(params)
         ):
             mod = _kernels.loaded_module(x.device)
-            if mod is not None:
+            # on CUDA: one kernel and one synchronisation in place of five launches and one
+            if mod is not None and (x.device.type == "cpu" or getattr(mod, "with_cuda", False)):
                 if not mod.all_finite(x, params):
                     raise ValueError("x and %s must be finite" % name)
                 return

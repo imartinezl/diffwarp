@@ -17,18 +17,20 @@ struct Inputs {
     bool uniform;           // cells of equal width
     double xmin, width;     // of the cells of equal width
     bool contained;
+    bool t_is_scalar = false;  // the CUDA kernels then take t_scalar by value and t is not read
+    double t_scalar = 0.0;
 };
 
 // The tables of every map, which the kernels fill before they follow any point
 struct Built {
     at::Tensor slope;                  // [n_batch, nc]
     at::Tensor Q, W;                   // [n_batch, nc + 1]
-    at::Tensor stop_left, stop_right;  // [n_batch, nc + 1], int64
+    at::Tensor stop_left, stop_right;  // [n_batch, nc + 1], int32
 };
 
 inline Built empty_tables(const Inputs& in) {
     const int64_t n_batch = in.V.size(0), n1 = in.V.size(1);
-    const auto integers = in.V.options().dtype(at::kLong);
+    const auto integers = in.V.options().dtype(at::kInt);
     return Built{
         at::empty({n_batch, n1 - 1}, in.V.options()), at::empty({n_batch, n1}, in.V.options()), at::empty({n_batch, n1}, in.V.options()),
         at::empty({n_batch, n1}, integers), at::empty({n_batch, n1}, integers)};
@@ -38,26 +40,29 @@ template <typename T>
 Tables<T> tables_of(const Inputs& in, const Built& built) {
     Tables<T> s;
     s.V = in.V.data_ptr<T>();
-    s.slope = built.slope.data_ptr<T>();
-    s.Q = built.Q.data_ptr<T>();
-    s.W = built.W.data_ptr<T>();
+    s.slope = built.slope.defined() ? built.slope.data_ptr<T>() : nullptr;
+    s.Q = built.Q.defined() ? built.Q.data_ptr<T>() : nullptr;
+    s.W = built.W.defined() ? built.W.data_ptr<T>() : nullptr;
     s.verts = in.verts.data_ptr<T>();
-    s.t = in.t.data_ptr<T>();
-    s.stop_left = built.stop_left.data_ptr<int64_t>();
-    s.stop_right = built.stop_right.data_ptr<int64_t>();
+    s.t = in.t_is_scalar ? nullptr : in.t.data_ptr<T>();
+    s.stop_left = built.stop_left.defined() ? built.stop_left.data_ptr<int32_t>() : nullptr;
+    s.stop_right = built.stop_right.defined() ? built.stop_right.data_ptr<int32_t>() : nullptr;
     s.nc = (int)in.V.size(1) - 1;
     s.verts_rows = in.verts.size(0);
-    s.t_rows = in.t.size(0);
+    s.t_rows = in.t_is_scalar ? 1 : in.t.size(0);
     s.uniform = in.uniform;
     s.xmin = (T)in.xmin;
     s.width = (T)in.width;
     s.contained = in.contained;
+    s.t_is_scalar = in.t_is_scalar;
+    s.t_scalar = (T)in.t_scalar;
     return s;
 }
 
 // Defined in kernels.cu
 std::vector<at::Tensor> flow_cuda(const Inputs& in, bool log_derivative);
 std::vector<at::Tensor> gradients_cuda(const Inputs& in, const at::Tensor& gy, bool has_gy, const at::Tensor& gl, bool has_gl, bool need_x);
+bool all_finite_cuda(const at::Tensor& a, const at::Tensor& b);
 
 // The fixed steps of `simplex_flow`: the points [1 or n_batch, n_points, D], the table of the
 // steps of every map [n_batch, pieces, D, D + 1], the boxes along each axis and the steps
