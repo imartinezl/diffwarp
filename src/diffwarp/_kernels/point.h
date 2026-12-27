@@ -137,8 +137,8 @@ struct Field {
     const T* slope;             // [nc]
     const T* Q;                 // [nc + 1] the clock at every vertex
     const T* W;                 // [nc + 1] the running sum of slope times crossing time
-    const int64_t* stop_left;   // [nc + 1]
-    const int64_t* stop_right;  // [nc + 1]
+    const int32_t* stop_left;   // [nc + 1]
+    const int32_t* stop_right;  // [nc + 1]
     const T* verts;             // [nc + 1]
     int nc;
     bool uniform;               // cells of equal width: xmin and width are used to find the cell
@@ -152,19 +152,21 @@ struct Field {
 template <typename T>
 struct Tables {
     const T *V, *slope, *Q, *W, *verts, *t;
-    const int64_t *stop_left, *stop_right;
+    const int32_t *stop_left, *stop_right;
     int nc;
     int64_t verts_rows, t_rows;
     bool uniform;
     T xmin, width;
     bool contained;
+    bool t_is_scalar;  // one time for all the maps, passed by value: t is not read
+    T t_scalar;
 };
 
 template <typename T>
 DW_FN const T* verts_of(const Tables<T>& s, const int64_t b) { return s.verts + (s.verts_rows == 1 ? 0 : b * (s.nc + 1)); }
 
 template <typename T>
-DW_FN T time_of(const Tables<T>& s, const int64_t b) { return s.t[s.t_rows == 1 ? 0 : b]; }
+DW_FN T time_of(const Tables<T>& s, const int64_t b) { return s.t_is_scalar ? s.t_scalar : s.t[s.t_rows == 1 ? 0 : b]; }
 
 template <typename T>
 DW_FN Field<T> field_of(const Tables<T>& s, const int64_t b) {
@@ -220,11 +222,11 @@ DW_FN Cell<T> cell(const T* V, const T h, const T t, const int c, const int nc) 
 template <typename T>
 DW_FN void fill_tables(
     const T* V, const T* verts, const bool uniform, const T width, const T t, const int nc,
-    T* slope, T* Q, T* W, int64_t* stop_left, int64_t* stop_right) {
+    T* slope, T* Q, T* W, int32_t* stop_left, int32_t* stop_right) {
     Q[0] = T(0);
     W[0] = T(0);
     stop_left[0] = -1;
-    int64_t first = 0;  // the first vertex from which this one is reached through cells that are crossed
+    int32_t first = 0;  // the first vertex from which this one is reached through cells that are crossed
     for (int c = 0; c < nc; ++c) {
         const Cell<T> k = cell(V, uniform ? width : verts[c + 1] - verts[c], t, c, nc);
         slope[c] = k.slope;

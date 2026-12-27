@@ -82,15 +82,22 @@ _EMPTY_CPU = {torch.float32: torch.empty(0, dtype=torch.float32), torch.float64:
 _VERTS_CPU_CACHE = {}
 
 
-def _cached_vertices_cpu(xmin, xmax, nc, dtype):
-    key = (xmin, xmax, nc, dtype)
+def _cached_vertices_cpu(xmin, xmax, nc, dtype, device=None):
+    """`_vertices` as [1, nc + 1], made once per domain, precision and device: the same
+    `torch.linspace` on the device itself, so the same numbers as the path without the cache."""
+    key = (xmin, xmax, nc, dtype, device)
     v = _VERTS_CPU_CACHE.get(key)
     if v is None:
         if len(_VERTS_CPU_CACHE) >= 64:
             _VERTS_CPU_CACHE.clear()
-        v = torch.linspace(xmin, xmax, nc + 1, dtype=dtype).reshape(1, nc + 1).contiguous()
+        with torch.inference_mode(False), torch.no_grad():
+            v = torch.linspace(xmin, xmax, nc + 1, dtype=dtype, device=device).reshape(1, nc + 1).contiguous()
         _VERTS_CPU_CACHE[key] = v
     return v
+
+
+def _empty_like_device(V):
+    return _EMPTY_CPU[V.dtype] if V.device.type == "cpu" else V.new_empty(0)
 
 
 def _series(dtype, which):
@@ -255,14 +262,15 @@ def cpa_flow(
     Returns y [n_batch, n_points], or (y, log_derivative). Differentiable in x, V, t and vertices.
     """
     x = _per_batch(x, V.shape[0])
-    # Fast path for CPU compiled kernel with uniform interval and Python scalar time:
-    # avoids torch.linspace(vertices) and V.new_full((1, 1), abs(t)) tensor allocations.
+    # Fast path of the compiled kernel (CPU or CUDA) with cells of equal width and a Python
+    # number for the time: no torch.linspace of the vertices (cached) and no tensor for t, which
+    # the kernels take by value; on CUDA that is two launches less, and fewer allocations.
     if (
         gradient == "kernel"
         and not periodic
         and method == "clock"
         and vertices is None
-        and V.device.type == "cpu"
+        and (V.device.type == "cpu" or (V.device.type == "cuda" and V.dtype in (torch.float32, torch.float64)))
         and isinstance(t, (int, float))
     ):
         V_in = -V if t < 0 else V
@@ -660,7 +668,7 @@ def _kernel_inputs(x, V, t, cells, contained):
 
 
 class _KernelFlowScalar(torch.autograd.Function):
-    """CPU fast path for `_KernelFlow` with uniform cells and Python scalar time `t >= 0`."""
+    """Fast path of `_KernelFlow` (CPU and CUDA) with uniform cells and a Python number t >= 0."""
 
     @staticmethod
     def forward(x, V, t_scalar, xmin, xmax, width, log_derivative, contained):
@@ -671,7 +679,7 @@ class _KernelFlowScalar(torch.autograd.Function):
         if not x_in.is_contiguous():
             x_in = x_in.contiguous()
         V_in = V if V.is_contiguous() else V.contiguous()
-        verts = _cached_vertices_cpu(xmin, xmax, V.shape[1] - 1, V.dtype)
+        verts = _cached_vertices_cpu(xmin, xmax, V.shape[1] - 1, V.dtype, None if V.device.type == "cpu" else V.device)
         out = _kernels.module(V.device).flow_scalar(
             x_in, V_in, verts, t_scalar, True, xmin, width, contained, log_derivative
         )
@@ -701,8 +709,8 @@ class _KernelFlowScalar(torch.autograd.Function):
         if not x_in.is_contiguous():
             x_in = x_in.contiguous()
         V_in = V if V.is_contiguous() else V.contiguous()
-        verts = _cached_vertices_cpu(xmin, xmax, V.shape[1] - 1, V.dtype)
-        none = _EMPTY_CPU[V.dtype]
+        verts = _cached_vertices_cpu(xmin, xmax, V.shape[1] - 1, V.dtype, None if V.device.type == "cpu" else V.device)
+        none = _empty_like_device(V)
         gy_in = none if gy is None else (gy if gy.is_contiguous() else gy.contiguous())
         gl_in = none if gl is None else (gl if gl.is_contiguous() else gl.contiguous())
         dV, _, dx = _kernels.module(V.device).gradients_scalar(
