@@ -39,10 +39,11 @@ integral along the trajectory of the divergence of the field, which is constant 
 the trace of its A. It comes in two versions. Without the crossing term it is the length of a
 step times the sum, over the steps, of the divergence of the piece where each one starts. With
 `step="exp"` that is exactly the log-determinant of the map that is computed (each step is the
-exponential of the step times the A of a piece), and its value converges to that of the flow as the step; its gradient with respect to the
-velocities does not. The time a point spends in each piece is then a whole number of steps, so
-the sum has no term for how that time changes with the field, and its gradient stayed 45 to 90 %
-off whatever the number of steps in the trials. With the crossing term (the default) each step
+exponential of the step times the A of a piece), and its value converges to that of the flow
+as the step; its gradient with respect to the velocities does not. The time a point spends in
+each piece is then a whole number of steps, so the sum has no term for how that time changes
+with the field, and its gradient stayed 45 to 90 % off whatever the number of steps in the
+trials. With the crossing term (the default) each step
 is taken as the straight segment between its ends, run at uniform speed, and the divergence is
 integrated along it piece by piece, with the fractions at which the segment crosses the faces
 given by barycentric coordinates, which are differentiable. Its value is off from that of the
