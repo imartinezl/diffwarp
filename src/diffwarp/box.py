@@ -22,6 +22,11 @@ operations (where the points are, their own cell, one more cell, the last stretc
 
 The map is continuous with a continuous inverse, and smooth inside the pieces cut by the grid
 lines and their images; across those its first derivatives jump (the determinant does not).
+
+With field="quadratic" every component is instead a quadratic B-spline on the grid, so the field
+is C1, and so is the map. Each sub-step is then the closed-form flow of a C1 piecewise-quadratic
+field of one variable (see the section on that field below). It has the same exact inverse and
+log-determinant, and runs as plain tensor operations only.
 """
 import math
 import types
@@ -225,21 +230,36 @@ def _as_time(t, like, n_batch):
     return t.reshape(-1, 1) if t.numel() in (1, n_batch) else t
 
 
-def axis_flow(points, U, axis, t=1.0, compiled=False):
+def axis_flow(points, U, axis, t=1.0, compiled=False, field="affine"):
     """Exact flow, for a time t, of the field whose only component is U along `axis`.
 
     points: [n_batch, n_points, d], in the unit box.
     U: [n_batch, n_0 + 1, ..., n_{d-1} + 1], the component at the vertices of the grid, indexed
         in the order of the coordinates. It must vanish on the two faces across `axis`.
+        With field="quadratic": [n_batch, n_0 + 2, ..., n_{d-1} + 2], the coefficients of a
+        tensor-product quadratic B-spline on the grid, whose first and last along `axis` must be
+        zero (see `BoxWarp`).
     t: a number, or one time per batch element; negative times give the inverse.
     Returns (the coordinate `axis` of the image [n_batch, n_points], the logarithm of its
     derivative with respect to that coordinate [n_batch, n_points]); the other coordinates do
     not change. Differentiable in points, U and t. `compiled`: see `box_flow`.
     """
+    quadratic = _field_kind(field, compiled)
     t = _as_time(t, points, points.shape[0])
     fastest, longest = torch.stack([U.detach().abs().amax(), t.detach().abs().amax()]).tolist()
-    rounds = _cells_ahead(fastest, longest, U.shape[axis + 1] - 1)
+    rounds = _cells_ahead(fastest, longest, U.shape[axis + 1] - 1 - quadratic)
+    if quadratic:
+        return _quadratic_axis_flow(list(points.unbind(-1)), U, axis, t, rounds)
     return _axis_flow(list(points.unbind(-1)), U, axis, t, rounds, compiled)
+
+
+def _field_kind(field, compiled):
+    """True for the quadratic field, False for the affine one; refuses anything else."""
+    if field not in ("affine", "quadratic"):
+        raise ValueError("field must be 'affine' or 'quadratic', got %r" % (field,))
+    if field == "quadratic" and compiled:
+        raise NotImplementedError("compiled=True is not available with field='quadratic': its sub-step runs as plain tensor operations")
+    return field == "quadratic"
 
 
 def split_schedule(n_dims, n_steps):
@@ -256,7 +276,7 @@ def split_schedule(n_dims, n_steps):
     return merged
 
 
-def box_flow(points, fields, t=1.0, n_steps=1, compiled=False):
+def box_flow(points, fields, t=1.0, n_steps=1, compiled=False, field="affine"):
     """The points after `n_steps` symmetric steps, one coordinate at a time, along the field.
 
     points: [n_batch, n_points, d], in the unit box.
@@ -266,24 +286,43 @@ def box_flow(points, fields, t=1.0, n_steps=1, compiled=False):
         box_flow(., t=s) for the same n_steps.
     compiled: run every stage of a sub-step through `torch.compile`, which fuses its operations:
         several times faster after a first call that takes seconds (see `BoxWarp`).
+    field: "affine", or "quadratic" for fields given as the B-spline coefficients of
+        `axis_flow`, each [n_batch, n_0 + 2, ..., n_{d-1} + 2] (not with `compiled`).
     Returns (image [n_batch, n_points, d], log of the determinant of its Jacobian [n_batch,
     n_points]).
     """
+    quadratic = _field_kind(field, compiled)
     coords = list(points.unbind(-1))
     t = _as_time(t, points, points.shape[0])
     log_det = torch.zeros_like(coords[0])
+    # no point is faster than the largest vertex value, or B-spline coefficient
     *fastest, longest = torch.stack([U.detach().abs().amax() for U in fields] + [t.detach().abs().amax()]).tolist()
     for axis, fraction in split_schedule(len(fields), n_steps):
-        rounds = _cells_ahead(fastest[axis], longest * fraction, fields[axis].shape[axis + 1] - 1)
-        coords[axis], log_d = _axis_flow(coords, fields[axis], axis, t * fraction, rounds, compiled)
+        rounds = _cells_ahead(fastest[axis], longest * fraction, fields[axis].shape[axis + 1] - 1 - quadratic)
+        if quadratic:
+            coords[axis], log_d = _quadratic_axis_flow(coords, fields[axis], axis, t * fraction, rounds)
+        else:
+            coords[axis], log_d = _axis_flow(coords, fields[axis], axis, t * fraction, rounds, compiled)
         log_det = log_det + log_d
     return torch.stack(coords, -1), log_det
 
 
-def box_velocity(points, fields):
-    """The whole field at the points [n_batch, n_points, d]: [n_batch, n_points, d]."""
+def box_velocity(points, fields, field="affine"):
+    """The whole field at the points [n_batch, n_points, d]: [n_batch, n_points, d]. `field` as
+    in `box_flow`."""
     coords = list(points.unbind(-1))
     out = []
+    if _field_kind(field, False):
+        for axis, C in enumerate(fields):
+            n = C.shape[axis + 1] - 2
+            x = coords[axis]
+            others = [coordinate for j, coordinate in enumerate(coords) if j != axis]
+            index, weight = _spline_lines(x, others, [m - 2 for j, m in enumerate(C.shape[1:]) if j != axis], n)
+            flat = C.movedim(axis + 1, -1).reshape(-1)
+            c = (x.detach() * n).floor().clamp(0, n - 1).long()
+            e = [(_read(flat, index + c + m) * weight).sum(0) for m in range(3)]
+            out.append(_local(x * n - c.to(x.dtype), *_knots(c, *e, n), n)[0])
+        return torch.stack(out, -1)
     for axis, U in enumerate(fields):
         n = U.shape[axis + 1] - 1
         x = coords[axis].clamp(0, 1)
@@ -293,6 +332,251 @@ def box_velocity(points, fields):
         w = x * n - c
         out.append((1 - w) * v_lo + w * v_hi)
     return torch.stack(out, -1)
+
+
+# ---------------------------------------------------------------- the C1 field: quadratic B-splines
+#
+# With field="quadratic" the component k is a tensor-product quadratic B-spline on the same grid
+# (clamped knots, coefficients [n_0 + 2, ..., n_{d-1} + 2]), whose first and last coefficients
+# along the axis k are zero, so that it vanishes on the two faces across that axis. On a line
+# parallel to the axis k it is a C1 piecewise-quadratic function of one variable, and the flow of
+# such a function has a closed form in each cell: a Moebius map of the time, written below in one
+# expression across the signs of the local discriminant D = q'^2 - 4 A q, with a closed-form time
+# to reach the end of the cell. In cell c with local coordinate u in [0, 1] the field is
+#     q = (1 - u) L + u R + u (u - 1) G,      G = A h^2,
+# with L and R its values at the two knots, shared exactly with the neighbouring cells.
+
+_Z_SMALL = 1e-3  # below it, series in z = D tau^2 / 4
+_W_SMALL = 1e-4  # below it, series in w = D u^2 for the time to the end of a cell
+_LOG_FORM = {torch.float32: 40.0, torch.float64: 300.0}  # exp(-2 r) underflows beyond these r
+
+
+def _spline_weights(x, n):
+    """(cell c, its three basis values [3, ...]) of the clamped quadratic B-spline on n cells at x:
+    the coefficients c, c + 1 and c + 2 weigh the field there. Nonnegative, summing to one."""
+    c = (x.detach() * n).floor().clamp(0, n - 1).long()
+    u = x * n - c.to(x.dtype)
+    first, last = c == 0, c == n - 1
+    b0 = (1 - u) ** 2 * torch.where(first, 1.0, 0.5).to(x.dtype)
+    b2 = u * u * torch.where(last, 1.0, 0.5).to(x.dtype)
+    return c, torch.stack([b0, 1 - b0 - b2, b2])
+
+
+def _knots(c, e0, e1, e2, n):
+    """(L, R, G) of cell c from its three coefficients: the values at its knots and G = A h^2.
+    The value at a knot is computed alike from either side, so neighbours share it exactly."""
+    first, last = c == 0, c == n - 1
+    L = torch.where(first, e0, (e0 + e1) / 2)
+    R = torch.where(last, e2, (e1 + e2) / 2)
+    slope_l = torch.where(first, 2 * (e1 - e0), e1 - e0)  # the derivative at the knots, times h
+    slope_r = torch.where(last, 2 * (e2 - e1), e2 - e1)
+    return L, R, (slope_r - slope_l) / 2
+
+
+def _local(w, L, R, G, n):
+    """q and dq/dx at the local coordinate w of cells (L, R, G), from the nearer knot, so that a
+    point on a knot has exactly the value of that knot."""
+    from_left = w <= 0.5
+    q = torch.where(from_left, L + w * ((R - L) + G * (w - 1)), R + (w - 1) * ((R - L) + G * w))
+    return q, n * ((R - L) + G * (2 * w - 1))
+
+
+def _segment(p, pp, A, tau):
+    """Displacement and log-derivative of the flow, for a time tau >= 0, of the quadratic with
+    value p, slope pp and curvature A at the start: y = 2 p S / (C - pp S), log dy/dx =
+    -2 log(C - pp S), with C = cosh r, S = tau sinh(r) / (2 r), r^2 = D tau^2 / 4 (cos and sin
+    for D < 0). One expression for every sign of D, every p (zero included) and A = 0; no branch
+    sees the inputs of another, and none puts inf or NaN into the gradient."""
+    dtype = p.dtype
+    zero, one = torch.zeros_like(p), torch.ones_like(p)
+    D = pp * pp - 4 * A * p
+    z = D * tau * tau / 4
+    neg, big = z < -_Z_SMALL, z > _Z_SMALL
+    small = ~neg & ~big
+    # tanh(r) / r and log cosh(r): series near 0, closed form for z > small
+    zs = torch.where(small, z, zero)
+    tanhc = 1 - zs / 3 + 2 * zs**2 / 15 - 17 * zs**3 / 315 + 62 * zs**4 / 2835
+    logcosh = zs / 2 - zs**2 / 12 + zs**3 / 45 - 17 * zs**4 / 2520
+    r = torch.where(big, z, one).sqrt()
+    tanhc = torch.where(big, torch.tanh(r) / r, tanhc)
+    logcosh = torch.where(big, r + torch.log1p(torch.exp(-2 * r)) - math.log(2.0), logcosh)
+    T = tau / 2 * tanhc
+    den_t = 1 - T * pp  # C - pp S = cosh(r) (1 - T pp)
+    # for z > small: den = 1 - rho tanh(r), rho = pp / sqrt(D), as (1 - rho) + rho (1 - tanh r),
+    # with 1 - rho = -4 A p / (sqrt(D) (sqrt(D) + pp)) when pp > 0, which does not cancel
+    sqD = 2 * r / torch.where(big, tau, one)
+    rho = pp / sqD
+    one_m_rho = torch.where(pp > 0, -4 * A * p / (sqD * (sqD + torch.where(pp > 0, pp, zero))), 1 - rho)
+    den_b = one_m_rho + rho * 2 * torch.sigmoid(-2 * r)
+    # in logs only where exp(-2 r) underflows: elsewhere the direct form, whose gradient survives
+    # where 1 - rho is exactly zero (p = 0 or A = 0)
+    logs = big & (pp > 0) & (one_m_rho >= 0) & (r > _LOG_FORM[dtype])
+    tail = torch.log(2 * torch.where(logs, rho, one)) - 2 * r - torch.log1p(torch.exp(-2 * r))
+    lead = torch.log(torch.where(one_m_rho > 0, one_m_rho, one))
+    log_tail = torch.where(one_m_rho > 0, torch.logaddexp(lead, tail), tail)
+    log_b = torch.where(logs, log_tail, torch.log(torch.where(big & ~logs, den_b, one).abs()))
+    log_den = torch.where(big, log_b, torch.log(torch.where(small, den_t, one).abs()))
+    log_den = torch.where(neg, zero, log_den)
+    y_t = 2 * p * T * torch.exp(-log_den.clamp(min=-_MAX_EXPONENT[dtype]))
+    l_t = -2 * logcosh - 2 * log_den
+    # cos and sin for z < -small
+    rn = torch.where(neg, -z, one).sqrt()
+    S = tau / 2 * torch.sin(rn) / rn
+    den_c = torch.where(neg, torch.cos(rn) - pp * S, one)
+    return torch.where(neg, 2 * p * S / den_c, y_t), torch.where(neg, -2 * torch.log(den_c.abs()), l_t)
+
+
+def _transit(N, M, D):
+    """(half the time to travel a distance N >= 0, whether the end is reached) for a quadratic
+    normalised to p > 0, with M = 2 p + pp N and the end value of the sign of p:
+    Theta = u h(D u^2), u = N / M, h(w) = artanh(sqrt w) / sqrt w (arctan for w < 0), and the
+    form with atan2 for D < 0 and M <= 0 (the trajectory passes through infinity of the Moebius
+    map). A double root on the way (D u^2 >= 1) is not reached, nor is one at a tangency that
+    rounding puts at D >= 0. The time of the points not reached is zero, not inf: inf in the
+    graph would turn their gradients into NaN."""
+    zero, one = torch.zeros_like(N), torch.ones_like(N)
+    positive = M > 0
+    u = N / torch.where(positive, M, one)
+    w = D * u * u
+    small = w.abs() < _W_SMALL
+    ws = torch.where(small, w, zero)
+    h = 1 + ws / 3 + ws**2 / 5 + ws**3 / 7 + ws**4 / 9
+    pos_ok = (w > 0) & (w < 1) & ~small
+    rp = torch.where(pos_ok, w, 0.25 * one).sqrt()
+    neg_ok = (w < 0) & ~small
+    rn = torch.where(neg_ok, -w, 0.25 * one).sqrt()
+    h = torch.where(pos_ok, torch.atanh(rp) / rp, torch.where(neg_ok, torch.atan(rn) / rn, h))
+    through = ~positive & (D < 0)
+    sq = torch.where(through, -D, one).sqrt()
+    theta_through = torch.atan2(sq * torch.where(through, N, zero), torch.where(through, M, one)) / sq
+    reached = torch.where(positive, small | pos_ok | neg_ok, through)
+    return torch.where(reached, torch.where(positive, u * h, theta_through), zero), reached
+
+
+def _leave(x0, w, c, L, R, G, time_left, log_d, active, n):
+    """One cell: the points `active` that reach the knot ahead before their time runs out move
+    onto it, into the next cell. Returns the new state and (who crossed, rightwards)."""
+    dtype = x0.dtype
+    h = 1.0 / n
+    p, pp = _local(w, L, R, G, n)
+    A = G * (n * n)
+    right = p > 0
+    sign = torch.where(right, 1.0, -1.0).to(dtype)
+    N = torch.where(right, 1 - w, w) * h  # the distance to the knot ahead
+    speed = p.abs()
+    v_ahead = sign * torch.where(right, R, L)  # exactly the value of that knot
+    k = c + right.long()
+    M = speed + v_ahead - sign * A * N * N  # 2 p + pp N, normalised
+    ok = active & (speed > 0) & (v_ahead > 0) & (k > 0) & (k < n)
+    D = pp * pp - 4 * A * p
+    theta, reached = _transit(torch.where(ok, N, 0.0), torch.where(ok, M, 1.0), torch.where(ok, D, 0.0))
+    tau = 2 * theta
+    cross = ok & reached & (tau <= time_left)
+    # along a 1D flow, log dy/dx = log q(y) - log q(x) while q has no zero on the way
+    log_d = log_d + torch.where(cross, torch.log(torch.where(cross, v_ahead, 1.0)) - torch.log(torch.where(cross, speed, 1.0)), 0.0)
+    time_left = torch.where(cross, time_left - torch.where(cross, tau, 0.0), time_left)
+    x0 = torch.where(cross, k.to(dtype) / n, x0)
+    w = torch.where(cross, torch.where(right, 0.0, 1.0).to(dtype), w)
+    c = torch.where(cross, c + 2 * right.long() - 1, c)
+    return x0, w, c, time_left, log_d, cross, right
+
+
+def _finish(x0, w, c, L, R, G, time_left, log_d, n):
+    """The last stretch, inside the cell in which the time runs out: (where each point ends, its
+    log-derivative)."""
+    p, pp = _local(w, L, R, G, n)
+    dy, log_last = _segment(p, pp, G * (n * n), time_left)
+    y = x0 + dy
+    # rounding can push a point contracted onto a knot past it; clamp() would also stop the
+    # gradient of a point on the bound
+    lo, hi = c.to(y.dtype) / n, (c + 1).to(y.dtype) / n
+    y = torch.where(y < lo, lo, torch.where(y > hi, hi, y))
+    return y, log_d + log_last
+
+
+def _flow_tables(x, L, R, G, t):
+    """The flow of one variable, for a time t (a number), of the continuous piecewise-quadratic
+    field with tables (L, R, G) [n_points or 1, n] on [0, 1], zero at both ends; x [n_points].
+    The steps of `_quadratic_axis_flow` on given tables: with G = 0 it is the CPA field with
+    vertex values (L[0], R). For tests. Returns (y, log dy/dx)."""
+    n = G.shape[-1]
+    if t < 0:  # the flow of q for a time -t is the flow of -q for a time t
+        L, R, G, t = -L, -R, -G, -t
+    L, R, G = (T.expand(x.shape[0], n) for T in (L, R, G))
+    c = (x.detach() * n).floor().clamp(0, n - 1).long()
+    w = x * n - c.to(x.dtype)
+    x0, time_left, log_d, active = x, torch.full_like(x, t), torch.zeros_like(x), torch.ones_like(x, dtype=torch.bool)
+
+    def at(c):
+        return [T.gather(1, c[:, None])[:, 0] for T in (L, R, G)]
+
+    for _ in range(n + 1):
+        x0, w, c, time_left, log_d, active, _ = _leave(x0, w, c, *at(c), time_left, log_d, active, n)
+        if not bool(active.any()):
+            break
+    return _finish(x0, w, c, *at(c), time_left, log_d, n)
+
+
+def _spline_lines(x, others, cells, n):
+    """Where the coefficient lines along the axis of the flow start in the flattened
+    coefficients, and their weights: index [C, n_batch, n_points or 1] and weight [C, n_batch,
+    n_points] (ones [1, 1, 1] in one dimension), C = 3^(d-1). The coefficient i of the line
+    through each point is the sum over C of weight * flat[index + i]."""
+    stride, strides = n + 2, []
+    for m in reversed(cells):
+        strides.insert(0, stride)
+        stride = stride * (m + 2)
+    index = (torch.arange(x.shape[0], device=x.device) * stride)[None, :, None]
+    weight = torch.ones(1, 1, 1, dtype=x.dtype, device=x.device)
+    for coordinate, m, stride_j in zip(others, cells, strides):
+        i0, b = _spline_weights(coordinate, m)
+        low = index + i0 * stride_j
+        index = torch.cat([low, low + stride_j, low + 2 * stride_j])
+        weight = (b[:, None] * weight[None]).flatten(0, 1)
+    return index, weight
+
+
+def _quadratic_axis_flow(coords, C, axis, t, rounds):
+    """`quadratic_axis_flow` on the coordinates as a list, with t [1, 1] or [n_batch, 1] and
+    `rounds` a bound on the cells a point can enter after its own."""
+    x = coords[axis]
+    n = C.shape[axis + 1] - 2
+    others = [coordinate for j, coordinate in enumerate(coords) if j != axis]
+    cells = [m - 2 for j, m in enumerate(C.shape[1:]) if j != axis]
+    back = (t < 0).reshape(-1, *[1] * (C.dim() - 1))
+    flat = torch.where(back, -C, C).movedim(axis + 1, -1).reshape(-1)
+    index, weight = _spline_lines(x, others, cells, n)
+
+    def coefficient(i):  # the coefficient i of the line through each point
+        return (_read(flat, index + i) * weight).sum(0)
+
+    c = (x.detach() * n).floor().clamp(0, n - 1).long()
+    w = x * n - c.to(x.dtype)
+    e = [coefficient(c + m) for m in range(3)]  # the three coefficients of the cell of each point
+    x0, time_left, log_d = x, t.abs().expand_as(x), torch.zeros_like(x)
+    active = torch.ones_like(x, dtype=torch.bool)
+    ask = x.device.type == "cpu" and not torch.compiler.is_compiling()  # as in `_axis_flow`
+    for _ in range(rounds + 1):
+        moved = c
+        x0, w, c, time_left, log_d, active, right = _leave(x0, w, c, *_knots(c, *e, n), time_left, log_d, active, n)
+        if ask and not bool(active.any()):
+            break
+        # a point entering the next cell needs one more coefficient: c + 3 rightwards, c - 1 leftwards
+        new = coefficient(torch.where(right, moved + 3, moved - 1).clamp(0, n + 1))
+        shifted = [torch.where(right, e[1], new), torch.where(right, e[2], e[0]), torch.where(right, new, e[1])]
+        e = [torch.where(active, s, old) for s, old in zip(shifted, e)]
+    return _finish(x0, w, c, *_knots(c, *e, n), time_left, log_d, n)
+
+
+def _spline_step_basis(n_cells, dtype=torch.float32):
+    """[n_cells + 2, n_cells]: along its own axis, the coefficients of a component made of steps.
+    Parameter j adds one to the coefficients j, ..., n_cells + 1, which is a smooth step of the
+    field, and subtracts the straight line from 0 to 1 (the Greville abscissae of the clamped
+    knots), so that the field vanishes at both ends. The quadratic version of `step_basis`."""
+    i = torch.arange(n_cells + 2, dtype=torch.float64)[:, None]
+    j = torch.arange(1, n_cells + 1, dtype=torch.float64)[None, :]
+    line = ((2 * i - 1) / (2 * n_cells)).clamp(0, 1)  # 0, 1/2n, 3/2n, ..., (2n - 1)/2n, 1
+    return ((i >= j).double() - line).to(dtype)
 
 
 class BoxWarp(nn.Module):
@@ -309,6 +593,21 @@ class BoxWarp(nn.Module):
         `CPAWarp`): steps of the component at the interior vertices of its axis, each pushing
         everything on one side of a vertex one way. "nodal": the values at the vertices.
         Across the other axes the parameters are values at the vertices in both cases.
+        With field="quadratic" the same two choices apply to B-spline coefficients.
+    field: "affine" (the default): component k is linear along the axis k inside every cell and
+        interpolated linearly across the other axes; the map is continuous, its first
+        derivatives jump across the grid lines. "quadratic": component k is a tensor-product
+        quadratic B-spline on the same grid (clamped knots), zero on the two faces across the
+        axis k, so the field is C1, and each sub-step is the closed-form flow of a C1
+        piecewise-quadratic field of one variable: the map is C1, and its log-determinant is
+        smooth in the parameters. The parameters of component k are then its B-spline
+        coefficients, n_k along its own axis (the n_k + 2 of the clamped spline minus the two
+        that vanish on the faces) by n_j + 2 along each other axis j: with "nodal" the
+        coefficients themselves, with "step" (default) steps of the coefficients along its own
+        axis minus the straight line, as in `step_basis`. There are sum_k n_k prod_{j != k}
+        (n_j + 2) of them instead of sum_k (n_k - 1) prod_{j != k} (n_j + 1). What is exact is
+        the same as with "affine". On the CPU it takes about 3 times as long per step, and it
+        cannot be compiled (see the README).
     domain: ((lo, hi), ...) along each axis; the unit box by default. Velocities are in units of
         the side of the box.
     compiled: run the stages of the map through `torch.compile`. The same map to rounding,
@@ -321,7 +620,7 @@ class BoxWarp(nn.Module):
     runs along the axis k: for an image [.., H, W] the first coordinate is the row.
     """
 
-    def __init__(self, n_cells, n_steps=1, basis="step", domain=None, validate=True, compiled=False):
+    def __init__(self, n_cells, n_steps=1, basis="step", domain=None, validate=True, compiled=False, field="affine"):
         super().__init__()
         n_cells = (n_cells,) if isinstance(n_cells, int) else tuple(int(n) for n in n_cells)
         if not n_cells or any(n < 2 for n in n_cells):
@@ -330,18 +629,23 @@ class BoxWarp(nn.Module):
             raise ValueError("basis must be 'step' or 'nodal', got %r" % (basis,))
         if isinstance(n_steps, bool) or not isinstance(n_steps, int) or n_steps < 1:
             raise ValueError("n_steps must be a number of steps, at least 1, got %r" % (n_steps,))
+        quadratic = _field_kind(field, compiled)
         domain = tuple((0.0, 1.0) for _ in n_cells) if domain is None else tuple((float(lo), float(hi)) for lo, hi in domain)
         if len(domain) != len(n_cells) or not all(hi > lo for lo, hi in domain):
             raise ValueError("domain must be ((lo, hi), ...) with hi > lo along each of the %d axes, got %s" % (len(n_cells), domain))
         self.n_cells, self.n_dims, self.n_steps, self.basis, self.domain = n_cells, len(n_cells), n_steps, basis, domain
-        self.validate, self.compiled = bool(validate), bool(compiled)
-        # the free numbers of the component k: the interior vertices of its axis, all those of the others
-        self._shapes = [tuple(n - 1 if j == k else n + 1 for j, n in enumerate(n_cells)) for k in range(self.n_dims)]
+        self.validate, self.compiled, self.field = bool(validate), bool(compiled), field
+        # the free numbers of the component k: the interior vertices of its axis, all those of the
+        # others; or the B-spline coefficients but the two on the faces, all those of the others
+        if quadratic:
+            self._shapes = [tuple(n if j == k else n + 2 for j, n in enumerate(n_cells)) for k in range(self.n_dims)]
+        else:
+            self._shapes = [tuple(n - 1 if j == k else n + 1 for j, n in enumerate(n_cells)) for k in range(self.n_dims)]
         self.n_params = sum(math.prod(shape) for shape in self._shapes)
 
     def extra_repr(self):
         text = "n_cells=%s, n_params=%d, n_steps=%d, basis=%s, domain=%s" % (self.n_cells, self.n_params, self.n_steps, self.basis, self.domain)
-        return text + ", compiled=True" * self.compiled
+        return text + ", field=quadratic" * (self.field == "quadratic") + ", compiled=True" * self.compiled
 
     def identity_params(self, n_batch=1, dtype=torch.float32, device=None):
         """Parameters of the identity map: zeros. `n_batch` can be a tuple of leading dimensions."""
@@ -358,20 +662,28 @@ class BoxWarp(nn.Module):
 
     def fields(self, theta):
         """The field of each row of parameters: its d components at the vertices of the grid,
-        each [..., n_0 + 1, ..., n_{d-1} + 1]."""
+        each [..., n_0 + 1, ..., n_{d-1} + 1]. With field="quadratic", their B-spline
+        coefficients, each [..., n_0 + 2, ..., n_{d-1} + 2], the first and last along the axis
+        of the component zero."""
         lead = theta.shape[:-1]
-        make = step_basis if self.basis == "step" else nodal_basis
         out = []
         for k, (piece, shape) in enumerate(zip(theta.split([math.prod(s) for s in self._shapes], -1), self._shapes)):
-            along = make(self.n_cells[k], True, dtype=theta.dtype).to(theta.device)  # [n_k + 1, n_k - 1]
+            along = self._along(self.n_cells[k], theta.dtype).to(theta.device)
             free = piece.reshape(*lead, *shape).movedim(len(lead) + k, -1)
             out.append((free @ along.T).movedim(-1, len(lead) + k))
         return out
 
+    def _along(self, n, dtype):
+        """The basis along the axis of a component with n cells: [n + 1, n - 1] at the vertices,
+        or [n + 2, n] of B-spline coefficients."""
+        if self.field == "quadratic":
+            return _spline_step_basis(n, dtype) if self.basis == "step" else nodal_basis(n + 1, True, dtype)
+        return step_basis(n, True, dtype=dtype) if self.basis == "step" else nodal_basis(n, True, dtype)
+
     def velocity(self, points, theta):
         """The velocity at the points, [..., n_points, d]."""
         unit, fields, lead = self._prepare(points, theta)
-        return box_velocity(unit, fields).reshape(*lead, -1, self.n_dims)
+        return box_velocity(unit, fields, self.field).reshape(*lead, -1, self.n_dims)
 
     def forward(self, points, theta, t=1.0, n_steps=None):
         """The images of the points. t is a number, or a tensor with one time per map."""
@@ -412,7 +724,7 @@ class BoxWarp(nn.Module):
         unit, fields, lead = self._prepare(points, theta, t, n_steps)
         if torch.is_tensor(t) and t.numel() > 1:
             t = t.expand(*lead, 1).reshape(-1, 1) if t.dim() == len(lead) + 1 else t.expand(lead).reshape(-1, 1)
-        y, log_det = box_flow(unit, fields, t, self.n_steps if n_steps is None else n_steps, self.compiled)
+        y, log_det = box_flow(unit, fields, t, self.n_steps if n_steps is None else n_steps, self.compiled, self.field)
         lo = y.new_tensor([lo for lo, _ in self.domain])
         side = y.new_tensor([hi - lo for lo, hi in self.domain])
         return (lo + y * side).reshape(*lead, -1, self.n_dims), log_det.reshape(*lead, -1)

@@ -226,6 +226,66 @@ parameters depend on the others gives it, as in the coupling layers of normalisi
 the closed form adds is that the parameters are a velocity field, with a time and a flow that
 the map approaches.
 
+### A C1 field
+
+```python
+smooth = BoxWarp(n_cells=(8, 8), n_steps=2, field="quadratic")   # 160 parameters
+moved, log_det = smooth.forward_with_log_determinant(points, 0.2 * torch.randn(4, smooth.n_params))
+```
+
+With `field="quadratic"` the component along each axis is a tensor-product quadratic B-spline
+on the same grid (clamped knots), whose coefficients on the two faces across its axis are zero,
+so that it vanishes there. The field is C1. The parameters are B-spline coefficients: for the
+component k, n_k along its own axis (the n_k + 2 of the spline minus the two on the faces) by
+n_j + 2 along every other axis j. With `basis="step"` (the default) they are steps of the
+coefficients along the component's own axis, minus the straight line, as in `step_basis`; with
+`basis="nodal"` they are the coefficients themselves. `box.fields(theta)` returns the
+coefficients, `box.velocity(points, theta)` the field.
+
+On a line parallel to the axis k that component is a C1 piecewise-quadratic function of one
+variable. Its flow also has a closed form inside each cell: a Möbius map of the time, written as
+one expression for every sign of the local discriminant D = q'² - 4 A q (and for A = 0, where it
+is the CPA flow), with a closed-form time to reach the end of the cell. Each sub-step is that
+flow, and the schedule is the same as with the affine field. So:
+
+- exact: each sub-step, which is the flow of its one-component field to rounding; the inverse,
+  which is the same sub-steps backwards, for any number of steps and any strength of the field;
+  the log-determinant, which is the sum of the log-derivatives of the sub-steps, so the
+  determinant is positive;
+- not exact: the composed map is not the flow of the field. The group law holds within a
+  sub-step only, and the map converges to the flow of the whole field with order 2 (the error
+  falls by four when the steps double);
+- the map is C1: the jump of its Jacobian between neighbouring points falls with their distance,
+  where with the affine field the Jacobian jumps across the grid lines and their images.
+
+Measured on the prototype this option was ported from (float64, CPU, 28 December 2026), and
+checked again by the tests:
+
+- the order 2 is clean in both the map and the log-determinant (local orders 1.94 to 2.03 from
+  32 steps on, in 2D and 3D). With the affine field the order is about 2 on average, but the
+  local orders range from 0.45 to 4.7;
+- the gradient of the mean log-determinant in the parameters converges with the steps, to
+  between 8e-6 and 3e-4 relative at 1,024 steps. With the affine field it does not converge
+  regularly, because the log-determinant of its true flow is itself rough in the parameters.
+
+Caveats:
+
+- cost: one indicative run on a shared CPU (float32, `n_steps=4`, eager) took 2.6 to 2.8 times
+  as long as the affine field for 16 x 16 cells and 100,000 points, and 3.0 times for 8 x 8 x 8
+  cells and 30,000 points, forward and with the gradient. That ratio would be 1.3 to 1.5 if both
+  fields had the same implementation (the prototype's figure): the affine field's is tighter;
+- `compiled=True` is not available (it raises `NotImplementedError`). There is no kernel, and
+  the option has not been timed on a GPU (on the Apple GPU it gives the same results as on the
+  CPU);
+- the numerics are more delicate than CPA's. The closed form avoids every `inf`, cancellation
+  and gradient trap found in the prototype (series near D = 0, a form without cancellation next
+  to unstable zeros, logarithms only where `exp` underflows, knot values shared exactly between
+  neighbouring cells). Two limits remain. A point whose path passes a near-double zero that
+  rounding puts at D >= 0 is stopped there; the true time to pass it is at least π/√|D|, which
+  is very long. A point contracted by e^-40 onto a stable zero cannot be brought back by the
+  inverse in float64, by any method;
+- only C1: along this route the next degree, cubic, has no closed-form flow.
+
 ### Faster, compiled
 
 ```python
