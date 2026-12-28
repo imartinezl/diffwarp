@@ -360,6 +360,54 @@ Caveats:
   inverse in float64, by any method;
 - only C1: along this route the next degree, cubic, has no closed-form flow.
 
+### A field that changes in time, on several scales
+
+```python
+from diffwarp.split import SplitFlow
+
+flow = SplitFlow(n_cells=(8, 8), levels=3, n_blocks=4, n_steps=2, field="quadratic")
+theta = 0.1 * torch.randn(2, flow.n_params)     # grids of 2 x 2, 4 x 4 and 8 x 8 cells, 4 fields in time
+pixels = flow.grid((32, 32))
+warped, log_det_warped = flow.forward_with_log_determinant(pixels, theta)
+unwarped = flow.inverse(warped, theta)          # the blocks backwards: exact, as in BoxWarp
+energy = flow.kinetic_energy(theta)             # [2]: sum over the blocks of ||v_b||^2 / n_blocks
+```
+
+`SplitFlow` runs the sub-steps of `BoxWarp` (it calls `box_flow` and changes nothing in it), with
+two additions:
+
+- time: with `n_blocks=B > 1` the velocity is piecewise constant in time. On the unit time
+  interval block b holds on [b/B, (b + 1)/B) and runs its own `n_steps` symmetric steps. Every
+  sub-step is still the exact flow of a one-component field, so the inverse (the blocks in
+  reverse order, each with its time negated) and the log-determinant (the sum over all
+  sub-steps) are exact for the computed map. With `n_blocks=1` it is a stationary field, and
+  with one level it is `BoxWarp` exactly: the same parameters, the same numbers;
+- scales: the component k of every block is a sum of fields on nested grids (`levels`: an
+  integer for grids halving from `n_cells`, or a list of grids that divide it, coarse to fine),
+  each parametrised as `BoxWarp` parametrises its own grid (steps along the axis k by default).
+  A continuous piecewise-linear function on a grid is one on every grid that refines it, and a
+  clamped quadratic B-spline is one on every refining grid (knot insertion), so the sum is a
+  field on the finest grid: a fixed linear map, `diffwarp.split.prolongation`, applied axis by
+  axis, takes the parameters of all levels to the coefficients of the finest grid, where the flow
+  runs. The levels describe the same set of fields in other coordinates (they are redundant);
+  whether those coordinates help gradient descent has not been measured.
+
+What `t` means differs between the two modes:
+
+- stationary: `t` is the time for which the field flows; `t=-1` and `-theta` are the inverse;
+- time-varying: every block flows for `t / n_blocks`, in order, so `t` scales the duration of
+  every block (equivalently, every velocity). It is not the map at an intermediate time of the
+  path. Neither `t=-1` nor `-theta` is the inverse, since the inverse also runs the blocks in
+  reverse order: use `inverse`.
+
+`squared_norms(theta)` is, per block, the integral of |v|² over the box with velocities in units
+of its side (the mean of |v|² over the domain), computed exactly from the coefficients and the
+Gram matrices of the axes. `kinetic_energy(theta)` is their mean, the energy of the path on the
+unit interval; the map of `forward(t=s)` is the path of s v, with s² times that energy.
+`velocity(points, theta)` gives the field of every block, `fields(theta)` its coefficients on the
+finest grid. Nothing has been fitted with `SplitFlow`; it has no compiled path, and it is imported
+from `diffwarp.split` (not yet from `diffwarp`).
+
 ### Faster, compiled
 
 ```python
