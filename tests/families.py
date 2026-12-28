@@ -2,7 +2,7 @@
 import numpy as np
 import torch
 
-from diffwarp import ComposedWarp, CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp
+from diffwarp import ComposedWarp, CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, QuadraticWarp, RationalQuadraticWarp
 
 UNEQUAL = (0.0, 0.03, 0.2, 0.25, 0.6, 0.61, 0.9, 1.0)  # seven cells, the widest 35 times the narrowest
 
@@ -19,6 +19,8 @@ FAMILIES = {
     "cpa_closed_form_gradient_unequal_cells": lambda **kw: CPAWarp(vertices=UNEQUAL, gradient="closed_form", block_size=5, **kw),
     "cpa_kernel": lambda **kw: CPAWarp(8, gradient="kernel", **kw),
     "cpa_kernel_unequal_cells": lambda **kw: CPAWarp(vertices=UNEQUAL, gradient="kernel", **kw),
+    "quadratic": lambda **kw: QuadraticWarp(8, **kw),
+    "quadratic_nodal": lambda **kw: QuadraticWarp(8, basis="nodal", **kw),
     "composed": lambda **kw: ComposedWarp([RationalQuadraticWarp(3, **kw), CPAWarp(5, **kw), PiecewiseLinearWarp(4, **kw)]),
 }
 

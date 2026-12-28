@@ -9,11 +9,12 @@ steps in time. `SimplexWarp` integrates such a field with fixed steps, on triang
 tetrahedra, as libcpab and FG-CPAB do, with compiled kernels for the CPU and for NVIDIA GPUs:
 see "Two and three dimensions".
 
-Four families share one interface, and `ComposedWarp` chains them:
+Five families share one interface, and `ComposedWarp` chains them:
 
 | class | the map | parameters | inverse | smoothness |
 |---|---|---|---|---|
 | `CPAWarp` | flow of a continuous piecewise-affine velocity field, integrated in closed form; cells of any widths, fixed or free ends, or a circle | `n_cells - 1` (steps of the field at the interior vertices), or any linear basis of fields | exact: the flow run backwards | bi-Lipschitz; C1 on the interior iff no interior vertex has zero velocity with a slope change |
+| `QuadraticWarp` | flow of a C1 piecewise-quadratic velocity field (a quadratic B-spline), integrated in closed form; cells of equal width, fixed ends | `n_cells` (steps of the B-spline coefficients, or the coefficients) | exact: the flow run backwards | C1 |
 | `PiecewiseLinearWarp` | increasing piecewise-linear map, knots equally spaced | `n_segments` | exact | C0 (kinks) |
 | `RationalQuadraticWarp` | rational-quadratic spline, the map of neural spline flows | `3 n_bins + 1` | exact | C1 |
 | `NumericCPAWarp` | the fields of `CPAWarp`, integrated with fixed steps of Runge-Kutta 4 or Euler | as `CPAWarp` | approximate | a baseline |
@@ -54,8 +55,8 @@ y = spline(x, torch.zeros(8, spline.n_params))  # zero parameters are the identi
 
 Parameters are an input, one row per map, so they can come from a network.
 
-Only `CPAWarp` has a time: `warp(x, theta, t=0.5)` is the map that, applied twice, gives
-`warp(x, theta)`, and `t=-1` is the inverse.
+Only `CPAWarp` and `QuadraticWarp` have a time: `warp(x, theta, t=0.5)` is the map that, applied
+twice, gives `warp(x, theta)`, and `t=-1` is the inverse.
 
 ### One map per channel
 
@@ -131,6 +132,46 @@ The field has one velocity at the two ends of the domain, and a point that leave
 end comes back through the other. The first parameter is a constant field, which turns the whole
 circle (a shift of the signal); a field that never vanishes carries the points around as many
 times as the time allows, still in closed form.
+
+### A C1 field: `QuadraticWarp`
+
+```python
+from diffwarp import QuadraticWarp
+
+smooth_1d = QuadraticWarp(n_cells=16)                    # 16 parameters
+q_theta = 0.3 * torch.randn(8, smooth_1d.n_params)
+q_points = smooth_1d.grid(100)
+q_y, q_log_dydx = smooth_1d.forward_with_log_derivative(q_points, q_theta, t=2.0)
+q_back = smooth_1d.inverse(q_y, q_theta, t=2.0)          # the flow for t = -2
+```
+
+The velocity field is a quadratic B-spline on `n_cells` cells of equal width (clamped knots),
+zero at both ends, so it is C1, and so is the map, zeros of the field included; with no curvature
+in a cell the field is affine there, as in `CPAWarp`. The parameters are B-spline coefficients:
+with `basis="step"` (the default) steps of the coefficients minus the straight line, as in
+`step_basis`, with `basis="nodal"` the coefficients themselves (`smooth_1d.coefficients(theta)`,
+`smooth_1d.velocity(x, theta)`). It is the one-variable piece of `BoxWarp(field="quadratic")`:
+on (0, 1) the same parameters give the same map. Velocities are in units of x, as in `CPAWarp`,
+and the points must lie in the domain.
+
+Inside a cell the flow of a quadratic is a Möbius map of the time, with a closed-form time to
+reach the end of the cell (one expression for every sign of the discriminant D = q'² - 4 A q).
+As `CPAWarp` does for its field, the whole map is computed with the same work for every point,
+however many cells it crosses: the times to cross the cells are summed into a clock at the
+knots, a binary search on that clock finds the cell where each point's time runs out, and one
+closed-form step inside it gives the image. So the group law, the inverse for any time and the
+log-derivative are exact to rounding, at the cost of one evaluation, where
+`BoxWarp(field="quadratic")` in one dimension walks from cell to cell.
+
+Indicative timing (one run, float32, CPU with 6 threads, on a machine shared with other jobs,
+load average about 19; 64 maps of 1,024 points, 32 cells, autograd): `QuadraticWarp` took 27–32
+ms forward and 59–68 ms forward and backward, against 12–14 ms and 23–27 ms for `CPAWarp` (about
+2.2 to 2.6 times) and 430–510 ms and 1,050–1,130 ms for one-dimensional `BoxWarp(field="quadratic")`.
+There is no compiled kernel and no `gradient="closed_form"` option for it, and it has not been
+timed on a GPU (on the Apple GPU it gives the results of the CPU). Its numerical limits are those
+of the quadratic field of `BoxWarp`: a point whose path passes a near-double zero that rounding
+puts at D >= 0 is stopped there, and a point contracted by e^-40 onto a stable zero cannot be
+brought back by the inverse in float64.
 
 ## Joint alignment
 

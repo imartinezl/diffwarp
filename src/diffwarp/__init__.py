@@ -2,7 +2,8 @@
 
 Several families share one interface (`Warp`): the flow of continuous piecewise-affine velocity
 fields integrated in closed form (`CPAWarp`) or numerically (`NumericCPAWarp`), piecewise-linear
-maps (`PiecewiseLinearWarp`) and rational-quadratic splines (`RationalQuadraticWarp`). All of them
+maps (`PiecewiseLinearWarp`) and rational-quadratic splines (`RationalQuadraticWarp`).
+`QuadraticWarp` is the flow of a C1 field, a quadratic B-spline, also in closed form. All of them
 are plain tensor operations: no compiled extension, gradients by autograd, any device. One
 option of `CPAWarp` and of `SimplexWarp` is not: `gradient="kernel"`, which compiles a kernel the
 first time it is used.
@@ -16,9 +17,10 @@ to triangle, the flow of a field that is affine on each triangle of a mesh of a 
 `SimplexWarp` integrates such a field, on triangles or on tetrahedra, with the fixed steps of
 libcpab and FG-CPAB.
 """
-from . import box, functional, losses, simplex, triangle
+from . import box, functional, losses, quadratic, simplex, triangle
 from .basis import basis_from_affine, nodal_basis, step_basis
 from .box import BoxWarp
+from .quadratic import QuadraticWarp
 from .simplex import SimplexWarp
 from .triangle import TriangleWarp
 from .warps import ComposedWarp, CPAWarp, NumericCPAWarp, PiecewiseLinearWarp, RationalQuadraticWarp, Warp
@@ -30,6 +32,7 @@ __all__ = [
     "ComposedWarp",
     "NumericCPAWarp",
     "PiecewiseLinearWarp",
+    "QuadraticWarp",
     "RationalQuadraticWarp",
     "SimplexWarp",
     "TriangleWarp",
@@ -39,6 +42,7 @@ __all__ = [
     "functional",
     "losses",
     "nodal_basis",
+    "quadratic",
     "simplex",
     "step_basis",
     "triangle",
