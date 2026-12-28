@@ -270,14 +270,46 @@ checked again by the tests:
 
 Caveats:
 
-- cost: one indicative run on a shared CPU (float32, `n_steps=4`, eager) took 2.6 to 2.8 times
-  as long as the affine field for 16 x 16 cells and 100,000 points, and 3.0 times for 8 x 8 x 8
-  cells and 30,000 points, forward and with the gradient. The prototype measured 1.3 to 1.5
-  against its own port of the affine field, which is slower than the library's; working only on
-  the points still moving, which has not been tried, is the obvious way to bring it down;
-- `compiled=True` is not available (it raises `NotImplementedError`). There is no kernel, and
-  the option has not been timed on a GPU (on the Apple GPU it gives the same results as on the
-  CPU);
+- bounded work: a sub-step runs in rounds, each of which takes a point across at most one knot,
+  and runs as many as a bound allows: the field is a convex combination of B-spline coefficients,
+  so no point is faster than the largest of them, and K knots need K - 1 whole cells of travel
+  (the argument, with its slack for rounding, is in `box._quadratic_rounds`; tests try it on
+  points next to knots and zeros, fields as fast as allowed for as long as allowed, and strong
+  fields for long times). The rounds have no data-dependent control, so they suit a GPU and
+  `torch.compile`. Eager on the CPU, where asking costs nothing, the first round is run only on
+  the points that the coefficients of their cell can carry to the knot ahead, and each later
+  round only on the points that crossed one in the round before; the result is that of running
+  every round on every point, to the last bit but for the vectorised and scalar code of a
+  transcendental function;
+- `compiled=True` works as with the affine field: the four stages of a sub-step are compiled,
+  each kind of input with a copy of its own, and the gathers stay outside them. On the Apple GPU
+  the fused backward pass of a round needs more than the 31 buffers that Metal allows a kernel,
+  so there inductor is told not to give a fused kernel more than 20. The first call compiles
+  for tens of seconds per kind of input (40 to 100 seconds on a loaded CPU, with the backward
+  pass); the map and its gradients agree with the eager ones to rounding;
+- cost: one indicative run (28 December 2026, Apple Silicon, PyTorch 2.15, float32,
+  `n_steps=4`, the default number of threads, parameters 0.3 times a standard normal; the
+  machine was shared with other jobs, which were quiet at the time; milliseconds, forward /
+  forward and gradient):
+
+  | | affine | quadratic, before (eager, rounds on every point) | quadratic, now |
+  |---|---|---|---|
+  | CPU, 16 x 16 cells, 100,000 points | 94 / 202 | 241 / 543 | 147 / 325 |
+  | CPU, 8 x 8 x 8, 30,000 | 30 / 62 | 93 / 189 | 73 / 149 |
+  | CPU compiled, 16 x 16, 100,000 | 24 / 57 | (not available) | 48 / 118 |
+  | CPU compiled, 8 x 8 x 8, 30,000 | 15 / 36 | (not available) | 30 / 83 |
+  | Apple GPU, 16 x 16, 100,000 | 22 / 55 | 52 / 136 | 46 / 123 |
+  | Apple GPU, 8 x 8 x 8, 30,000 | 20 / 46 | 51 / 133 | 44 / 119 |
+  | Apple GPU compiled, 16 x 16, 100,000 | 8.5 / 18 | (not available) | 8.7 / 24 |
+  | Apple GPU compiled, 8 x 8 x 8, 30,000 | 9.9 / 24 | (not available) | 10.2 / 27 |
+
+  So the quadratic field costs 1.6 (2D) and 2.4 (3D) times the affine one eager on the CPU,
+  where it cost 2.6 to 3.1 times, 2.0 to 2.3 times compiled on the CPU, and about as much
+  compiled on the Apple GPU, forward. Eager on the CPU the gain comes from following only the
+  points that can cross a knot, from series written by Horner's rule instead of with powers,
+  and from a sum over the coefficient lines whose backward pass does not fill a tensor per
+  line; on the Apple GPU, from one round less per sub-step. Not timed on an NVIDIA GPU, and
+  there is no kernel of its own;
 - the numerics are more delicate than CPA's. The closed form avoids every `inf`, cancellation
   and gradient trap found in the prototype (series near D = 0, a form without cancellation next
   to unstable zeros, logarithms only where `exp` underflows, knot values shared exactly between

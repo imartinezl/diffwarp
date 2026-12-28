@@ -26,7 +26,9 @@ lines and their images; across those its first derivatives jump (the determinant
 With field="quadratic" every component is instead a quadratic B-spline on the grid, so the field
 is C1, and so is the map. Each sub-step is then the closed-form flow of a C1 piecewise-quadratic
 field of one variable (see the section on that field below). It has the same exact inverse and
-log-determinant, and runs as plain tensor operations only.
+log-determinant. Its rounds, each across at most one knot, are as many as a bound says, with no
+data-dependent control (on the CPU, without `compiled`, only the points still crossing knots are
+followed), and `compiled=True` runs them through `torch.compile` as with the affine field.
 """
 import math
 import types
@@ -179,18 +181,24 @@ def _end(x, x0, v0, a0, cell, log_d, time_left, n):
 
 _STAGES = (_locate, _begin, _cross, _end)
 _COMPILED = {}
+_METAL_BUFFERS = 20
 
 
-def _stages(compiled, kind=None):
-    """The four stages of a sub-step, or their compiled versions for one kind of input."""
+def _stages(compiled, kind=None, field="affine"):
+    """The four stages of a sub-step, or their compiled versions for one kind of input; those of
+    the quadratic field with field="quadratic"."""
+    stages = _STAGES if field == "affine" else _QUADRATIC_STAGES
     if not compiled:
-        return _STAGES
-    if kind not in _COMPILED:
+        return stages
+    if (field, kind) not in _COMPILED:
         # PyTorch compiles a function again for every kind of input it meets, up to a limit, and
         # then stops compiling it: each kind gets a copy of the stages to itself
-        copies = [types.FunctionType(stage.__code__.replace(), globals(), stage.__name__) for stage in _STAGES]
-        _COMPILED[kind] = tuple(torch.compile(copy) for copy in copies)
-    return _COMPILED[kind]
+        copies = [types.FunctionType(stage.__code__.replace(), globals(), stage.__name__) for stage in stages]
+        # Metal allows 31 buffers per kernel, which the fused backward pass of a quadratic round
+        # exceeds: on the Apple GPU no fused kernel is given more than _METAL_BUFFERS of them
+        options = {"max_fusion_unique_io_buffers": _METAL_BUFFERS} if field == "quadratic" and kind is not None and kind[0] == "mps" else None
+        _COMPILED[field, kind] = tuple(torch.compile(copy, options=options) for copy in copies)
+    return _COMPILED[field, kind]
 
 
 def _cells_ahead(fastest, longest, n):
@@ -244,21 +252,20 @@ def axis_flow(points, U, axis, t=1.0, compiled=False, field="affine"):
     derivative with respect to that coordinate [n_batch, n_points]); the other coordinates do
     not change. Differentiable in points, U and t. `compiled`: see `box_flow`.
     """
-    quadratic = _field_kind(field, compiled)
+    quadratic = _field_kind(field)
     t = _as_time(t, points, points.shape[0])
     fastest, longest = torch.stack([U.detach().abs().amax(), t.detach().abs().amax()]).tolist()
-    rounds = _cells_ahead(fastest, longest, U.shape[axis + 1] - 1 - quadratic)
     if quadratic:
-        return _quadratic_axis_flow(list(points.unbind(-1)), U, axis, t, rounds)
+        rounds = _quadratic_rounds(fastest, longest, U.shape[axis + 1] - 2, points.dtype)
+        return _quadratic_axis_flow(list(points.unbind(-1)), U, axis, t, rounds, compiled)
+    rounds = _cells_ahead(fastest, longest, U.shape[axis + 1] - 1)
     return _axis_flow(list(points.unbind(-1)), U, axis, t, rounds, compiled)
 
 
-def _field_kind(field, compiled):
+def _field_kind(field):
     """True for the quadratic field, False for the affine one; refuses anything else."""
     if field not in ("affine", "quadratic"):
         raise ValueError("field must be 'affine' or 'quadratic', got %r" % (field,))
-    if field == "quadratic" and compiled:
-        raise NotImplementedError("compiled=True is not available with field='quadratic': its sub-step runs as plain tensor operations")
     return field == "quadratic"
 
 
@@ -287,21 +294,22 @@ def box_flow(points, fields, t=1.0, n_steps=1, compiled=False, field="affine"):
     compiled: run every stage of a sub-step through `torch.compile`, which fuses its operations:
         several times faster after a first call that takes seconds (see `BoxWarp`).
     field: "affine", or "quadratic" for fields given as the B-spline coefficients of
-        `axis_flow`, each [n_batch, n_0 + 2, ..., n_{d-1} + 2] (not with `compiled`).
+        `axis_flow`, each [n_batch, n_0 + 2, ..., n_{d-1} + 2].
     Returns (image [n_batch, n_points, d], log of the determinant of its Jacobian [n_batch,
     n_points]).
     """
-    quadratic = _field_kind(field, compiled)
+    quadratic = _field_kind(field)
     coords = list(points.unbind(-1))
     t = _as_time(t, points, points.shape[0])
     log_det = torch.zeros_like(coords[0])
     # no point is faster than the largest vertex value, or B-spline coefficient
     *fastest, longest = torch.stack([U.detach().abs().amax() for U in fields] + [t.detach().abs().amax()]).tolist()
     for axis, fraction in split_schedule(len(fields), n_steps):
-        rounds = _cells_ahead(fastest[axis], longest * fraction, fields[axis].shape[axis + 1] - 1 - quadratic)
         if quadratic:
-            coords[axis], log_d = _quadratic_axis_flow(coords, fields[axis], axis, t * fraction, rounds)
+            rounds = _quadratic_rounds(fastest[axis], longest * fraction, fields[axis].shape[axis + 1] - 2, points.dtype)
+            coords[axis], log_d = _quadratic_axis_flow(coords, fields[axis], axis, t * fraction, rounds, compiled)
         else:
+            rounds = _cells_ahead(fastest[axis], longest * fraction, fields[axis].shape[axis + 1] - 1)
             coords[axis], log_d = _axis_flow(coords, fields[axis], axis, t * fraction, rounds, compiled)
         log_det = log_det + log_d
     return torch.stack(coords, -1), log_det
@@ -312,7 +320,7 @@ def box_velocity(points, fields, field="affine"):
     in `box_flow`."""
     coords = list(points.unbind(-1))
     out = []
-    if _field_kind(field, False):
+    if _field_kind(field):
         for axis, C in enumerate(fields):
             n = C.shape[axis + 1] - 2
             x = coords[axis]
@@ -357,7 +365,7 @@ def _spline_weights(x, n):
     c = (x.detach() * n).floor().clamp(0, n - 1).long()
     u = x * n - c.to(x.dtype)
     first, last = c == 0, c == n - 1
-    b0 = (1 - u) ** 2 * torch.where(first, 1.0, 0.5).to(x.dtype)
+    b0 = (1 - u) * (1 - u) * torch.where(first, 1.0, 0.5).to(x.dtype)
     b2 = u * u * torch.where(last, 1.0, 0.5).to(x.dtype)
     return c, torch.stack([b0, 1 - b0 - b2, b2])
 
@@ -395,8 +403,8 @@ def _segment(p, pp, A, tau):
     small = ~neg & ~big
     # tanh(r) / r and log cosh(r): series near 0, closed form for z > small
     zs = torch.where(small, z, zero)
-    tanhc = 1 - zs / 3 + 2 * zs**2 / 15 - 17 * zs**3 / 315 + 62 * zs**4 / 2835
-    logcosh = zs / 2 - zs**2 / 12 + zs**3 / 45 - 17 * zs**4 / 2520
+    tanhc = 1 + zs * (-1 / 3 + zs * (2 / 15 + zs * (-17 / 315 + zs * (62 / 2835))))  # by Horner: no pow()
+    logcosh = zs * (1 / 2 + zs * (-1 / 12 + zs * (1 / 45 + zs * (-17 / 2520))))
     r = torch.where(big, z, one).sqrt()
     tanhc = torch.where(big, torch.tanh(r) / r, tanhc)
     logcosh = torch.where(big, r + torch.log1p(torch.exp(-2 * r)) - math.log(2.0), logcosh)
@@ -440,7 +448,7 @@ def _transit(N, M, D):
     w = D * u * u
     small = w.abs() < _W_SMALL
     ws = torch.where(small, w, zero)
-    h = 1 + ws / 3 + ws**2 / 5 + ws**3 / 7 + ws**4 / 9
+    h = 1 + ws * (1 / 3 + ws * (1 / 5 + ws * (1 / 7 + ws / 9)))
     pos_ok = (w > 0) & (w < 1) & ~small
     rp = torch.where(pos_ok, w, 0.25 * one).sqrt()
     neg_ok = (w < 0) & ~small
@@ -536,36 +544,169 @@ def _spline_lines(x, others, cells, n):
     return index, weight
 
 
-def _quadratic_axis_flow(coords, C, axis, t, rounds):
+def _slack(n, dtype):
+    """The relative slack of the bounds on the knots crossed, for rounding (`_quadratic_rounds`)."""
+    return 1e-6 + 4 * (n + 16) * torch.finfo(dtype).eps
+
+
+def _quadratic_rounds(fastest, longest, n, dtype):
+    """How many cells a point can cross in a sub-step of time `longest` along an axis with n cells
+    whose coefficients are at most `fastest` in absolute value: the number of rounds that
+    `_quadratic_axis_flow` runs, each of which takes a point across at most one knot.
+
+    Why it is a bound. (1) The B-spline basis functions are nonnegative and sum to one, along the
+    axis and across it (`_spline_weights`), so on the line through any point the field is a convex
+    combination of coefficients: |q| <= fastest everywhere. (2) The flow of one variable is
+    monotone, and a point moves at the speed |q| <= fastest, so in a time tau it travels at most
+    fastest * tau. (3) To cross K knots it travels at least to the first of them (a distance >= 0:
+    a point on a knot that moves out of its cell crosses it at once) and then K - 1 whole cells of
+    width 1/n, so (K - 1) / n <= fastest * tau, K <= 1 + fastest * tau * n, and the integer part
+    plus one is enough. (4) It crosses only interior knots (`_leave` never crosses 0 or n), each at
+    most once, so K <= n - 1 in any case. (5) Rounding: the times are computed, not exact. Each
+    transit time carries a few roundings, and every crossing one more subtraction from the time
+    left, so over at most n crossings the time spent is wrong by a few (n + 16) eps of tau at most
+    (eps of the precision): the slack below covers four times that, so that a point that would
+    exactly reach a knot when the time runs out is not crossed by rounding beyond the bound. Were
+    it ever, the point would stop on that knot, a rounding away from where it should be. The
+    comparison fails for NaN and inf: then n - 1, the most there can be."""
+    cells = fastest * longest * n * (1 + _slack(n, dtype))
+    return min(int(cells) + 1, n - 1) if cells < n else n - 1
+
+
+def _quadratic_lines(x, others, cells, n):
+    """First stage of a quadratic sub-step: where the coefficient lines through the points start
+    ([C, n_batch, n_points or 1]) and their weights, the cell of each point and where it is in it,
+    and the indices of the three coefficients of that cell [3, C, n_batch, n_points]."""
+    index, weight = _spline_lines(x, others, cells, n)
+    c = (x.detach() * n).floor().clamp(0, n - 1).long()
+    first = index + c
+    return index, weight, c, x * n - c.to(x.dtype), torch.stack([first, first + 1, first + 2])
+
+
+def _quadratic_leave(x0, w, c, time_left, log_d, active, e0, e1, e2, n):
+    """One round: `_leave` in the cell with coefficients (e0, e1, e2), and the coefficient that a
+    point entering the next cell needs (c + 3 rightwards, c - 1 leftwards, from its old cell)."""
+    moved = c
+    x0, w, c, time_left, log_d, active, right = _leave(x0, w, c, *_knots(c, e0, e1, e2, n), time_left, log_d, active, n)
+    ahead = torch.where(right, moved + 3, moved - 1).clamp(0, n + 1)
+    return x0, w, c, time_left, log_d, active, right, e0, e1, e2, ahead
+
+
+def _weigh(raw, weight):
+    """The sum over the C lines of raw * weight [C, ...], added in a fixed order, so that a point
+    gets the same number to the last bit however many points are computed with it."""
+    # unbind(), not raw[line]: the backward pass of each indexing would fill a tensor as large as raw
+    raw, weight = raw.unbind(0), weight.unbind(0)
+    total = raw[0] * weight[0]
+    for line in range(1, len(raw)):
+        total = total + raw[line] * weight[line]
+    return total
+
+
+def _quadratic_shift(new, active, right, e0, e1, e2):
+    """The coefficients of the cell entered by the points `active`: one along, `new` at the end."""
+    s0, s1, s2 = torch.where(right, e1, new), torch.where(right, e2, e0), torch.where(right, new, e1)
+    return torch.where(active, s0, e0), torch.where(active, s1, e1), torch.where(active, s2, e2)
+
+
+def _quadratic_begin(x, time_left, raw, weight, c, w, n):
+    """The first round, on every point. raw [3, C, ...]: the coefficients of the point's cell on
+    the C lines around it."""
+    e0, e1, e2 = (_weigh(coefficients, weight) for coefficients in raw.unbind(0))
+    return _quadratic_leave(x, w, c, time_left, torch.zeros_like(x), torch.ones_like(x, dtype=torch.bool), e0, e1, e2, n)
+
+
+def _quadratic_step(raw, weight, x0, w, c, time_left, log_d, active, right, e0, e1, e2, n):
+    """One more round. raw [C, ...]: the coefficient `ahead` of the round before, on the C lines."""
+    e0, e1, e2 = _quadratic_shift(_weigh(raw, weight), active, right, e0, e1, e2)
+    return _quadratic_leave(x0, w, c, time_left, log_d, active, e0, e1, e2, n)
+
+
+def _quadratic_end(raw, weight, x0, w, c, time_left, log_d, active, right, e0, e1, e2, n):
+    """The last stretch, after the shift of the last round: (where each point ends, its log-derivative)."""
+    e0, e1, e2 = _quadratic_shift(_weigh(raw, weight), active, right, e0, e1, e2)
+    return _finish(x0, w, c, *_knots(c, e0, e1, e2, n), time_left, log_d, n)
+
+
+_QUADRATIC_STAGES = (_quadratic_lines, _quadratic_begin, _quadratic_step, _quadratic_end)
+
+
+def _early_stop(x, compiled):
+    """Whether the rounds of a quadratic sub-step follow only the points still crossing cells:
+    eager on the CPU, where asking how many are left costs nothing. Elsewhere (compiled, on a GPU,
+    inside a compiled caller) the bound is run on every point, with no data-dependent control."""
+    return not compiled and x.device.type == "cpu" and not torch.compiler.is_compiling()
+
+
+def _quadratic_axis_flow(coords, C, axis, t, rounds, compiled=False):
     """`quadratic_axis_flow` on the coordinates as a list, with t [1, 1] or [n_batch, 1] and
-    `rounds` a bound on the cells a point can enter after its own."""
+    `rounds` from `_quadratic_rounds`: a bound on the knots a point can cross."""
     x = coords[axis]
     n = C.shape[axis + 1] - 2
     others = [coordinate for j, coordinate in enumerate(coords) if j != axis]
     cells = [m - 2 for j, m in enumerate(C.shape[1:]) if j != axis]
-    back = (t < 0).reshape(-1, *[1] * (C.dim() - 1))
+    back = (t < 0).reshape(-1, *[1] * (C.dim() - 1))  # the flow of q for a time -t is the flow of -q for a time t
     flat = torch.where(back, -C, C).movedim(axis + 1, -1).reshape(-1)
-    index, weight = _spline_lines(x, others, cells, n)
+    early = _early_stop(x, compiled)
+    lines, begin, step, end = _stages(compiled, (x.device.type, x.dtype, len(coords), torch.is_grad_enabled()), "quadratic")
 
-    def coefficient(i):  # the coefficient i of the line through each point
-        return (_read(flat, index + i) * weight).sum(0)
+    index, weight, c, w, where = lines(x, others, cells, n)
+    if early:
+        return _follow_crossing(flat, index, weight, _read(flat, where), x, t.abs().expand_as(x), c, w, rounds, n)
+    # x0, w, c, time_left, log_d, active, right, e0, e1, e2, ahead: the same rounds on every point
+    state = begin(x, t.abs().expand_as(x), _read(flat, where), weight, c, w, n)
+    for _ in range(rounds - 1):
+        state = step(_read(flat, index + state[-1]), weight, *state[:-1], n)
+    return end(_read(flat, index + state[-1]), weight, *state[:-1], n)
 
-    c = (x.detach() * n).floor().clamp(0, n - 1).long()
-    w = x * n - c.to(x.dtype)
-    e = [coefficient(c + m) for m in range(3)]  # the three coefficients of the cell of each point
-    x0, time_left, log_d = x, t.abs().expand_as(x), torch.zeros_like(x)
-    active = torch.ones_like(x, dtype=torch.bool)
-    ask = x.device.type == "cpu" and not torch.compiler.is_compiling()  # as in `_axis_flow`
-    for _ in range(rounds + 1):
-        moved = c
-        x0, w, c, time_left, log_d, active, right = _leave(x0, w, c, *_knots(c, *e, n), time_left, log_d, active, n)
-        if ask and not bool(active.any()):
+
+def _follow_crossing(flat, index, weight, raw, x, time_left, c, w, rounds, n):
+    """The rounds of a sub-step on the points that can still cross a knot only, gathered at each
+    round and put back at the end, and the last stretch on all of them. On the CPU, where most
+    points cross no knot or one, a fraction of the work of running every round on every point,
+    and the same operations on each point (to the last bit, but for the vectorised and scalar
+    code of a transcendental function).
+
+    The first round is run only on the points that are no farther from the knot ahead than the
+    fastest of the three coefficients of their cell would take them in their time: the field in
+    a cell is a convex combination of those three, so the others cannot reach it (with the slack
+    of `_quadratic_rounds` for rounding), and a round would leave them where they are. Every later
+    round, on the points that crossed a knot in the round before."""
+    shape = x.shape
+    index = index.expand(-1, *shape).reshape(index.shape[0], -1)
+    weight = weight.expand(-1, *shape).reshape(weight.shape[0], -1)
+    x, time_left, c, w = (T.reshape(-1) for T in (x, time_left, c, w))
+    e = [_weigh(coefficients.reshape(coefficients.shape[0], -1), weight) for coefficients in raw.unbind(0)]
+    L, R, G = _knots(c, *e, n)
+    p, _ = _local(w, L, R, G, n)
+    reach = torch.maximum(torch.maximum(e[0].abs(), e[1].abs()), e[2].abs()) * time_left * (n * (1 + _slack(n, x.dtype)))
+    rows = (torch.where(p > 0, 1 - w, w) <= reach).nonzero().squeeze(1)
+    # where each point ends its rounds (x0, w, c, time_left, log_d) and the knots of its cell there
+    state = [x, w, c, time_left, torch.zeros_like(x), L, R, G]
+    tree = []  # (a state, which of its points go on)
+    for r in range(rounds + 1):
+        if rows.numel() == 0:
             break
-        # a point entering the next cell needs one more coefficient: c + 3 rightwards, c - 1 leftwards
-        new = coefficient(torch.where(right, moved + 3, moved - 1).clamp(0, n + 1))
-        shifted = [torch.where(right, e[1], new), torch.where(right, e[2], e[0]), torch.where(right, new, e[1])]
-        e = [torch.where(active, s, old) for s, old in zip(shifted, e)]
-    return _finish(x0, w, c, *_knots(c, *e, n), time_left, log_d, n)
+        tree.append((state, rows))
+        index, weight = index[:, rows], weight[:, rows]
+        x0, w, c, time_left, log_d = (T[rows] for T in state[:5])
+        if r == 0:
+            e = [T[rows] for T in e]
+        else:  # into the next cell: one coefficient along, as in `_quadratic_step`
+            e = _quadratic_shift(_weigh(_read(flat, index + ahead[rows]), weight), torch.ones_like(rows, dtype=torch.bool), right[rows], *(T[rows] for T in e))
+        L, R, G = _knots(c, *e, n)
+        if r == rounds:  # the bound reached: the last round's points are in the cell they entered
+            state = [x0, w, c, time_left, log_d, L, R, G]
+            break
+        moved = c
+        x0, w, c, time_left, log_d, crossed, right = _leave(x0, w, c, L, R, G, time_left, log_d, torch.ones_like(x0, dtype=torch.bool), n)
+        ahead = torch.where(right, moved + 3, moved - 1).clamp(0, n + 1)
+        state = [x0, w, c, time_left, log_d, L, R, G]
+        rows = crossed.nonzero().squeeze(1)
+    for parent, rows in reversed(tree):  # the points that went on take their later state
+        state = [T.index_put((rows,), V) for T, V in zip(parent, state)]
+    x0, w, c, time_left, log_d, L, R, G = (T.reshape(shape) for T in state)
+    return _finish(x0, w, c, L, R, G, time_left, log_d, n)
 
 
 def _spline_step_basis(n_cells, dtype=torch.float32):
@@ -606,8 +747,8 @@ class BoxWarp(nn.Module):
         coefficients themselves, with "step" (default) steps of the coefficients along its own
         axis minus the straight line, as in `step_basis`. There are sum_k n_k prod_{j != k}
         (n_j + 2) of them instead of sum_k (n_k - 1) prod_{j != k} (n_j + 1). What is exact is
-        the same as with "affine". On the CPU it takes about 3 times as long per step, and it
-        cannot be compiled (see the README).
+        the same as with "affine". On the CPU it takes about 1.6 (2D) to 2.4 (3D) times as long
+        as "affine", and about twice as long compiled (see the README).
     domain: ((lo, hi), ...) along each axis; the unit box by default. Velocities are in units of
         the side of the box.
     compiled: run the stages of the map through `torch.compile`. The same map to rounding,
@@ -629,7 +770,7 @@ class BoxWarp(nn.Module):
             raise ValueError("basis must be 'step' or 'nodal', got %r" % (basis,))
         if isinstance(n_steps, bool) or not isinstance(n_steps, int) or n_steps < 1:
             raise ValueError("n_steps must be a number of steps, at least 1, got %r" % (n_steps,))
-        quadratic = _field_kind(field, compiled)
+        quadratic = _field_kind(field)
         domain = tuple((0.0, 1.0) for _ in n_cells) if domain is None else tuple((float(lo), float(hi)) for lo, hi in domain)
         if len(domain) != len(n_cells) or not all(hi > lo for lo, hi in domain):
             raise ValueError("domain must be ((lo, hi), ...) with hi > lo along each of the %d axes, got %s" % (len(n_cells), domain))
