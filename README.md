@@ -627,8 +627,8 @@ CPU and GPU picture:
   1e-4 to 4e-4 (1e-5 to 1e-4 with midpoint steps). A fresh T4 run with the chunked `exp` table,
   the compiled log-determinant kernel, and central finite-difference gradient accuracy
   (`benchmarks/t4_suite.py`, `benchmarks/gradient_accuracy_nd.py`, where diffwarp's float64
-  gradients match central differences to 1e-10–1e-9 across 2D 2..30 and 3D 2..20) has not yet
-  been run on a GPU.
+  gradients match central differences to 1e-10–1e-9 across 2D 2..30 and 3D 2..20) ran on a T4 on
+  24–25 December 2026 (`consolidation` at 3dc8d57, step 04 of `benchmarks/t4_suite.py` passed).
 - **Tesla T4 after the second performance pass** (26 December 2026, run of the `perf2` branch,
   merged; Colab T4, CUDA 13.0, torch 2.14.1; FG-CPAB at `542b20c` built with its own defaults;
   16 maps x 125,000 points, float32, 50 steps for `SimplexWarp`; median of three interleaved
@@ -926,18 +926,19 @@ subprocesses in `benchmarks/results/cpa_cpu_sorted_vs_unsorted.txt`):
 | unsorted random points (`torch.rand(...)`) | 2.98 | 7.87 | 4.4x forward, 2.9x backward (2.16x of 1.38 ms unsorted floor) |
 
 Setting `DIFFWARP_NO_NEON=1` at build time selects the portable scalar C++ path. These figures
-are for the CPU of an Apple M5 Max only. The 1D CUDA kernel (`kernels.cu`) is the one of
-`main`, but `point.h`, which it shares with the CPU, has changed, so it too is untested on a GPU
-in this version. A faster CUDA kernel (branch `swarm/f1-gpu`, tables in shared memory) is not
-merged, as it has not run on a GPU.
+are for the CPU of an Apple M5 Max only. The 1D CUDA kernel, which shares `point.h` with the
+CPU, has since run on a Tesla T4 (see "On an NVIDIA GPU"); its forward pass now runs in one
+kernel with the tables in shared memory (the `perf3` pass, merged).
 
 ## On an NVIDIA GPU
 
-This version (branch `consolidation`, with `nd-kernels`) has not been run on an NVIDIA GPU: the
-CUDA paths it adds or changes (the log-determinant kernel of `SimplexWarp`, `triangle.cu`, the
-build of the triangle module) are untested there, and every time measured for it is on the CPU
-of an Apple M5 Max. `benchmarks/t4_suite.py` (see `benchmarks/T4.md`) is the run that would
-check them. What follows describes the last runs on a T4, of earlier versions.
+The last run on a GPU is of `perf3` (f8d2534, merged into `main` with no change to the library),
+on 27 December 2026: Colab Tesla T4, CUDA 13.0, GCC 13, torch 2.14.1, Linux x86-64. The whole
+suite passed there, 3,378 tests with 73 skipped (no Apple GPU, no `difw`, no `clang++`, and the
+skips that hold everywhere), among them the CUDA paths of the 1D kernel, of `SimplexWarp` with
+its log-determinant (`test_simplex_kernel_log_det_cuda_matches_cpu`) and of `triangle.cu`
+(`benchmarks/t4_results_perf3_f8d2534.md`). Its timings are in the summary near the top. What
+follows describes the first runs on a T4, of earlier versions.
 
 `colab/diffwarp_cuda.ipynb` runs the tests, the memory measurement and the comparison with the
 other libraries on the GPU of a Google Colab session. It takes the repository as one file,
@@ -1048,8 +1049,8 @@ Known limits:
 - `TriangleWarp` is for two dimensions. As plain tensor operations it is slow, and in float32
   it is up to 1.17 times slower than in `main` on fields that contract strongly (see "The flow
   itself, on triangles"). Its compiled `gradient="kernel"` path is 17–28x faster on the CPU of
-  an Apple laptop; its CUDA code in this version has not run on a GPU (an earlier version ran on
-  a T4). It has not been used to fit real images.
+  an Apple laptop; its CUDA code matches the CPU kernel on a Tesla T4 and was timed there once
+  (3.2 ms forward, 6.0 ms forward and backward, 8 x 8 cells, 4 x 5,000 points, float32). It has not been used to fit real images.
 - `BoxWarp` is slower than scaling and squaring unless compiled, and on a GPU also compiled
   (see "Two and three dimensions"); it has been measured on synthetic images only, and
   `compiled=True` only on this machine.
@@ -1057,11 +1058,10 @@ Known limits:
   sides of the pieces, and points that leave the domain when the steps are long for the field
   (see "The same field in fixed steps, compiled"). Its `forward_with_log_determinant` now runs
   with a differentiable crossing term in both `gradient="autograd"` and `gradient="kernel"` (2D
-  and 3D); the log-determinant kernel exists in CUDA (`steps.cu`) but has never been compiled
-  with `nvcc` or run on a GPU. On a Tesla T4 before the chunked `exp` table, FG-CPAB was faster forward at every size
-  and used 3 to 5x less memory, while diffwarp won backward on coarse meshes and across 2D with
-  midpoint steps; the updated branch (`nd-kernels`) awaits a T4 re-run (`benchmarks/t4_suite.py`).
-  Nothing has been fitted on real data with it yet.
+  and 3D); the CUDA log-determinant kernel (`steps.cu`) matches the CPU kernel on a Tesla T4
+  but has not been timed there. Against FG-CPAB on a T4 (map only, `perf2` and `perf3` runs) it is
+  slower forward in 1D and at 2D/2, within a few per cent from 2D/10 up, faster backward at every
+  size, and uses more memory at 2D/30 and 3D/10. Nothing has been fitted on real data with it yet.
 - Memory per point is high when training with the gradients of autograd (see above).
   `gradient="closed_form"` lowers it and is slower, on the CPU and on an NVIDIA GPU.
   `gradient="kernel"` lowers it to that of the result and is faster, but has to be compiled

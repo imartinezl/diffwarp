@@ -232,8 +232,9 @@ def main():
                         continue
                     done = run(name, d, n, what)
                     if done.returncode:
-                        error = (done.stderr.strip().splitlines() or ["no message"])[-1]
-                        failures.append({**row, "error": error, "stderr": done.stderr[-3000:]})
+                        said = protocol.end_of(done.stderr)
+                        error = (said.strip().splitlines() or ["no message"])[-1]
+                        failures.append({**row, "error": error, "stderr": said})
                         print("%dD %-46s %3d cells  FAILED: %s" % (d, name, n, error), flush=True)
                         break
                     row.update(json.loads(done.stdout.strip().splitlines()[-1]))

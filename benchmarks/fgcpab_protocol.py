@@ -233,6 +233,12 @@ def one(name, n_cells, n_points, batch, device, budget, args, what, implementati
     return result
 
 
+def end_of(stderr):
+    """The end of what a failed process wrote, as the results keep it: without the home folder
+    of who ran it, which the paths of a traceback carry."""
+    return stderr[-3000:].replace(str(pathlib.Path.home()), "~")
+
+
 def table(header, rows):
     widths = [max(len(str(cell)) for cell in column) for column in zip(header, *rows)]
     lines = ["  ".join(str(cell).ljust(width) for cell, width in zip(line, widths)) for line in (header, *rows)]
@@ -280,8 +286,9 @@ def main():
                 command = [sys.executable, __file__, "--one", json.dumps([name, n_cells, options.points, options.batch, options.device, options.budget, args, what])]
                 done = subprocess.run(command, capture_output=True, text=True)
                 if done.returncode:
-                    error = (done.stderr.strip().splitlines() or ["no message"])[-1]
-                    failures.append({"implementation": name, "cells": n_cells, "error": error, "stderr": done.stderr[-3000:]})
+                    said = end_of(done.stderr)
+                    error = (said.strip().splitlines() or ["no message"])[-1]
+                    failures.append({"implementation": name, "cells": n_cells, "error": error, "stderr": said})
                     print("%-58s %3d cells  FAILED: %s" % (name, n_cells, error), flush=True)
                     break
                 row.update(json.loads(done.stdout.strip().splitlines()[-1]))
