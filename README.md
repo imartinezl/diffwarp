@@ -272,8 +272,9 @@ Caveats:
 
 - cost: one indicative run on a shared CPU (float32, `n_steps=4`, eager) took 2.6 to 2.8 times
   as long as the affine field for 16 x 16 cells and 100,000 points, and 3.0 times for 8 x 8 x 8
-  cells and 30,000 points, forward and with the gradient. That ratio would be 1.3 to 1.5 if both
-  fields had the same implementation (the prototype's figure): the affine field's is tighter;
+  cells and 30,000 points, forward and with the gradient. The prototype measured 1.3 to 1.5
+  against its own port of the affine field, which is slower than the library's; working only on
+  the points still moving, which has not been tried, is the obvious way to bring it down;
 - `compiled=True` is not available (it raises `NotImplementedError`). There is no kernel, and
   the option has not been timed on a GPU (on the Apple GPU it gives the same results as on the
   CPU);
