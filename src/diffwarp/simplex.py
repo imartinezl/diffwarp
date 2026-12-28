@@ -33,10 +33,25 @@ share a side agree on it to first order in the step and no further, so the end o
 jumps, by something of the order of the square of the step, when one of its steps starts on
 the other side. The gradients are those on each side of a jump and have no term for it.
 
-There is no logarithm of the determinant here. Summed over the steps it converges to that of
-the flow, but its gradient does not: it misses what the crossings of the pieces give
-(`analysis/extension_2d_3d.md` of the project has the measurement). `BoxWarp` and
-`TriangleWarp` have an exact one.
+The logarithm of the determinant of the Jacobian (`log_determinant=True`,
+`SimplexWarp.forward_with_log_determinant`) is that of the flow approached along the steps: the
+integral along the trajectory of the divergence of the field, which is constant on each piece,
+the trace of its A. It comes in two versions. Without the crossing term it is the length of a
+step times the sum, over the steps, of the divergence of the piece where each one starts. With
+`step="exp"` that is exactly the log-determinant of the map that is computed (each step is the
+exponential of the step times the A of a piece), and its value converges to that of the flow
+as the step; its gradient with respect to the velocities does not. The time a point spends in
+each piece is then a whole number of steps, so the sum has no term for how that time changes
+with the field, and its gradient stayed 45 to 90 % off whatever the number of steps in the
+trials. With the crossing term (the default) each step
+is taken as the straight segment between its ends, run at uniform speed, and the divergence is
+integrated along it piece by piece, with the fractions at which the segment crosses the faces
+given by barycentric coordinates, which are differentiable. Its value is off from that of the
+flow by the square of the step, and its gradient by the step. It is not the log-determinant of
+the map that is computed: the two differ by something of the order of the step (0.4 at 13
+steps and 0.02 at 200 in a trial in the plane), and it is the closer of the two to the flow.
+`BoxWarp` and `TriangleWarp` have an exact one. A step that leaves the domain gives a value
+that means nothing.
 
 A step can leave a point outside the square or the cube; it then moves with the map of the
 piece next to it, and so does any point given outside. With short steps it is out by something
@@ -734,8 +749,11 @@ def simplex_flow(points, velocities, n_cells, t=1.0, n_steps=50, step="exp", gra
         `[n_batch, n_points]`.
     crossing_term: when `log_determinant=True`, if True (default), integrates the piecewise-
         constant divergence along each step segment with differentiable barycentric face-crossing
-        fractions so the gradient wrt velocities converges to that of the true flow; if False,
-        uses the plain per-step sum `h * tr(A_{c_k})` (whose gradient misses the crossing terms).
+        fractions, so that the value approaches that of the exact flow as h^2 and the gradient wrt
+        the velocities as h; the value is then O(h) away from the log-determinant of the map that
+        is computed. If False, uses the plain per-step sum `h * tr(A_{c_k})`, which with
+        `step="exp"` is exactly the log-determinant of the computed map but whose gradient misses
+        the crossing terms and stays biased however many steps are taken.
 
     Returns `[n_batch, n_points, d]`, or `([n_batch, n_points, d], [n_batch, n_points])` when
     `log_determinant=True`. Differentiable in the points, the velocities and the time.
@@ -821,7 +839,9 @@ class SimplexWarp(nn.Module):
     affine on each triangle (two dimensions) or tetrahedron (three) of a mesh, integrated with
     fixed steps, as libcpab and FG-CPAB do (see the module `diffwarp.simplex`). The map is close
     to a bijection, not one: its inverse is the same number of steps backwards, which undoes it
-    up to the error of the steps, and it has no determinant of the Jacobian.
+    up to the error of the steps. `forward_with_log_determinant` gives a log-determinant whose
+    value and gradient approach those of the flow; it is close to, but not exactly, that of the
+    map that is computed (see the module).
 
     n_cells: (n_0, n_1) or (n_0, n_1, n_2), the boxes of the mesh along each axis; each one is
         four triangles or five tetrahedra.
@@ -928,7 +948,11 @@ class SimplexWarp(nn.Module):
 
     def forward_with_log_determinant(self, points, theta, t=1.0, crossing_term=True):
         """(images, log-determinant [..., n_points]). With `crossing_term=True` (default),
-        splits each step across the faces it crosses using differentiable barycentric fractions."""
+        splits each step across the faces it crosses using differentiable barycentric fractions:
+        value and gradient approach those of the flow, and the value is O(h) away from the
+        log-determinant of the map that is computed. With False, the plain sum over the steps:
+        with `step="exp"` exactly that of the computed map, with a biased gradient (see
+        `simplex_flow`)."""
         unit, velocities, lead = self._prepare(points, theta, t)
         if torch.is_tensor(t) and t.numel() > 1:
             t = t.expand(*lead, 1).reshape(-1, 1) if t.dim() == len(lead) + 1 else t.expand(lead).reshape(-1, 1)
