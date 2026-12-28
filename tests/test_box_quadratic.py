@@ -236,11 +236,11 @@ def test_a_sub_step_is_the_flow_of_the_field_on_each_line(cells):
 
 @pytest.mark.parametrize("cells", SHAPES)
 def test_the_bound_is_enough_for_every_point(cells, monkeypatch):
-    # On a GPU the rounds are not stopped early: as many as the bound says are run (one more per
-    # sub-step: the cell of the point). Forced here on the CPU, it leaves the points where the
-    # early stop does
+    # On a GPU the rounds are not stopped early: as many as the bound says are run, each one
+    # across at most one knot. Forced here on the CPU, it leaves the points where the early stop
+    # does
     import diffwarp.box as module
-    from diffwarp.box import _cells_ahead, split_schedule
+    from diffwarp.box import _quadratic_rounds, split_schedule
 
     d = len(cells)
     points = random_points(300, d)
@@ -263,8 +263,8 @@ def test_the_bound_is_enough_for_every_point(cells, monkeypatch):
             patch.setattr(torch.compiler, "is_compiling", lambda: True)
             bounded = box_flow(points, fields, n_steps=2, field="quadratic")
         fastest = [C.abs().max().item() for C in fields]
-        assert len(rounds) == sum(_cells_ahead(fastest[axis], fraction, cells[axis]) + 1 for axis, fraction in split_schedule(d, 2))
-        assert stopped_early < len(rounds)
+        assert len(rounds) == sum(_quadratic_rounds(fastest[axis], fraction, cells[axis], D) for axis, fraction in split_schedule(d, 2))
+        assert stopped_early <= len(rounds) and (stopped_early < len(rounds) or strength > 1)
         for got, wanted in zip(bounded, expected):
             assert torch.equal(got, wanted)
 
@@ -463,8 +463,188 @@ def test_gpu_matches_the_cpu(gpu):
 def test_what_is_refused():
     with pytest.raises(ValueError, match="field"):
         BoxWarp((4, 4), field="cubic")
-    with pytest.raises(NotImplementedError, match="compiled"):
-        BoxWarp((4, 4), field="quadratic", compiled=True)
+    with pytest.raises(ValueError, match="field"):
+        box_flow(random_points(3, 2), [torch.zeros(1, 6, 6, dtype=D)] * 2, field="cubic")
     assert "field=quadratic" in repr(quadratic((4, 4))) and "field" not in repr(BoxWarp((4, 4)))
-    with pytest.raises(NotImplementedError, match="compiled"):
-        box_flow(random_points(3, 2), [torch.zeros(1, 6, 6, dtype=D)] * 2, compiled=True, field="quadratic")
+    assert "compiled=True" in repr(quadratic((4, 4), compiled=True))
+
+
+# ---------------------------------------------------------------- fixed rounds and compiled
+
+
+def fixed_rounds(monkeypatch):
+    """Run the bound on every point, as on a GPU or compiled, instead of following on the CPU
+    only the points still crossing cells."""
+    import diffwarp.box as module
+
+    monkeypatch.setattr(module, "_early_stop", lambda x, compiled: False)
+
+
+def map_and_gradients(warp, points, theta, t):
+    theta = theta.detach().requires_grad_()
+    points = points.detach().requires_grad_()
+    t = torch.as_tensor(t, dtype=theta.dtype).detach().requires_grad_()
+    y, log_det = warp.forward_with_log_determinant(points, theta, t=t)
+    grads = torch.autograd.grad((y**2).sum() + log_det.sum(), (theta, points, t))
+    return (y.detach(), log_det.detach()) + grads
+
+
+@pytest.mark.parametrize("cells", SHAPES)
+@pytest.mark.parametrize("dtype, strength", [(torch.float32, 0.3), (torch.float32, 3.0), (D, 0.3), (D, 3.0), (D, 30.0)])
+def test_fixed_rounds_give_what_the_early_stop_gives(cells, dtype, strength, monkeypatch):
+    # (in float32 the gradients at strength 30 overflow, with either way of running the rounds:
+    # the map contracts by e^-700 there)
+    d = len(cells)
+    warp = quadratic(cells, n_steps=2)
+    theta = random_theta(warp, strength, lead=(2,)).to(dtype)
+    points = torch.cat([warp.grid([5] * d, dtype=D), random_points(400, d, seed=3)[0]]).to(dtype)
+    times = torch.tensor([[0.7], [-1.3]], dtype=dtype)
+    early = map_and_gradients(warp, points, theta, times)
+    fixed_rounds(monkeypatch)
+    fixed = map_and_gradients(warp, points, theta, times)
+    for got, wanted in zip(fixed, early):
+        assert torch.isfinite(got).all()
+        # the same operations on every point; only the last bit of a transcendental function
+        # can differ, between its vectorised and its scalar code on the CPU
+        torch.testing.assert_close(got, wanted, rtol=1e-12 if dtype == D else 1e-5, atol=1e-12 if dtype == D else 1e-5)
+
+
+def plateau(n, speed):
+    """Coefficients 0, speed, ..., speed, 0 on n cells: the field is exactly `speed` on cells 1 to
+    n - 2, the fastest a point can go, so the bound on the knots crossed is tight there."""
+    C = torch.full((1, n + 2), speed, dtype=D)
+    C[0, 0] = C[0, -1] = 0.0
+    return C
+
+
+def adversarial_cases():
+    """(points [1, n_points, d], coefficients of the component along `axis`, axis, times): fields
+    as fast as they can be for as long as the bound allows, points on knots and next to them,
+    zeros of the field."""
+    from diffwarp.box import _quadratic_rounds
+
+    cases = []
+    for n in (8, 64):
+        knots = torch.arange(n + 1, dtype=D) / n
+        near = torch.cat([knots, knots + 1e-15, knots - 1e-15, knots + 1e-7, knots - 1e-7, torch.rand(200, dtype=D, generator=torch.Generator().manual_seed(n))])
+        x = near.clamp(0, 1)[None, :, None]
+        for speed in (1.0, -0.7, 13.0):
+            times = []
+            for m in (1, 2, n // 2, n - 3):
+                # the times at which the bound drops from m + 1 to m knots, and around them: the
+                # point on a knot moving left crosses it at once and then m - 1 whole cells
+                for dtype in (torch.float32, D):
+                    eps = torch.finfo(dtype).eps
+                    slack = 1e-6 + 4 * (n + 16) * eps
+                    edge = m / (abs(speed) * n * (1 + slack))
+                    times += [edge * (1 + s) for s in (-1e-12, -1e-9, -slack / 2, 0.0, slack / 2)]
+                    assert _quadratic_rounds(abs(speed), edge * (1 - 1e-9), n, dtype) == m
+                    # and just short of the time m whole cells take, where only the rounding
+                    # decides whether a point on a knot crosses m or m + 1 of them
+                    times += [m / (abs(speed) * n) * (1 - k * eps) for k in (1, 4, 16, 64, 256)]
+            cases.append((x, plateau(n, speed), 0, times))
+    # strong random fields for long times, in two and three dimensions, at the grid knots
+    for cells in [(6, 5), (4, 3, 5)]:
+        d = len(cells)
+        warp = quadratic(cells, basis="nodal")
+        points = torch.cat([warp.grid([2 * n + 1 for n in cells], dtype=D), random_points(300, d)[0]])[None]
+        for strength in (5.0, 50.0):
+            fields = warp.fields(random_theta(warp, strength))
+            for axis in range(d):
+                cases.append((points, fields[axis], axis, [0.01, 0.3, 3.0, -3.0]))
+    # zeros of the field: a double zero, a zero on a knot, no curvature
+    line = degenerate_coefficients()[None]
+    x = torch.cat([torch.arange(8, dtype=D) / 7, torch.rand(100, dtype=D, generator=torch.Generator().manual_seed(1))])[None, :, None]
+    cases.append((x, line, 0, [0.1, 0.9, 5.0, -5.0, 100.0]))
+    return cases
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, D])
+def test_no_point_crosses_a_knot_beyond_the_bound(dtype, monkeypatch):
+    # With one round more than the bound, nobody crosses a knot in the last one; and the map is
+    # the same as with the bound
+    import diffwarp.box as module
+
+    fixed_rounds(monkeypatch)
+    bound = module._quadratic_rounds
+    crossing = []
+
+    def end(raw, weight, x0, w, c, time_left, log_d, active, *rest):
+        crossing.append(int(active.sum()))
+        return module._quadratic_end(raw, weight, x0, w, c, time_left, log_d, active, *rest)
+
+    stages = module._QUADRATIC_STAGES
+    monkeypatch.setattr(module, "_QUADRATIC_STAGES", stages[:3] + (end,))
+    checked = 0
+    for points, C, axis, times in adversarial_cases():
+        for t in times:
+            points, C = points.to(dtype), C.to(dtype)
+            with monkeypatch.context() as patch:
+                patch.setattr(module, "_quadratic_rounds", lambda *args: bound(*args) + 1)
+                del crossing[:]
+                y_more, log_more = axis_flow(points, C, axis, t, field="quadratic")
+                assert crossing == [0]
+            y, log_d = axis_flow(points, C, axis, t, field="quadratic")
+            assert torch.equal(y, y_more) and torch.equal(log_d, log_more)
+            # and following on the CPU only the points that can still cross a knot leaves them
+            # where the rounds on every point do
+            with monkeypatch.context() as patch:
+                patch.setattr(module, "_early_stop", lambda x, compiled: True)
+                y_early, log_early = axis_flow(points, C, axis, t, field="quadratic")
+            tolerance = 1e-13 if dtype == D else 1e-6
+            torch.testing.assert_close(y_early, y, rtol=tolerance, atol=tolerance)
+            torch.testing.assert_close(log_early, log_d, rtol=tolerance, atol=tolerance)
+            checked += 1
+    assert checked > 100
+
+
+@pytest.mark.parametrize("cells", [(3, 4), (3, 2, 3)])
+def test_gradients_match_finite_differences_with_fixed_rounds(cells, monkeypatch):
+    fixed_rounds(monkeypatch)
+    warp = quadratic(cells, n_steps=2)
+    theta = random_theta(warp, 0.5).requires_grad_()
+    points = (0.05 + 0.9 * random_points(6, len(cells))).requires_grad_()
+    time = torch.tensor([0.8], dtype=D, requires_grad=True)
+    assert torch.autograd.gradcheck(lambda p, th, t: warp.forward_with_log_determinant(p, th, t=t), (points, theta, time), eps=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("offset", [0.0, 1e-12, -1e-10])
+def test_no_nan_gradients_in_degenerate_regimes_with_fixed_rounds(offset, monkeypatch):
+    fixed_rounds(monkeypatch)
+    test_no_nan_gradients_in_degenerate_regimes(offset)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("cells", [(5, 5), (4, 4, 4)])
+@pytest.mark.parametrize("dtype", [torch.float32, D])
+def test_compiled_stages_give_the_same_map_and_gradients(cells, dtype):
+    eager, compiled = quadratic(cells, n_steps=2), quadratic(cells, n_steps=2, compiled=True)
+    assert "compiled=True" in repr(compiled)
+    theta = random_theta(eager, 1.0, lead=(2,)).to(dtype)
+    points = random_points(300, len(cells), seed=5)[0].to(dtype)
+    times = torch.tensor([[0.8], [-0.6]], dtype=dtype)
+    wanted, got = map_and_gradients(eager, points, theta, times), map_and_gradients(compiled, points, theta, times)
+    # in float32 a gradient is a sum over the points, whose terms the fused kernels round
+    # differently: compared to its largest component
+    tolerance = 1e-10 if dtype == D else 1e-4
+    for a, b in zip(got, wanted):
+        torch.testing.assert_close(a, b, rtol=tolerance, atol=tolerance * max(1.0, b.abs().max().item()))
+    with torch.no_grad():
+        y = compiled(points, theta, t=times)
+        back, back_eager = compiled.inverse(y, theta, t=times), eager.inverse(y, theta, t=times)
+    # where the map contracts by e^-20, float32 cannot bring a point back better than this, eager or not
+    torch.testing.assert_close(back, back_eager, rtol=0, atol=1e-12 if dtype == D else 1e-4)
+    torch.testing.assert_close(back, points.expand_as(y), rtol=0, atol=1e-11 if dtype == D else 2e-4)
+
+
+@pytest.mark.slow
+def test_compiled_on_the_gpu_matches_the_cpu(gpu):
+    # on the Apple GPU the fused backward pass of a round needs more than the 31 buffers that
+    # Metal allows a kernel, unless inductor is told to fuse less
+    eager, compiled = quadratic((5, 5), n_steps=2), quadratic((5, 5), n_steps=2, compiled=True)
+    theta = random_theta(eager, 0.5).float()
+    points = random_points(2000, 2).float()
+    wanted = map_and_gradients(eager, points, theta, 0.9)
+    got = map_and_gradients(compiled, points.to(gpu), theta.to(gpu), torch.tensor(0.9, device=gpu))
+    for a, b in zip(got, wanted):
+        torch.testing.assert_close(a.cpu(), b, rtol=1e-3, atol=2e-3 * max(1.0, b.abs().max().item()))
